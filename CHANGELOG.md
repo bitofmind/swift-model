@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.4.2] — memoize on an unanchored model is a silent computed property
+
 ### Changed
 
 - **`node.memoize` on a model that was never anchored no longer reports an issue.** It already returned the uncached `produce()` result; it now does so silently, like a plain computed property and like `node.local`, `node.environment` and `node.preference` reads. Before, every read reported "Calling memoize on an unanchored … node is not allowed and has no effect", although the read did return the right value, so code shared between anchored and unanchored models had to guard each memoize. Operations that do nothing without a context (`forEach`, `task`, `send`, …) and dependency reads (which fall back to the default value) still report.
