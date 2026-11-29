@@ -568,28 +568,19 @@ struct MemoizeTests {
 
     @Test
     func testMemoizeOnUnanchoredModelCallsProduceEachTime() {
-        // An unanchored model has no context, so memoize falls back to calling produce() directly.
-        // The framework intentionally reports a known issue on each unanchored memoize call.
+        // An unanchored model has no context, so memoize is a plain computed property: it
+        // calls produce() on every read, uncached, and reports nothing (as other reads).
         let model = UnanchoredMemoizeModel()
 
-        withKnownIssue {
-            let first = model.doubled
-            #expect(first == 0)
-            #expect(model.computeCount == 1, "Unanchored: produce() must be called on first access")
-        }
+        #expect(model.doubled == 0)
+        #expect(model.computeCount == 1, "Unanchored: produce() must be called on first access")
 
-        withKnownIssue {
-            let second = model.doubled
-            #expect(second == 0)
-            #expect(model.computeCount == 2, "Unanchored: produce() must be called again (no cache)")
-        }
+        #expect(model.doubled == 0)
+        #expect(model.computeCount == 2, "Unanchored: produce() must be called again (no cache)")
 
         model.value = 4
-        withKnownIssue {
-            let third = model.doubled
-            #expect(third == 8)
-            #expect(model.computeCount == 3, "Unanchored: produce() called every time")
-        }
+        #expect(model.doubled == 8)
+        #expect(model.computeCount == 3, "Unanchored: produce() called every time")
     }
 
     // MARK: - Reset Memoization Then Immediate Re-access

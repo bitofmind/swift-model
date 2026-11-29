@@ -180,12 +180,10 @@ struct RemovedModelReadTests {
         }
     }
 
-    @Test func neverAnchoredModelStillReportsMemoize() {
+    /// Without a context, memoize is a plain computed property: a never-anchored model
+    /// computes it uncached and reports nothing (an unexpected issue fails this test).
+    @Test func neverAnchoredModelComputesMemoizeSilently() {
         let child = RemovedReadChild()
-        withKnownIssue {
-            _ = child.root
-        } matching: { issue in
-            issue.description.contains("Calling memoize") && !issue.description.contains("already removed")
-        }
+        _ = child.root
     }
 }
