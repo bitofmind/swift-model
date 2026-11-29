@@ -201,6 +201,12 @@ public extension ModelNode {
     /// node.resetMemoization(for: "sorted")
     /// ```
     ///
+    /// ## Unanchored Models
+    ///
+    /// The cache lives in the model's context, so a model that is not anchored (or was
+    /// removed) has nothing to cache in: `memoize` then behaves as a plain computed
+    /// property, calling `produce()` on every read and reporting nothing.
+    ///
     /// ## Thread Safety
     ///
     /// Memoize is thread-safe and can be called from any thread. The cache is protected by locks
@@ -445,10 +451,10 @@ private extension ModelNode {
     /// The dirty tracking optimization provides immediate fresh values when cache is dirty,
     /// while still ensuring all external observers are notified via the onUpdate callback.
     func memoize<T: Sendable>(for key: some Hashable&Sendable, produce: @Sendable @escaping () -> T, isSame: (@Sendable (T, T) -> Bool)?, debug: DebugOptions? = nil) -> T {
-        // A removed model computes uncached and silently — memoize is a read, and a read
-        // racing removal (a recompute iterating a list that still holds this model) gets
-        // its last state. Only a model that was never anchored reports.
-        guard let context = readContext() else { return produce() }
+        // Without a context memoize is what it caches: a computed property. A model that
+        // was never anchored, or was removed, computes uncached and silently, as its other
+        // reads do (a removed one answers from its last state).
+        guard let context = _context else { return produce() }
 
         let key = AnyHashableSendable(key)
         let path: KeyPath<M._ModelState, AnyHashableSendable>&Sendable = \M._ModelState[memoizeKey: key]

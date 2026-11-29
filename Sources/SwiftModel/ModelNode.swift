@@ -459,8 +459,9 @@ extension ModelNode {
         enforcedContext("Calling \(function) on an unanchored \(modelTypeName(M.self)) node is not allowed and has no effect\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))")
     }
 
-    /// The context for an operation that only reads. A removed model still answers reads
-    /// (from its last state), so only a model that was never anchored reports.
+    /// The context for an operation that is a no-op on a removed model (`ifAlive`). Only a
+    /// model that was never anchored reports. (`memoize` uses `_context` directly: without a
+    /// context it is a plain computed property and reports nothing.)
     func readContext(_ function: StaticString = #function) -> Context<M>? {
         guard let context = _context else {
             if !_$modelContext._source.reference.wasEverAnchored {

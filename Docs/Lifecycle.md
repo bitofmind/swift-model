@@ -155,7 +155,7 @@ Work the model doesn't own can legitimately arrive after its removal: a view's `
 
 A chained write such as `host.child?.value = x` is two steps: it reads `child` out of `host`, then writes into that child. If another thread replaces `child` in between, the write lands on the removed one and reports. When a child can be replaced concurrently, do the chain inside the parent's transaction, `host.node.transaction { host.child?.value = x }`, so the replacement can't land in between.
 
-A model that was never anchored is different: every node access reports, since it has no tree to answer from.
+A model that was never anchored is different: it has no tree to answer from, so dependency reads and every effect report. Its plain reads don't: `node.local`, `node.environment` and `node.preference` return their defaults, and `node.memoize` is a plain computed property that calls `produce()` on every read.
 
 ### Transactions
 
