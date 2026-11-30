@@ -147,7 +147,7 @@ func containerIsSame<T: ModelContainer>(_ lhs: T, _ rhs: T) -> Bool {
 
 func optionalIsSame<T: _Optional>(_ lhs: T, _ rhs: Any) -> Bool {
     let rightOptional = rhs as! T
-    switch (lhs.wrappedValue, rightOptional.wrappedValue) {
+    switch (lhs._wrapped, rightOptional._wrapped) {
     case (nil, nil):
         return true
 

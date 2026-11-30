@@ -881,19 +881,20 @@ func buildObservationIsSame<T>(_ type: T.Type) -> (@Sendable (T, T) -> Bool)? {
     return nil
 }
 
-protocol _Optional {
+/// Implemented by `Optional` alone, so generic code can look inside an optional value: the
+/// framework's equality checks, and ``ModelRef``'s `alive` / `ifAlive`, which unwrap an optional
+/// reference. Public only because `ModelRef`'s constrained extensions name it; not API.
+public protocol _Optional {
     associatedtype Wrapped
-    var isNil: Bool { get }
-
-    var wrappedValue: Wrapped? { get }
+    var _wrapped: Wrapped? { get }
 }
 
 extension Optional: _Optional {
-    var isNil: Bool { self == nil }
+    public var _wrapped: Wrapped? { self }
+}
 
-    var wrappedValue: Wrapped? {
-        self
-    }
+extension _Optional {
+    var isNil: Bool { _wrapped == nil }
 }
 
 private func isNil<T>(_ value: T) -> Bool {

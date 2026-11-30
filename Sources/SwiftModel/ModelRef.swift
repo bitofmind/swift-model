@@ -85,16 +85,16 @@ public extension ModelRef {
     }
 }
 
-public extension ModelRef where Value: _ModelRefOptional {
+public extension ModelRef where Value: _Optional {
     /// The model while it is alive, otherwise `nil`. Also `nil` when the reference holds `nil`.
     var alive: Value.Wrapped? {
-        isAlive ? wrappedValue._modelRefWrapped : nil
+        isAlive ? wrappedValue._wrapped : nil
     }
 
     /// Runs `body` with the model unless the reference holds `nil` or the model was removed.
     @discardableResult
     func ifAlive<R, E: Error>(_ body: (Value.Wrapped) throws(E) -> R) throws(E) -> R? {
-        guard let wrapped = wrappedValue._modelRefWrapped else { return nil }
+        guard let wrapped = wrappedValue._wrapped else { return nil }
         return try _ifAlive(models: _referencedModels(in: wrapped)) { () throws(E) -> R in try body(wrapped) }
     }
 }
@@ -107,16 +107,6 @@ public extension ModelRef where Value: RangeReplaceableCollection, Value.Element
             return !models.isEmpty && models.allSatisfy { _isAliveObserved($0) }
         })
     }
-}
-
-/// Implemented by `Optional` so ``ModelRef`` can flatten `alive` for optional values.
-public protocol _ModelRefOptional {
-    associatedtype Wrapped
-    var _modelRefWrapped: Wrapped? { get }
-}
-
-extension Optional: _ModelRefOptional {
-    public var _modelRefWrapped: Wrapped? { self }
 }
 
 // MARK: - Identity
