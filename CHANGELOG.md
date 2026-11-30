@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.5.0] — References to models owned elsewhere
+
 ### Added
 
 - **`@ModelRef` declares a property that points at a model owned elsewhere: `@ModelRef var hovered: (any EditableItem)?`.** Storing a model in a `@Model` property makes that property its owner, so state that only refers to a model living somewhere else (the hovered, selected or inspected item) became a second parent. When the real owner removed the model, the referring property kept it alive with no ancestors from its real place in the tree; in parallel-apple's Studio editor that showed up as 14 "timelineModel read with no TimelineModel ancestor" issues once 1.4.0 made `any` properties owning. A `@ModelRef` property never anchors the model, never keeps it alive and never changes its place in the hierarchy. It stays observed like any other property, and reads and writes through it go to the model itself. `$hovered` is the reference itself, a new `ModelRef` value: `isAlive` (observable), `alive` (the model, or `nil` once removed; the elements still alive for a collection) and `ifAlive { }`, which follows `node.ifAlive`'s rules. A removed model may be stored, which an owning property refuses, and a reference to a model nothing owns yet becomes alive once an owner anchors it. It works for concrete, optional, `any` and collection types, in `@Model` types and in plain structs; where an attribute cannot go, such as an enum payload, use `ModelRef<SegmentModel>` directly. References compare and hash by the identity of the models they point at. Converting Studio's hover, inspect and drop holders from wrapper structs to `@ModelRef` passed its 1,287 editor tests and the `editor-media-pane` (79 steps), `editor-media-pane-drag`, `editor-structure-editing` and `editor-doc-stream-release` scenarios.
