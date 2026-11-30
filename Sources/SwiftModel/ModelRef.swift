@@ -69,6 +69,7 @@ public extension ModelRef {
     }
 
     /// The value while every model it points at is alive, otherwise `nil`.
+    @_disfavoredOverload
     var alive: Value? {
         isAlive ? wrappedValue : nil
     }
@@ -78,7 +79,7 @@ public extension ModelRef {
     ///
     /// Writes in `body` that land on a model removed meanwhile (on another thread) are dropped
     /// without a report, as in ``ModelNode/ifAlive(_:)``.
-    @discardableResult
+    @discardableResult @_disfavoredOverload
     func ifAlive<R, E: Error>(_ body: (Value) throws(E) -> R) throws(E) -> R? {
         try _ifAlive(models: _referencedModels(in: wrappedValue)) { () throws(E) -> R in try body(wrappedValue) }
     }

@@ -117,6 +117,33 @@ func onActivate() {
 
 You can also compose activation from the outside with `withActivation` (runs after `onActivate()`) and `withSetup` (runs before it) — handy for tests and previews. Both are covered in [Lifetime and Asynchronous Work](Lifecycle.md).
 
+### Referencing models owned elsewhere
+
+Storing a model in a property makes that property its **owner**: the model is placed under it in the hierarchy, takes its dependencies and environment from there, and lives as long as it is held. State that only *points at* a model that lives somewhere else (the hovered, selected or inspected item) should not own it. Mark it `@ModelRef`:
+
+```swift
+@Model struct HoverState {
+    @ModelRef var hovered: (any EditableItem)?
+    @ModelRef var inspected: SegmentModel?
+    @ModelRef var selection: [SegmentModel] = []
+}
+
+hover.inspected = segment          // a reference; `segment` keeps its owner
+hover.inspected?.title             // reads (and writes) the segment itself
+```
+
+A reference never anchors the model, never keeps it alive and never changes its place in the hierarchy. When the segment's owner removes it, it is removed, even while `hover.inspected` still points at it. The property itself stays observed: views and tests see it change like any other property, and reads through it are observed on the model they reach.
+
+`$inspected` is the reference itself, a `ModelRef`:
+
+- `$inspected.isAlive` is `true` while the model is anchored and not removed. It is observable, so a view updates when the model is removed.
+- `$inspected.alive` is the model while it is alive, otherwise `nil`. For a collection, the elements still alive.
+- `$inspected.ifAlive { segment in … }` runs only while the model is alive, with the same rules as `node.ifAlive`: a write that lands on a model removed meanwhile, on another thread, is dropped silently, and the result is `nil` if it was removed before the closure finished. Prefer it over checking `isAlive` first, which can change right after you check it.
+
+A removed model still reads its last state for a while after its removal, then its initial values, so use `alive` or `ifAlive` rather than the plain value when it matters whether the model is still there. A reference to a model nothing owns yet becomes alive once an owner anchors it.
+
+`@ModelRef` also works in plain structs, where it is plain storage. Where an attribute cannot go, use the type: an enum payload `case segment(ModelRef<SegmentModel>)`, a dictionary value, a tuple. References compare and hash by the identity of the models they point at, not by their state.
+
 ### Shared models
 
 A model usually lives at one place in the hierarchy, but the same *instance* can live at several points at once. Unlike approaches that synchronise a copied *value* across consumers, a shared SwiftModel model is a single live instance — it keeps its full lifecycle, runs `onActivate()` once, and sends/receives events once (emissions and deliveries are coalesced across its locations). It's activated on first anchoring and deactivated when its last reference is removed, inheriting the dependencies of its initial entry point.

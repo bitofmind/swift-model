@@ -21,8 +21,9 @@ import Dependencies
 /// }
 /// ```
 ///
-/// Properties are observable by default. Use `@ModelIgnored` to opt out, or store child models
-/// directly as properties — they are automatically managed as part of the model hierarchy.
+/// Properties are observable by default. Store child models directly as properties: they are
+/// managed as part of the model hierarchy, owned by the property that holds them. To point at a
+/// model owned elsewhere without owning it, mark the property `@ModelRef`.
 ///
 /// ## Identity
 ///

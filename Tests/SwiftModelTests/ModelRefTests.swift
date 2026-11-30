@@ -94,6 +94,26 @@ struct ModelRefTests {
         #expect(editor.hover.$inspected.alive == nil)
     }
 
+    @Test func referenceToAModelNotYetAnchoredBecomesAliveWithItsOwner() {
+        let editor = makeEditor(TestResult())
+        let item = RefItem(id: 9)
+        editor.hover.inspected = item
+        #expect(!editor.hover.$inspected.isAlive, "nothing owns it yet")
+        editor.timeline.items.append(item)
+        #expect(editor.hover.$inspected.isAlive)
+        #expect(editor.hover.inspected?.timelineTitle == "timeline")
+        editor.hover.inspected?.value = 3
+        #expect(editor.timeline.items.last?.value == 3)
+    }
+
+    @Test func referenceToAModelNeverAnchoredIsNotAlive() {
+        let editor = makeEditor(TestResult())
+        editor.hover.inspected = RefItem(id: 10)
+        #expect(!editor.hover.$inspected.isAlive)
+        #expect(editor.hover.$inspected.alive == nil)
+        #expect(editor.hover.$inspected.ifAlive { _ in true } == nil)
+    }
+
     @Test func writesGoToTheLiveModel() {
         let editor = makeEditor(TestResult())
         editor.hover.inspected = editor.timeline.items[1]
