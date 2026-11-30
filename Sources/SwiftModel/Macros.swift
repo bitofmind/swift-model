@@ -21,8 +21,9 @@ import Dependencies
 /// }
 /// ```
 ///
-/// Properties are observable by default. Use `@ModelIgnored` to opt out, or store child models
-/// directly as properties — they are automatically managed as part of the model hierarchy.
+/// Properties are observable by default. Store child models directly as properties: they are
+/// managed as part of the model hierarchy, owned by the property that holds them. To point at a
+/// model owned elsewhere without owning it, mark the property `@ModelRef`.
 ///
 /// ## Identity
 ///
@@ -70,6 +71,21 @@ public macro ModelContainer() = #externalMacro(module: "SwiftModelMacros", type:
 @attached(accessor, names: named(init), named(get), named(set))
 @attached(peer, names: arbitrary)
 public macro _ModelTracked(_ index: Int, count: Int) = #externalMacro(module: "SwiftModelMacros", type: "ModelTrackedMacro")
+
+/// Declares a property that references a model owned elsewhere: it never anchors the model,
+/// never keeps it alive and never changes its place in the hierarchy. See ``ModelRef``.
+///
+/// ```swift
+/// @Model struct HoverState {
+///     @ModelRef var hovered: (any EditableItem)?
+/// }
+/// ```
+///
+/// Works in `@Model` types (the property stays observed) and in plain structs (plain storage).
+/// `$hovered` is the ``ModelRef`` itself, for ``ModelRef/alive`` and ``ModelRef/ifAlive(_:)``.
+@attached(accessor, names: named(init), named(get), named(set))
+@attached(peer, names: prefixed(_), prefixed(`$`))
+public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "ModelRefMacro")
 
 /// Internal macro applied by `@Model` to ignored (non-observable) properties.
 ///

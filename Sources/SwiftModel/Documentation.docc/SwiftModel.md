@@ -94,6 +94,8 @@ import Testing
 - ``ModelContainer``
 - ``ModelContainer()``
 - ``ContainerVisitor``
+- ``ModelRef``
+- ``ModelRef()``
 
 ### Anchoring and Lifetime
 

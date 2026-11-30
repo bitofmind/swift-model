@@ -62,6 +62,14 @@ extension VariableDeclSyntax {
         }
     }
 
+    /// True when the property carries `@ModelRef`: it references a model owned elsewhere.
+    var isModelRef: Bool { hasMacroApplication("ModelRef") }
+
+    /// True when the declaration is `public` (or `open`).
+    var isPublic: Bool {
+        modifiers.contains { $0.name.tokenKind == .keyword(.public) || $0.name.tokenKind == .keyword(.open) }
+    }
+
     var isInstance: Bool {
         for modifier in modifiers {
             for token in modifier.tokens(viewMode: .all) {

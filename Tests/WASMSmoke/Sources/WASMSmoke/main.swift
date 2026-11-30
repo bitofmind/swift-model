@@ -83,6 +83,15 @@ struct HookHost {
     var byKey: [UInt64: any SmokeHook] = [:]
 }
 
+// References (`@ModelRef`, `ModelRef<V>`): found by runtime casts through optionals,
+// existentials and collections, and compared by identity.
+@Model
+struct RefHost {
+    @ModelRef var pointed: (any SmokeHook)? = nil
+    @ModelRef var many: [HookRow] = []
+    var slot: ModelRef<HookRow>? = nil
+}
+
 let root = Root().withAnchor()
 
 check("LocalStorage<UInt64> default", root.node.local.smokeUInt64, 1)
@@ -139,6 +148,20 @@ hookHost.hooks[0].count = 9
 check("[any P] element write", hookHost.hooks.map(\.count), [9, 0])
 hookHost.byKey[.max] = HookRow(id: 4)
 check("[K: any P] value anchored", (hookHost.byKey[.max] as? HookRow)?.node.ifAlive { true } == true, true)
+
+let refOwner = HookHost(hooks: [HookRow(id: .max), HookRow(id: 2)]).withAnchor()
+let refHost = RefHost().withAnchor()
+let pointedRow = refOwner.hooks[0] as? HookRow
+refHost.pointed = pointedRow
+refHost.many = refOwner.hooks.compactMap { $0 as? HookRow }
+refHost.slot = ModelRef(refOwner.hooks[1] as! HookRow)
+check("@ModelRef alive", refHost.$pointed.isAlive, true)
+check("@ModelRef not a parent", pointedRow?.node.isUniquelyReferenced, true)
+check("ModelRef identity", refHost.$pointed.alive.map { ModelRef($0 as! HookRow) } == pointedRow.map { ModelRef($0) }, true)
+refOwner.hooks.removeFirst()
+check("@ModelRef removed with its owner", refHost.$pointed.isAlive, false)
+check("@ModelRef collection keeps alive elements", refHost.$many.alive.map(\.id), [2])
+check("ModelRef payload alive", refHost.slot?.isAlive, true)
 
 if failures > 0 {
     print("wasm smoke: \(failures) check(s) failed")

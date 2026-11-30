@@ -11,6 +11,7 @@ struct SwiftModelMacroPlugin: CompilerPlugin {
         ModelTrackedMacro.self,
         ModelIgnoredMacro.self,
         ModelDependencyMacro.self,
+        ModelRefMacro.self,
     ]
 }
 
