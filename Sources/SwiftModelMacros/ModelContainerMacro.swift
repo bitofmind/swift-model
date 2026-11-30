@@ -19,8 +19,10 @@ public struct ModelContainerMacro: ExtensionMacro {
                 $0.decl.isStoredProperty
             }
 
-            let visits = memberList.compactMap { member in
+            let visits = memberList.compactMap { member -> String? in
                 if let variable = member.decl.as(VariableDeclSyntax.self), let identifier = variable.identifier {
+                    // A reference never holds a child: its storage is an opaque `ModelRef`.
+                    if variable.isModelRef { return nil }
                     // An `any` existential may hold a model whose type is only known at runtime.
                     let verb = variable.hasExistentialType && !variable.isImmutable ? "visitExistential" : "visitStatically"
                     return "visitor.\(verb)(at: \\.\(identifier))"

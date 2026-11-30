@@ -121,6 +121,7 @@ extension ModelMacro: ExtensionMacro {
                       !decl.hasMacroApplication("ModelDependency"),
                       let identifier = decl.identifier else { return nil }
 
+                if decl.isModelRef { return "(\"\(identifier)\", $\(identifier) as Any)" }
                 return "(\"\(identifier)\", \(identifier) as Any)"
             }
 
@@ -196,7 +197,7 @@ extension ModelMacro: MemberMacro {
                 return "visitor.visitStatically(at: \\.\(identifier))"
             } else {
                 let visibilityArg = member.isPrivateGetter ? ", visibility: .private" : ""
-                if member.hasExistentialType {
+                if member.hasExistentialType && !member.isModelRef {
                     return "visitor.visitExistential(statePath: \\.\(identifier)\(visibilityArg))"
                 }
                 return "visitor.visitStatically(statePath: \\.\(identifier)\(visibilityArg))"
@@ -221,7 +222,8 @@ extension ModelMacro: MemberMacro {
         {
             let equals: [String] = storedInstanceVariables.compactMap { member in
                 if let identifier = member.identifier, member.isValid {
-                    return "lhs.\( identifier) == rhs.\(identifier)"
+                    let name = member.isModelRef ? "$\(identifier)" : "\(identifier)"
+                    return "lhs.\(name) == rhs.\(name)"
                 } else {
                     return nil
                 }
@@ -241,7 +243,7 @@ extension ModelMacro: MemberMacro {
         {
             let hashables: [String] = storedInstanceVariables.compactMap { member in
                 if let identifier = member.identifier, member.isValid {
-                    return "hasher.combine(\(identifier))"
+                    return "hasher.combine(\(member.isModelRef ? "$" : "")\(identifier))"
                 } else {
                     return nil
                 }
@@ -261,6 +263,16 @@ extension ModelMacro: MemberMacro {
             let stateFields = trackedMutableVars.compactMap { member -> String? in
                 guard let identifier = member.identifier,
                       let binding = member.bindings.first else { return nil }
+                if member.isModelRef, let typeExpr = binding.typeAnnotation?.type.trimmedDescription {
+                    // A reference is stored as an opaque `ModelRef`, so no child visiting,
+                    // reconciling or freezing ever looks inside it.
+                    let refType = "SwiftModel.ModelRef<\(typeExpr)>"
+                    if let initExpr = binding.initializer?.value.trimmedDescription {
+                        return "var \(identifier): \(refType) = SwiftModel.ModelRef(wrappedValue: \(initExpr))"
+                    } else {
+                        return "var \(identifier): \(refType)"
+                    }
+                }
                 if let typeExpr = binding.typeAnnotation?.type.trimmedDescription {
                     if let initExpr = binding.initializer?.value.trimmedDescription {
                         return "var \(identifier): \(typeExpr) = \(initExpr)"
@@ -326,7 +338,8 @@ extension ModelMacro: MemberMacro {
                 guard let identifier = member.identifier?.text,
                       let binding = member.bindings.first else { return nil }
                 if let initExpr = binding.initializer?.value.trimmedDescription {
-                    return "\(identifier): pending.value(for: \\.\(identifier), default: \(initExpr))"
+                    let defaultExpr = member.isModelRef ? "SwiftModel.ModelRef(wrappedValue: \(initExpr))" : initExpr
+                    return "\(identifier): pending.value(for: \\.\(identifier), default: \(defaultExpr))"
                 } else {
                     requiredChecks.append("pending.hasValue(for: \\.\(identifier))")
                     return "\(identifier): pending.value(for: \\.\(identifier))"

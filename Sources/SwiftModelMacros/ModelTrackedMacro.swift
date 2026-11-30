@@ -118,6 +118,50 @@ private func makeGetSet(
     return [readAccessor, writeAccessor]
 }
 
+/// Accessors for a `@ModelRef` property, stored as `ModelRef<T>` in `_State`. They read and
+/// write the whole `ModelRef` through the ordinary tracked subscripts (so observation, test
+/// tracking and undo see the reference, compared by identity) and unwrap / wrap at the edge.
+/// No `_modify`: a reference is replaced, never mutated in place.
+private func makeRefGetSet(
+    identifier: String,
+    index: Int,
+    didSet: CodeBlockItemListSyntax?,
+    willSet: CodeBlockItemListSyntax?
+) -> [AccessorDeclSyntax] {
+    let readArgs = "read: \(index), access: _$modelAccess, get: { $0.\(identifier) }, path: \\_State.\(identifier)"
+    let writeArgs = "write: \(index), access: _$modelAccess, get: { $0.\(identifier) }, set: { $0.\(identifier) = $1 }, path: \\_State.\(identifier)"
+
+    let readAccessor: AccessorDeclSyntax =
+    """
+    get {
+        _$modelSource[\(raw: readArgs)].wrappedValue
+    }
+    """
+
+    let writeAccessor: AccessorDeclSyntax
+    if didSet != nil || willSet != nil {
+        writeAccessor =
+        """
+        nonmutating set {
+            guard !_$modelSource._storePendingIfNeeded(\\.\(raw: identifier), SwiftModel.ModelRef(wrappedValue: newValue)) else { return }
+            let oldValue = _$modelSource[\(raw: readArgs)].wrappedValue
+            _ = oldValue
+            \(willSet?.trimmed ?? "")
+            _$modelSource[\(raw: writeArgs)] = SwiftModel.ModelRef(wrappedValue: newValue)
+            \(didSet?.trimmed ?? "")
+        }
+        """
+    } else {
+        writeAccessor =
+        """
+        nonmutating set {
+            _$modelSource[\(raw: writeArgs)] = SwiftModel.ModelRef(wrappedValue: newValue)
+        }
+        """
+    }
+    return [readAccessor, writeAccessor]
+}
+
 /// Extracts identifier, willSet, didSet from a `VariableDeclSyntax`.
 private func extractPropertyInfo(
     _ property: VariableDeclSyntax
@@ -193,6 +237,9 @@ public struct ModelTrackedMacro: AccessorMacro, PeerMacro {
 
         let role = PositionRole(index: index, count: count)
         let initAccessor: AccessorDeclSyntax
+        // A `@ModelRef` property is stored as `ModelRef<T>` in `_State`.
+        let isRef = property.isModelRef
+        let stored = isRef ? "SwiftModel.ModelRef(wrappedValue: newValue)" : "newValue"
 
         switch role {
         case .only:
@@ -201,7 +248,7 @@ public struct ModelTrackedMacro: AccessorMacro, PeerMacro {
             @storageRestrictions(initializes: _$modelAccess, _$modelSource)
             init(newValue) {
                 _$modelAccess = _ModelAccessBox()
-                _ModelSourceBox<Self>._threadLocalStoreFirst(\\.\(raw: identifier), newValue)
+                _ModelSourceBox<Self>._threadLocalStoreFirst(\\.\(raw: identifier), \(raw: stored))
                 _$modelSource = ._popFromThreadLocal(Self._makeState)
             }
             """
@@ -211,7 +258,7 @@ public struct ModelTrackedMacro: AccessorMacro, PeerMacro {
             @storageRestrictions(initializes: _$modelAccess)
             init(newValue) {
                 _$modelAccess = _ModelAccessBox()
-                _ModelSourceBox<Self>._threadLocalStoreFirst(\\.\(raw: identifier), newValue)
+                _ModelSourceBox<Self>._threadLocalStoreFirst(\\.\(raw: identifier), \(raw: stored))
             }
             """
         case .middle(let idx):
@@ -220,7 +267,7 @@ public struct ModelTrackedMacro: AccessorMacro, PeerMacro {
             @storageRestrictions(initializes: _$private\(raw: idx))
             init(newValue) {
                 _$private\(raw: idx) = ()
-                _ModelSourceBox<Self>._threadLocalStoreOrLatest(\\.\(raw: identifier), newValue)
+                _ModelSourceBox<Self>._threadLocalStoreOrLatest(\\.\(raw: identifier), \(raw: stored))
             }
             """
         case .last:
@@ -228,11 +275,14 @@ public struct ModelTrackedMacro: AccessorMacro, PeerMacro {
             """
             @storageRestrictions(initializes: _$modelSource)
             init(newValue) {
-                _$modelSource = _ModelSourceBox<Self>._threadLocalStoreAndPop(\\.\(raw: identifier), newValue, Self._makeState)
+                _$modelSource = _ModelSourceBox<Self>._threadLocalStoreAndPop(\\.\(raw: identifier), \(raw: stored), Self._makeState)
             }
             """
         }
 
+        if isRef {
+            return [initAccessor] + makeRefGetSet(identifier: identifier, index: index, didSet: didSet, willSet: willSet)
+        }
         return [initAccessor] + makeGetSet(identifier: identifier, index: index, didSet: didSet, willSet: willSet, isFunctionType: property.hasFunctionType, isExistential: property.hasExistentialType)
     }
 
