@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.6.0] — Ownership audit, `@Memoized` and Swift 6.4
+
 ### Added
 
 - **`@Memoized` caches a computed property with `node.memoize`, keyed by the property's name.** `@Memoized var sorted: [Item] { items.sorted() }` expands to `node.memoize(for: SwiftModel._MemoizedKey("sorted")) { items.sorted() }`, so two memoized properties never share a cache, and none shares one with a `memoize(for:)` call. It can also be written on the getter, `var sorted: [Item] { @Memoized get { … } }`. `@Memoized(debug: .triggers())` passes debug options through, as `memoize(for:debug:)` takes them. A cached read is about 5% cheaper than with the key-less `memoize { }`'s call-site key. A key path key measured about 10% more expensive than the call-site key, which is why the key is the name.
