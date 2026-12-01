@@ -1,4 +1,7 @@
-// swift-tools-version:6.1
+// swift-tools-version:6.4
+// Swift 6.4 is the minimum since 1.6 (`@Memoized` needs a body macro on a property, which
+// earlier compilers reject). The `swift(>=6.3)` / `compiler(>=6.4)` gates below are now
+// always true and can be folded in a follow-up.
 // Bumped from 6.0 to 6.1 for the `traits:` parameter on `.package(...)`, used by
 // swift-custom-dump below (unconditionally) and swift-dependencies (only on
 // `swift(>=6.3)` — see the gate further down). swift-dependencies can't take an

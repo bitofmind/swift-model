@@ -3,14 +3,14 @@
 Contributor notes on the GitHub Actions setup (`.github/workflows/ci.yml`). Read when a CI job fails or when changing the workflow, `Package.swift` platform conditions or `scripts/ci-test`.
 
 GitHub Actions (`.github/workflows/ci.yml`):
-- **macOS** (matrix: `parallel` | `serial`): `macos-15`, default Xcode, `swift test`.
+- **macOS** (matrix: `parallel` | `serial`): `macos-26`, latest Xcode, `swift test`.
 - **macOS (TSan)**: full parallel suite under `--sanitize=thread` at `SWIFT_MODEL_TIMEOUT_SCALE=6`;
   fails on ANY `WARNING: ThreadSanitizer` in the log (TSan doesn't fail the exit code itself).
   Skips the one documented-unsupported interop test
   (`testObservedStreamWithModelAccessingObservable`, which races by design in test code).
   The suite has been TSan-clean since the 2026-07-02 concurrency-audit fixes — any report is a
   regression.
-- **Linux** (matrix: `parallel` | `serial`): `ubuntu-latest`, `swift:6.3.0` container, `scripts/ci-test` (wraps `swift test` — see below).
+- **Linux** (matrix: `parallel` | `serial`): `ubuntu-latest`, `swift:6.4.2` container, `scripts/ci-test` (wraps `swift test` — see below).
 - **Android**: compile-only cross-compile to `aarch64-unknown-linux-android28`.
 - **WASM**: build to `wasm32-unknown-wasip1` — the library on its own,
   plus `--build-tests`, which links a full test executable. The link step needs
@@ -55,6 +55,6 @@ green across repeated runs. `fail-fast: false` so one mode's flake doesn't
 suppress the other's signal.
 
 
-`swift-tools-version` is **6.1** — minimum required for the `traits:` parameter
-on `.package(...)`, used by the `swift-custom-dump` fork dependency. Pre-6.1
-Swift toolchains can't read this manifest.
+`swift-tools-version` is **6.4** (since 1.6): `@Memoized` attaches a body macro to a
+property, which earlier compilers reject. CI builds with Swift 6.4.2 everywhere (the
+Linux container, the Android and WASM SDKs) and the latest Xcode on `macos-26`.

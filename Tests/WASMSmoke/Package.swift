@@ -1,4 +1,4 @@
-// swift-tools-version:6.1
+// swift-tools-version:6.4
 // A tiny executable that exercises SwiftModel under wasm32 at runtime. The test suite
 // itself can't run on WASI yet (see Docs/Contributing/CI.md), so this covers the code paths
 // that have broken there before. Run it with `scripts/wasm-smoke`.

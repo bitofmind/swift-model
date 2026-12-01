@@ -1,6 +1,6 @@
 # SwiftModel
 
-[![Swift 6.1+](https://img.shields.io/badge/Swift-6.1%2B-orange.svg)](https://swift.org)
+[![Swift 6.4+](https://img.shields.io/badge/Swift-6.4%2B-orange.svg)](https://swift.org)
 [![Swift Package Manager](https://img.shields.io/badge/SPM-compatible-brightgreen.svg)](https://swift.org/package-manager)
 [![macOS](https://img.shields.io/github/actions/workflow/status/bitofmind/swift-model/ci.yml?branch=main&label=macOS)](https://github.com/bitofmind/swift-model/actions/workflows/ci.yml)
 [![Linux](https://img.shields.io/github/actions/workflow/status/bitofmind/swift-model/ci.yml?branch=main&label=Linux)](https://github.com/bitofmind/swift-model/actions/workflows/ci.yml)
