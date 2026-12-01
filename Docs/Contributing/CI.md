@@ -3,7 +3,7 @@
 Contributor notes on the GitHub Actions setup (`.github/workflows/ci.yml`). Read when a CI job fails or when changing the workflow, `Package.swift` platform conditions or `scripts/ci-test`.
 
 GitHub Actions (`.github/workflows/ci.yml`):
-- **macOS** (matrix: `parallel` | `serial`): `macos-26`, latest Xcode, `swift test`.
+- **macOS** (matrix: `parallel` | `serial`): `macos-26`, latest Xcode (26.6) for the SDK plus the swift.org Swift 6.4.2 toolchain (no hosted image has Xcode 27 yet), `swift test`.
 - **macOS (TSan)**: full parallel suite under `--sanitize=thread` at `SWIFT_MODEL_TIMEOUT_SCALE=6`;
   fails on ANY `WARNING: ThreadSanitizer` in the log (TSan doesn't fail the exit code itself).
   Skips the one documented-unsupported interop test
@@ -57,4 +57,4 @@ suppress the other's signal.
 
 `swift-tools-version` is **6.4** (since 1.6): `@Memoized` attaches a body macro to a
 property, which earlier compilers reject. CI builds with Swift 6.4.2 everywhere (the
-Linux container, the Android and WASM SDKs) and the latest Xcode on `macos-26`.
+Linux container, the Android and WASM SDKs) and, on `macos-26`, the swift.org 6.4.2 toolchain with the latest Xcode's SDK.
