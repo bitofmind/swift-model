@@ -1,0 +1,92 @@
+// `@Memoized` needs Swift 6.4: earlier compilers can't attach a body macro to a
+// property or getter.
+#if compiler(>=6.4)
+import Testing
+import ConcurrencyExtras
+@testable import SwiftModel
+
+/// Counts how often a memoized body runs.
+private final class RunCounter: Sendable {
+    private let count = LockIsolated(0)
+    var value: Int { count.value }
+    func run() { count.withValue { $0 += 1 } }
+}
+
+@Model private struct MemoList {
+    var items: [Int] = [3, 1, 2]
+    var threshold = 0
+    let sortRuns = RunCounter()
+    let filterRuns = RunCounter()
+
+    @Memoized var sorted: [Int] {
+        sortRuns.run()
+        return items.sorted()
+    }
+
+    // The getter form, and a second property with the same type and dependencies: the
+    // key is the property, so the two never share a cache.
+    var filtered: [Int] {
+        @Memoized get {
+            filterRuns.run()
+            return items.filter { $0 > threshold }
+        }
+    }
+
+    @Memoized var sortedAgain: [Int] {
+        items.sorted { $0 > $1 }
+    }
+}
+
+@Suite(.modelTesting(exhaustivity: .off))
+struct MemoizedAttributeTests {
+    @Test func readsAreCached() {
+        let list = MemoList().withAnchor()
+        #expect(list.sorted == [1, 2, 3])
+        #expect(list.sorted == [1, 2, 3])
+        #expect(list.filtered == [3, 1, 2])
+        #expect(list.filtered == [3, 1, 2])
+        #expect(list.sortRuns.value == 1)
+        #expect(list.filterRuns.value == 1)
+    }
+
+    @Test func aWriteToADependencyRecomputes() {
+        let list = MemoList().withAnchor()
+        #expect(list.sorted == [1, 2, 3])
+        list.items.append(0)
+        #expect(list.sorted == [0, 1, 2, 3])
+        list.threshold = 1
+        #expect(list.filtered == [3, 2])
+    }
+
+    @Test func eachPropertyHasItsOwnCache() {
+        let list = MemoList().withAnchor()
+        #expect(list.sorted == [1, 2, 3])
+        #expect(list.sortedAgain == [3, 2, 1])
+        #expect(list.sorted == [1, 2, 3])
+    }
+
+    @Test func resetByKeyPath() {
+        let list = MemoList().withAnchor()
+        _ = list.sorted
+        let runs = list.sortRuns.value
+        list.node.resetMemoization(for: \MemoList.sorted)
+        _ = list.sorted
+        #expect(list.sortRuns.value == runs + 1)
+    }
+
+    @Test func observersUpdate() async {
+        let list = MemoList().withAnchor()
+        let seen = LockIsolated<[[Int]]>([])
+        list.node.forEach(Observed { list.sorted }) { value in seen.withValue { $0.append(value) } }
+        await expect(seen.value == [[1, 2, 3]])
+        list.items = [5, 4]
+        await expect(seen.value.last == [4, 5])
+    }
+
+    @Test func unanchoredIsAPlainComputedProperty() {
+        let list = MemoList()
+        #expect(list.sorted == [1, 2, 3])
+        #expect(list.filtered == [3, 1, 2])
+    }
+}
+#endif
