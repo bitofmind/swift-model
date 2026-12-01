@@ -81,6 +81,28 @@ struct MemoizedMacroTests {
         }
     }
 
+    @Test func withCustomKey() {
+        assertMacro {
+            """
+            struct List {
+                @Memoized(key: "sortedItems", debug: .triggers()) var sorted: [Int] {
+                    items.sorted()
+                }
+            }
+            """
+        } expansion: {
+            """
+            struct List {
+                var sorted: [Int] {
+                    return node.memoize(for: "sortedItems", debug: .triggers()) {
+                        items.sorted()
+                    }
+                }
+            }
+            """
+        }
+    }
+
     @Test func onThrowingGetterIsAnError() {
         assertMacro {
             """

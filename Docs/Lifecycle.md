@@ -75,7 +75,9 @@ All three share the same options (`initial`, `removeDuplicates`, `coalesceUpdate
 
 For `Equatable` results, observers are notified only when a recompute produces a different value. The cache is keyed by the property's name, so two memoized properties never share one. `@Memoized(debug: .triggers())` prints what made it recompute (see [Debugging](Debugging.md)).
 
-Use `node.memoize(for:)` with a key you build yourself when the value isn't a whole computed property: it depends on arguments, it is part of a larger function, it lives in a generic helper, or you reset it by hand with `node.resetMemoization(for:)`:
+To reset a memoized property by hand, give it a key of your own, `@Memoized(key: "processed")`, and call `node.resetMemoization(for: "processed")`. The key can't use the model's own members: use a literal, an enum case or another static value.
+
+Use `node.memoize(for:)` with a key you build yourself when the value isn't a whole computed property: it depends on arguments, it is part of a larger function, or it lives in a generic helper:
 
 ```swift
 func comment(for segment: Segment) -> Comment? {

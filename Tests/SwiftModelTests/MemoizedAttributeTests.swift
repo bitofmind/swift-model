@@ -44,6 +44,18 @@ extension MemoNamed {
     }
 }
 
+private enum MemoKey: Hashable, Sendable { case total }
+
+@Model private struct MemoKeyed {
+    var values = [1, 2, 3]
+    let runs = RunCounter()
+
+    @Memoized(key: MemoKey.total) var total: Int {
+        runs.run()
+        return values.reduce(0, +)
+    }
+}
+
 @Model private struct MemoAdjustable: MemoNamed {
     var value = 1
     let getRuns = RunCounter()
@@ -132,6 +144,16 @@ struct MemoizedAttributeTests {
         let explicit = list.node.memoize(for: "sorted") { [0] }
         #expect(explicit == [0])
         #expect(list.sorted == [1, 2, 3])
+    }
+
+    @Test func customKeyCanBeReset() {
+        let model = MemoKeyed().withAnchor()
+        #expect(model.total == 6)
+        #expect(model.total == 6)
+        let runs = model.runs.value
+        model.node.resetMemoization(for: MemoKey.total)
+        #expect(model.total == 6)
+        #expect(model.runs.value == runs + 1)
     }
 
     @Test func observersUpdate() async {

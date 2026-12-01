@@ -106,9 +106,10 @@ public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "Mode
 /// `Equatable` type, only when the new value differs.
 ///
 /// The key is the property's name, so two memoized properties never share a cache, and a
-/// `node.memoize(for:)` call never shares one with a memoized property. For a value that
-/// depends on arguments, that you reset by hand with `node.resetMemoization(for:)`, or to
-/// memoize part of a function, call `node.memoize(for:)` with a key you build yourself.
+/// `node.memoize(for:)` call never shares one with a memoized property. To reset the value by
+/// hand, give it a key: `@Memoized(key: "sorted")` and `node.resetMemoization(for: "sorted")`.
+/// For a value that depends on arguments, or to memoize part of a function, call
+/// `node.memoize(for:)` with a key you build yourself.
 ///
 /// It can also be written on the getter: `var filtered: [Item] { @Memoized get { … } }`.
 ///
@@ -120,6 +121,25 @@ public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "Mode
 /// property or getter. Use `node.memoize(for:)` there.
 @attached(body)
 public macro Memoized(debug: DebugOptions? = nil) = #externalMacro(module: "SwiftModelMacros", type: "MemoizedMacro")
+
+/// `@Memoized` with a cache key of your own, so the value can be reset with
+/// `node.resetMemoization(for:)`:
+///
+/// ```swift
+/// @Memoized(key: "processed") var processed: [ProcessedItem] {
+///     expensiveProcessing(data)
+/// }
+///
+/// func forceRefresh() {
+///     node.resetMemoization(for: "processed")
+/// }
+/// ```
+///
+/// The key must be unique among the model's memoized values, as for `memoize(for:)`. Like
+/// `debug:`, it can't use the model's own members (`self`): use a literal, an enum case or
+/// another static value.
+@attached(body)
+public macro Memoized<Key: Hashable & Sendable>(key: Key, debug: DebugOptions? = nil) = #externalMacro(module: "SwiftModelMacros", type: "MemoizedMacro")
 
 /// The cache key `@Memoized` passes to `memoize(for:)`: the property's name. A distinct
 /// type, so it never equals a key passed to `memoize(for:)` directly. Not for direct use.
