@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **An ownership audit finds the code that SwiftModel 2.0's single ownership will treat differently.** In 2.0 every model has one owner, and other places point at it with `@ModelRef`. Run with the environment variable `SWIFT_MODEL_OWNERSHIP=audit` and SwiftModel logs, once each, to standard error: a model held by two or more properties once a write or its `node.transaction` completes (naming both, e.g. `SharingEditor.pool` and `SharingShow.pool`); a model anchored in one tree stored in another; a default dependency model first read below a `withDependencies` override, which today takes that reader's dependencies rather than the root's; and one dependency-model instance injected at two models, or a model held by a property that is also injected as a dependency. `SWIFT_MODEL_OWNERSHIP_LOG=<path>` appends tab-separated lines to a file instead, to collect several test processes. The audit only logs: it changes no behaviour and fails no test. Adding a model to its new place and removing it from the old one inside a single `node.transaction` is not reported. Across SwiftModel's own suite it reports only tests written to exercise sharing.
+
 ---
 
 ## [1.5.0] — References to models owned elsewhere

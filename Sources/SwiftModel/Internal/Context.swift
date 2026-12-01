@@ -192,6 +192,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         var dependencyModels: [AnyHashableSendable: ModelDependencies.DepModelEntry] = [:]
         let modelSetupDeps = modelSetup?.dependencies ?? []
         let hasOverrides = dependencies != nil || !modelSetupDeps.isEmpty
+        hasOwnDependencyOverrides = hasOverrides
 
         if hasOverrides || parent == nil {
             // Full ceremony: root context, or context with explicit dependency overrides.
@@ -831,6 +832,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     }
 
     override var typeDescription: String { String(describing: M.self) }
+
+    override func storedPropertyName(of path: AnyKeyPath) -> String? {
+        SwiftModel.propertyName(from: _modelSeed, anyPath: path)
+    }
 
     override var selfPath: AnyKeyPath { \M.self }
 
@@ -2067,6 +2072,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[containerPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
+                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
                 // Only update myModelRef for same-hierarchy children (child.lock === self.lock).
@@ -2137,6 +2143,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[containerPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
+                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
                 if child.lock === self.lock {
@@ -2273,6 +2280,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[collectionPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
+                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[collectionPath, default: [:]][modelRef] = child
                 if child.lock === self.lock {

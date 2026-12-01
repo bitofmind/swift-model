@@ -158,6 +158,17 @@ func onActivate() {
 }
 ```
 
+#### Preparing for single ownership
+
+SwiftModel 2.0 gives every model one owner. Only the property that holds it keeps it alive and decides its place in the hierarchy; every other place points at it with [`@ModelRef`](#referencing-models-owned-elsewhere). To find the places in your code that 2.0 will treat differently, run your app or tests with the environment variable `SWIFT_MODEL_OWNERSHIP=audit`. It changes nothing and fails no test. It logs to standard error, once each:
+
+- a model held by two or more properties once a write (or the `node.transaction` it is part of) completes,
+- a model anchored in one tree stored in a property of another,
+- a default dependency model (`liveValue`/`testValue`) first read below a `withDependencies` override, so its own dependencies come from that reader rather than the root,
+- one dependency-model instance injected at two models, or a model held by a property that is also injected as a dependency.
+
+To collect findings from several test processes, set `SWIFT_MODEL_OWNERSHIP_LOG=<path>` instead: each finding is appended to that file as one tab-separated line.
+
 ## SwiftUI Integration
 
 Where plain SwiftUI uses `ObservableObject` + `@ObservedObject`, SwiftModel uses `@Model` + `@ObservedModel`. Accessing child models and derived properties works the way you'd expect:

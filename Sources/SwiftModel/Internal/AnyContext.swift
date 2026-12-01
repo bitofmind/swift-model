@@ -155,6 +155,10 @@ class AnyContext: @unchecked Sendable {
     /// and starts the search from the parent — preventing dep models from shadowing
     /// the root's explicit overrides with their own `testValue` dep defaults.
     var isDepContext: Bool = false
+
+    /// Whether this context applies its own dependency overrides (`withDependencies`),
+    /// rather than only inheriting its parent's. Set once in `Context.init`.
+    var hasOwnDependencyOverrides = false
     /// The `ModelRef` key under which this context is registered in its parent's `children` dict.
     /// Set by `childContext` when the context is first inserted. Used by the hashed fallback of
     /// `Context.childFastPathLocked` (and by `removeChild`): instead of constructing the element
@@ -1535,6 +1539,9 @@ class AnyContext: @unchecked Sendable {
 
     var typeDescription: String { fatalError() }
 
+    /// The name of the stored property `path` refers to, when it can be named.
+    func storedPropertyName(of path: AnyKeyPath) -> String? { nil }
+
     func generateKey() -> Int {
         lock {
             defer { nextKey += 1 }
@@ -1706,6 +1713,23 @@ class AnyContext: @unchecked Sendable {
             let reference = modelRef
             if let child = reference.context, child.rootParent === rootParent {
                 if addDependencyContextIfAbsent(child, for: ObjectIdentifier(D.self)) {
+                    // `cacheKey == nil`: injected with `withDependencies` (a read passes
+                    // its key). An injected model that is already live was either
+                    // injected before, or is held by a property.
+                    if cacheKey == nil, auditsOwnership {
+                        let injector = typeDescription
+                        if child.isDepContext {
+                            let firstInjector = child.parents.first?.typeDescription ?? "?"
+                            postSetups.append {
+                                child.reportOwnership(.dependencyInjectedTwice, model: child.typeDescription, places: [firstInjector, injector])
+                            }
+                        } else {
+                            postSetups.append {
+                                let owner = child.owningPlaces.first ?? "?"
+                                child.reportOwnership(.childInjectedAsDependency, model: child.typeDescription, places: [owner, injector])
+                            }
+                        }
+                    }
                     child.addParent(self, callbacks: &postSetups)
                 }
                 return
@@ -1790,6 +1814,12 @@ class AnyContext: @unchecked Sendable {
                     }
                     // Guard defensively — see equivalent comment at the other call site above.
                     guard model.context == nil else { return }
+                    if auditsOwnership, self !== rootParent, let overriding = nearestOwnDependencyOverride() {
+                        let reader = typeDescription
+                        postSetups.append { [self] in
+                            reportOwnership(.dependencyFirstReader, model: String(describing: D.self), places: [reader, overriding])
+                        }
+                    }
                     let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: self, isDepContext: true)
                     child.withModificationActiveCount { $0 = anyModificationActiveCount }
                     // For a grafted (separately-anchored) self, `rootParent.lock !== self.lock`
@@ -1825,6 +1855,13 @@ class AnyContext: @unchecked Sendable {
                 let pendingKey = _PendingDepKey(typeID: ObjectIdentifier(D.self), modelID: model.modelID)
                 let depTypeID = ObjectIdentifier(D.self)
                 if let existing = rootParent.cachedDependencyValue(for: pendingKey) as? Context<D> {
+                    if auditsOwnership {
+                        let firstInjector = existing.parents.first?.typeDescription ?? "?"
+                        let injector = typeDescription
+                        postSetups.append {
+                            existing.reportOwnership(.dependencyInjectedTwice, model: existing.typeDescription, places: [firstInjector, injector])
+                        }
+                    }
                     model.withContextAdded(context: existing)
                     model.modelContext = ModelContext(context: existing)
                     if addDependencyContextIfAbsent(existing, for: depTypeID) {
