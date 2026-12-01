@@ -65,19 +65,7 @@ All three share the same options (`initial`, `removeDuplicates`, `coalesceUpdate
 
 ### Memoized computed properties
 
-`node.memoize { … }` caches an expensive computation, tracks the dependencies it reads, and recomputes only when one of them changes — then notifies observers (including SwiftUI):
-
-```swift
-var processedData: [ProcessedItem] {
-    node.memoize { items.map(processItem) }
-}
-```
-
-The cache key is synthesised from the call site (pass `for:` to override). For `Equatable` results, memoize also suppresses updates when a recompute produces the same value.
-
-A call-site key means one cache per call site, not per argument: a helper such as `func filtered(by query: String) -> [Item] { node.memoize { … query … } }` returns the first query's result for every query. Pass a key built from the arguments instead, `node.memoize(for: query) { … }`.
-
-With Swift 6.4 or later, `@Memoized` writes the same thing for a computed property, keyed by the property itself:
+`@Memoized` caches an expensive computed property. It tracks the model properties the body reads, recomputes only when one of them changes, and then notifies observers (including SwiftUI):
 
 ```swift
 @Memoized var processedData: [ProcessedItem] {
@@ -85,7 +73,32 @@ With Swift 6.4 or later, `@Memoized` writes the same thing for a computed proper
 }
 ```
 
-It expands to `node.memoize(for: \Self.processedData) { … }`, so two memoized properties never share a cache and `node.resetMemoization(for: \.processedData)` drops the cached value. Earlier compilers can't attach this kind of macro to a property; use `node.memoize(for:)` there.
+For `Equatable` results, observers are notified only when a recompute produces a different value. The cache is keyed by the property's name, so two memoized properties never share one. `@Memoized(debug: .triggers())` prints what made it recompute (see [Debugging](Debugging.md)).
+
+Use `node.memoize(for:)` with a key you build yourself when the value isn't a whole computed property: it depends on arguments, it is part of a larger function, or it lives in a generic helper. The key must cover every input that isn't model state: model properties read in the body are tracked, arguments are not.
+
+```swift
+func comment(for segment: Segment) -> Comment? {
+    node.memoize(for: segment.id) {
+        comments.first { $0.segmentID == segment.id }
+    }
+}
+```
+
+To recompute when something outside the model changed, read a counter in the body and increment it. The value is recomputed and observers are notified, as for any other change:
+
+```swift
+var revision = 0
+
+@Memoized var catalog: [Item] {
+    _ = revision
+    return loadCatalog()
+}
+
+func catalogChanged() { revision += 1 }
+```
+
+`node.resetMemoization(for:)` is deprecated: it dropped the cache without telling observers, so a view showing the value kept the old one. The key-less `node.memoize { … }` is deprecated too. It keyed the cache by its call site, so a helper like `comment(for:)` above, called with different arguments, returned the first call's result every time.
 
 ### Cancellation
 

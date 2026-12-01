@@ -176,6 +176,7 @@ struct MemoizeTests {
 
     // MARK: - Reset Memoization
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test func testResetMemoizationClearsCache() async throws {
         let model = ResetModel().withAnchor()
 
@@ -585,6 +586,7 @@ struct MemoizeTests {
 
     // MARK: - Reset Memoization Then Immediate Re-access
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test(arguments: UpdatePath.allCases)
     func testResetMemoizationThenImmediateReaccess(updatePath: UpdatePath) async throws {
         let model = updatePath.withOptions { ResetImmediateModel().withAnchor() }
@@ -606,6 +608,7 @@ struct MemoizeTests {
         #expect(model.computeCount.value == 2, "Third access must use cache (no recompute)")
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test(arguments: UpdatePath.allCases)
     func testResetMemoizationThenImmediateReaccess_WithAnchor(updatePath: UpdatePath) async throws {
         let model = updatePath.withOptions { ResetImmediateModel().withAnchor() }
@@ -697,6 +700,7 @@ struct MemoizeTests {
 
     // MARK: - Concurrent Reset and Access
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test
     func testConcurrentResetAndAccess() async throws {
         let model = ConcurrentResetModel().withAnchor()
@@ -747,11 +751,9 @@ struct MemoizeTests {
     var value = 0
     let computeCount = LockIsolated(0)
 
-    var doubled: Int {
-        node.memoize {
-            computeCount.withValue { $0 += 1 }
-            return value * 2
-        }
+    @Memoized var doubled: Int {
+        computeCount.withValue { $0 += 1 }
+        return value * 2
     }
 }
 
@@ -760,18 +762,14 @@ struct MemoizeTests {
     let computeCountA = LockIsolated(0)
     let computeCountB = LockIsolated(0)
 
-    var doubledA: Int {
-        node.memoize {
-            computeCountA.withValue { $0 += 1 }
-            return value * 2
-        }
+    @Memoized var doubledA: Int {
+        computeCountA.withValue { $0 += 1 }
+        return value * 2
     }
 
-    var tripledA: Int {
-        node.memoize {
-            computeCountB.withValue { $0 += 1 }
-            return value * 3
-        }
+    @Memoized var tripledA: Int {
+        computeCountB.withValue { $0 += 1 }
+        return value * 3
     }
 }
 
@@ -817,6 +815,7 @@ struct MemoizeTests {
         }
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     func resetComputed() {
         node.resetMemoization(for: "computed")
         resetDone = true
@@ -875,6 +874,7 @@ struct MemoizeTests {
         }
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     func resetComputed() {
         node.resetMemoization(for: "computed")
     }
@@ -988,6 +988,7 @@ struct MemoizeTests {
         }
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     func resetComputed() {
         node.resetMemoization(for: "computed")
     }

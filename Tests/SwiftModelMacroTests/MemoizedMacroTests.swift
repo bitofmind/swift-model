@@ -1,14 +1,13 @@
 import Testing
 
 // SwiftModelMacros is a host-only macro target; see ModelRefMacroTests.
-// Body macros on accessors need Swift 6.4 (and a matching swift-syntax).
-#if canImport(SwiftModelMacros) && compiler(>=6.4)
+#if canImport(SwiftModelMacros)
 import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import SwiftModelMacros
 import MacroTesting
 
-@Suite(.macros(["Memoized": MemoizedMacro.self], record: .missing))
+@Suite(.macros(["Memoized": MemoizedMacro.self], record: .never))
 struct MemoizedMacroTests {
     @Test func onProperty() {
         assertMacro {
@@ -23,7 +22,7 @@ struct MemoizedMacroTests {
             #"""
             struct List {
                 var sorted: [Int] {
-                    return node.memoize(for: \Self.sorted) {
+                    return node.memoize(for: SwiftModel._MemoizedKey("sorted")) {
                         items.sorted()
                     }
                 }
@@ -49,7 +48,7 @@ struct MemoizedMacroTests {
             struct List {
                 var sorted: [Int] {
                     get {
-                        return node.memoize(for: \Self.sorted) {
+                        return node.memoize(for: SwiftModel._MemoizedKey("sorted")) {
                             let copy = items
                             return copy.sorted()
                         }
@@ -73,7 +72,7 @@ struct MemoizedMacroTests {
             #"""
             struct List {
                 var sorted: [Int] {
-                    return node.memoize(for: \Self.sorted, debug: .triggers(.withValue)) {
+                    return node.memoize(for: SwiftModel._MemoizedKey("sorted"), debug: .triggers(.withValue)) {
                         items.sorted()
                     }
                 }

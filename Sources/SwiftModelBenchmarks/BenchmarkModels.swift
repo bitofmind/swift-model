@@ -103,13 +103,20 @@ extension BenchItem: BenchItemProtocol {}
 
 // MARK: - Source-location keys
 
-/// Default (source-location) keys: a memoize with no explicit key, and keyed
-/// cancellables, the two places a `FileAndLine` is hashed and compared per use.
+/// Memoize keys and keyed cancellables: a `@Memoized` property (keyed by its name), the
+/// same memoize keyed by call site as the deprecated key-less `memoize { }` did, and keyed
+/// cancellables, where a `FileAndLine` is hashed and compared per use.
 @Model struct BenchSourceKeys {
     var value = 1
 
-    var doubled: Int {
-        node.memoize { value * 2 }
+    @Memoized var doubled: Int {
+        value * 2
+    }
+
+    var doubledByCallSite: Int {
+        node.memoize(for: FileAndLine(fileID: #fileID, filePath: #filePath, line: #line, column: #column)) {
+            value * 2
+        }
     }
 
     /// Files `count` cancellables under distinct keys, like the per-row work of a large tree.

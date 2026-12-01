@@ -29,7 +29,7 @@ model.node.debug { model.filter }      // watch just this expression
 The same `debug:` parameter exists on the observation primitives, so you can trace one mechanism in isolation instead of the whole tree:
 
 ```swift
-node.memoize(debug: .init(changes: .value)) { items.sorted() }
+@Memoized(debug: .init(changes: .value)) var sorted: [Item] { items.sorted() }
 node.forEach(Observed(debug: .triggers(.withValue)) { count }) { value in … }
 node.forEach(observeModifications(debug: .triggers())) { _ in autosave() }
 ```

@@ -8,7 +8,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Added
 
-- **`@Memoized` caches a computed property with `node.memoize`, keyed by the property itself (Swift 6.4 or later).** `@Memoized var sorted: [Item] { items.sorted() }` expands to `node.memoize(for: \Self.sorted) { items.sorted() }`, so two memoized properties never share a cache, and `node.resetMemoization(for: \.sorted)` drops the cached value. It can also be written on the getter, `var sorted: [Item] { @Memoized get { … } }`. `@Memoized(debug: .triggers())` passes debug options through, as `memoize(for:debug:)` takes them. Earlier compilers can't attach a body macro to a property or getter, so they report an error where `@Memoized` is used; `node.memoize` stays for those, and for memoizing part of a function or a value that depends on arguments (`node.memoize(for: query) { … }`).
+- **`@Memoized` caches a computed property with `node.memoize`, keyed by the property's name.** `@Memoized var sorted: [Item] { items.sorted() }` expands to `node.memoize(for: SwiftModel._MemoizedKey("sorted")) { items.sorted() }`, so two memoized properties never share a cache, and none shares one with a `memoize(for:)` call. It can also be written on the getter, `var sorted: [Item] { @Memoized get { … } }`. `@Memoized(debug: .triggers())` passes debug options through, as `memoize(for:debug:)` takes them. A cached read is about 5% cheaper than with the key-less `memoize { }`'s call-site key. A key path key measured about 10% more expensive than the call-site key, which is why the key is the name.
 
 - **`node.isAlive` tells whether a model is anchored and not removed.** It is `false` before anchoring and after removal, and it is observed like a property, so a view, `Observed` or `onChange(of:)` updates when the model is removed. It matches `$ref.isAlive` on a `@ModelRef`, so a model and a reference to it use the same word. Use it for display and observation; to act on a model only while it is alive, use `node.ifAlive`.
 
@@ -19,6 +19,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **SwiftModel requires Swift 6.4 (Xcode 27) or later.** `swift-tools-version` is now 6.4. `@Memoized` attaches a body macro to a property, which earlier compilers reject. CI builds and tests with Swift 6.4.2 on Linux, Android and WASM, and with the latest Xcode on macOS. Apps that ship a prebuilt framework built with SwiftModel are unaffected for their own consumers, as long as SwiftModel stays out of the framework's public interface.
 
 - **Storing a removed model now explains itself.** The issue used to read "It is not allowed to add a destructed nor frozen model to …", using internal words. It now says that a removed model can't come alive again, and suggests storing a new model or pointing at the removed one with `@ModelRef`.
+
+### Deprecated
+
+- **The key-less `node.memoize { … }` is deprecated; use `@Memoized` or `node.memoize(for:)`.** It keyed the cache by its call site, so a helper called with different arguments returned the first call's result, and two calls on one line shared a cache. For a whole computed property, write `@Memoized var x: T { … }`. Anywhere else, pass a key built from what the value depends on: `node.memoize(for: query) { … }`. In parallel-apple's editor every key-less use is a whole computed-property getter, which `@Memoized` replaces one for one. The key-less overloads will be removed in 2.0.
+- **`node.resetMemoization(for:)` is deprecated; read a counter in the memoized body and increment it.** Reset dropped the cache and its subscription without notifying observers, so a view showing the value kept the old one until something else made it re-read. A tracked counter (`var revision = 0`, read in the body, `revision += 1` to recompute) marks the value dirty and notifies observers like any other change. In parallel-apple its only use reset a `memoize(for: segment.id)` cache whose body read the segment's comments from its argument, which isn't tracked; a key covering those inputs removes the need. It will be removed in 2.0.
 
 ---
 

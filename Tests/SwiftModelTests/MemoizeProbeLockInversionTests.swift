@@ -29,8 +29,8 @@ import SwiftModel
 
     /// First access sets up tracking — this is the memoize that ends up nested inside the
     /// outer one's `produce()`.
-    var derived: Int {
-        node.memoize { seed &* 2 }
+    @Memoized var derived: Int {
+        seed &* 2
     }
 }
 
@@ -40,8 +40,8 @@ import SwiftModel
     var bump = 0
 
     /// Outer memoize whose `produce()` reaches a *second*, not-yet-established memoize.
-    var combined: Int {
-        node.memoize { leaf.derived &+ 1 }
+    @Memoized var combined: Int {
+        leaf.derived &+ 1
     }
 }
 

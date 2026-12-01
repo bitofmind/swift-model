@@ -1,6 +1,3 @@
-// `@Memoized` needs Swift 6.4: earlier compilers can't attach a body macro to a
-// property or getter.
-#if compiler(>=6.4)
 import Testing
 import ConcurrencyExtras
 @testable import SwiftModel
@@ -129,13 +126,12 @@ struct MemoizedAttributeTests {
         #expect(list.sorted == [1, 2, 3])
     }
 
-    @Test func resetByKeyPath() {
+    @Test func doesNotShareACacheWithAnExplicitKey() {
         let list = MemoList().withAnchor()
-        _ = list.sorted
-        let runs = list.sortRuns.value
-        list.node.resetMemoization(for: \MemoList.sorted)
-        _ = list.sorted
-        #expect(list.sortRuns.value == runs + 1)
+        #expect(list.sorted == [1, 2, 3])
+        let explicit = list.node.memoize(for: "sorted") { [0] }
+        #expect(explicit == [0])
+        #expect(list.sorted == [1, 2, 3])
     }
 
     @Test func observersUpdate() async {
@@ -153,4 +149,3 @@ struct MemoizedAttributeTests {
         #expect(list.filtered == [3, 1, 2])
     }
 }
-#endif

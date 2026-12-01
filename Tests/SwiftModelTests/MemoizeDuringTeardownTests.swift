@@ -32,25 +32,23 @@ struct MemoizeDuringTeardownTests {
     var media: [Int] = [1, 2, 3]
     var segments: [Segment]
 
-    var mediaCount: Int {
-        node.memoize { media.count }
+    @Memoized var mediaCount: Int {
+        media.count
     }
 }
 
 @Model private struct Segment {
     let fallbacks: LockIsolated<Int>
 
-    var timeline: Timeline {
-        node.memoize {
-            if let timeline = node.mapHierarchy(for: .ancestors, transform: { $0 as? Timeline }).first {
-                return timeline
-            }
-            fallbacks.withValue { $0 += 1 }
-            return Timeline(segments: [])
+    @Memoized var timeline: Timeline {
+        if let timeline = node.mapHierarchy(for: .ancestors, transform: { $0 as? Timeline }).first {
+            return timeline
         }
+        fallbacks.withValue { $0 += 1 }
+        return Timeline(segments: [])
     }
 
-    var visibleCount: Int {
-        node.memoize { timeline.mediaCount }
+    @Memoized var visibleCount: Int {
+        timeline.mediaCount
     }
 }
