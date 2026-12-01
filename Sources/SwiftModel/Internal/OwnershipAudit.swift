@@ -1,0 +1,186 @@
+import Foundation
+
+/// Ownership audit: logs the places where a model is held in a way that single
+/// ownership (planned for 2.0) will treat differently. It only logs; it never
+/// changes behaviour and never fails a test.
+///
+/// Turn it on for a whole process with the environment variable
+/// `SWIFT_MODEL_OWNERSHIP=audit`. Findings go to standard error, once per distinct
+/// finding. Set `SWIFT_MODEL_OWNERSHIP_LOG=<path>` (which also turns the audit on) to
+/// append them to a file instead, one tab-separated line each, so the runs of several
+/// test processes can be collected in one place.
+///
+/// Internal tests turn it on per anchor with `ModelOption.auditOwnership`.
+enum OwnershipAudit {
+    enum Kind: String, Sendable {
+        /// A model held by two or more owning properties once the write (or the
+        /// enclosing transaction) completed.
+        case secondOwner
+        /// A model anchored in one tree stored in a property of another tree.
+        case crossTree
+        /// A default dependency model (`liveValue`/`testValue`) first read below a
+        /// dependency override: today it takes that reader's dependencies.
+        case dependencyFirstReader
+        /// The same dependency-model instance injected at two models.
+        case dependencyInjectedTwice
+        /// A model stored in a property that is also injected as a dependency.
+        case childInjectedAsDependency
+    }
+
+    struct Finding: Hashable, Sendable {
+        var kind: Kind
+        /// The model type the finding is about.
+        var model: String
+        /// The places involved, e.g. `"TwoLists.left"`, in the order they were reached.
+        var places: [String]
+
+        var message: String {
+            switch kind {
+            case .secondOwner:
+                return "\(model) is held by \(places.joined(separator: " and ")). With single ownership only \(places[0]) keeps it alive and decides where it sits; the others only point at it. Use @ModelRef where a place only points at it."
+            case .crossTree:
+                return "\(model), anchored in another tree (\(places[0])), is stored in \(places[1]). With single ownership this store is dropped. Use @ModelRef to point at it."
+            case .dependencyFirstReader:
+                return "\(model) is a default dependency model first read by \(places[0]), below a dependency override at \(places[1]). It takes that reader's dependencies today; with single ownership it takes the root's."
+            case .dependencyInjectedTwice:
+                return "The same \(model) instance is injected as a dependency at \(places.joined(separator: " and ")). With single ownership inject it once, at a common ancestor."
+            case .childInjectedAsDependency:
+                return "\(model) is held by \(places[0]) and also injected as a dependency at \(places[1]). With single ownership the property owns it and the injection only points at it."
+            }
+        }
+    }
+
+    private static let environment = ProcessInfo.processInfo.environment
+    private static let logPath: String? = environment["SWIFT_MODEL_OWNERSHIP_LOG"]
+
+    /// True when the environment turns the audit on for every anchor in the process.
+    static let isEnabledByEnvironment: Bool =
+        environment["SWIFT_MODEL_OWNERSHIP"]?.lowercased() == "audit" || logPath != nil
+
+    private static let reported = LockedValue<Set<Finding>>([])
+    private static let recorded = LockedValue<[Finding]>([])
+
+    /// Every finding reported under `ModelOption.auditOwnership`, for tests. Not
+    /// deduplicated, so a test sees its own findings even when another test reported
+    /// the same one first. Tests filter by their own (private) model type names.
+    static var recordedFindings: [Finding] { recorded.value }
+
+    static func report(_ finding: Finding, recordForTesting: Bool) {
+        if recordForTesting {
+            recorded.withValueInPlace { $0.append(finding) }
+        }
+        let isNew = reported.withValueInPlace { $0.insert(finding).inserted }
+        guard isNew else { return }
+        emit(finding)
+    }
+
+    private static func emit(_ finding: Finding) {
+        if let logPath {
+            let line = ([finding.kind.rawValue, finding.model] + finding.places).joined(separator: "\t") + "\n"
+            reported.withValueInPlace { _ in // serialize file appends
+                if let file = fopen(logPath, "a") {
+                    fputs(line, file)
+                    fclose(file)
+                }
+            }
+        } else {
+            fputs("SwiftModel ownership audit: \(finding.message)\n", stderr)
+        }
+    }
+}
+
+extension AnyContext {
+    /// Whether this tree logs ownership findings.
+    var auditsOwnership: Bool {
+        options.contains(.auditOwnership) || OwnershipAudit.isEnabledByEnvironment
+    }
+
+    func reportOwnership(_ kind: OwnershipAudit.Kind, model: String, places: [String]) {
+        OwnershipAudit.report(
+            .init(kind: kind, model: model, places: places),
+            recordForTesting: options.contains(.auditOwnership)
+        )
+    }
+
+    /// The type of the nearest context from `self` up to (not including) the root
+    /// that applies its own dependency overrides, or nil.
+    func nearestOwnDependencyOverride() -> String? {
+        let root = rootParent
+        var current: AnyContext? = self
+        while let context = current, context !== root {
+            if context.hasOwnDependencyOverrides { return context.typeDescription }
+            current = context.parents.first
+        }
+        return nil
+    }
+
+    /// The properties that hold `self`, as `"ParentType.property"`, dependency
+    /// readers excluded. One parent can hold it in several properties. Takes each
+    /// parent's lock in turn; call without holding any hierarchy lock.
+    var owningPlaces: [String] {
+        var seen: Set<ObjectIdentifier> = []
+        return parents.flatMap { parent -> [String] in
+            guard seen.insert(ObjectIdentifier(parent)).inserted else { return [] }
+            return parent.places(of: self)
+        }
+    }
+
+    /// `"ParentType.property"` for each property of `self` that holds `child`
+    /// (just the type name when a property can't be named). Takes `self`'s lock;
+    /// call without holding another hierarchy lock.
+    func places(of child: AnyContext) -> [String] {
+        // A collection is registered under its own property path. A single child is
+        // registered under the model's `self` path, with the property as the
+        // element path (never a cursor path there, which `==` must not touch).
+        let root = selfPath
+        let paths: [AnyKeyPath] = lock {
+            children.flatMap { containerPath, elements in
+                elements.filter { $0.value === child }.map { ref, _ in
+                    containerPath == root ? ref.elementPath : containerPath
+                }
+            }
+        }
+        return paths.map { path in
+            storedPropertyName(of: path).map { "\(typeDescription).\($0)" } ?? typeDescription
+        }
+    }
+
+    /// The first of `places(of:)`.
+    func placeDescription(of child: AnyContext) -> String {
+        places(of: child).first ?? typeDescription
+    }
+
+    /// After a write that stored an already-live `child` in one of `self`'s
+    /// properties: report it as cross-tree, or (once the write or its transaction
+    /// has completed) as held by more than one property.
+    func auditStoredLiveChild(_ child: AnyContext, callbacks: inout [() -> Void]) {
+        guard auditsOwnership else { return }
+        if child.lock !== lock {
+            let tree = child.rootParent.typeDescription
+            callbacks.append { [self] in
+                reportOwnership(.crossTree, model: child.typeDescription, places: [tree, placeDescription(of: child)])
+            }
+            return
+        }
+        if child.isDepContext {
+            // A dependency model (injected or default) stored in a property.
+            let injector = child.parents.first?.typeDescription ?? "?"
+            callbacks.append { [self] in
+                reportOwnership(.childInjectedAsDependency, model: child.typeDescription, places: [placeDescription(of: child), injector])
+            }
+            return
+        }
+        // Checked once the write, or the transaction it is part of, has completed, so
+        // that adding to a new place and removing from the old one in one
+        // transaction (a move) is not reported.
+        let weakChild = WeakParent(parent: child)
+        onPostTransaction(callbacks: &callbacks) { callbacks in
+            callbacks.append {
+                guard let child = weakChild.parent, !child.isDestructed else { return }
+                let places = child.owningPlaces
+                guard places.count >= 2 else { return }
+                child.reportOwnership(.secondOwner, model: child.typeDescription, places: places)
+            }
+        }
+    }
+}

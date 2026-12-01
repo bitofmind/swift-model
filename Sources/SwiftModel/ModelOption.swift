@@ -70,4 +70,9 @@ struct ModelOption: OptionSet, Sendable {
     /// saves one observation fire per mutation plus the cooperative-pool hop into
     /// `@MainActor`.
     internal static let disableMainThreadObservation = ModelOption(rawValue: 1 << 3)
+
+    /// Log ownership findings for this tree and record them for tests (see
+    /// `OwnershipAudit`). The environment variable `SWIFT_MODEL_OWNERSHIP=audit`
+    /// turns the same audit on for every tree, without recording.
+    internal static let auditOwnership = ModelOption(rawValue: 1 << 4)
 }

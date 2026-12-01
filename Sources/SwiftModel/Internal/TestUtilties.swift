@@ -110,6 +110,39 @@ func propertyName<M: Model, State>(from model: M, path: WritableKeyPath<M, State
     return name
 }
 
+/// `propertyName(from:path:)` for a type-erased path. Uncached: only used by
+/// diagnostics that run once per finding.
+func propertyName<M: Model>(from model: M, anyPath path: AnyKeyPath) -> String? {
+    let names = threadLocals.withValue(true, at: \.includeChildrenInMirror) {
+        Mirror(reflecting: model.withAccess(nil)).children.map(\.label)
+    }
+    var visitor = AnyIndexVisitor<M>(path: path)
+    model.visit(with: &visitor, includeSelf: false)
+    guard let index = visitor.foundIndex, names.count > index else { return nil }
+    return names[index]
+}
+
+/// `IndexVisitor` matching a type-erased path.
+struct AnyIndexVisitor<State>: ModelVisitor {
+    let path: AnyKeyPath
+    var foundIndex: Int?
+    var index = 0
+
+    private mutating func check<T>(_ path: KeyPath<State, T>) {
+        if foundIndex == nil, path == self.path {
+            foundIndex = index
+        }
+        index += 1
+    }
+
+    mutating func visit<T>(path: KeyPath<State, T>) { check(path) }
+    mutating func visit<T>(path: WritableKeyPath<State, T>) { check(path) }
+    mutating func visit<T: Model>(path: WritableKeyPath<State, T>) { check(path) }
+    mutating func visit<T: ModelContainer>(path: WritableKeyPath<State, T>) { check(path) }
+    mutating func visitCollection<C: MutableCollection>(path: WritableKeyPath<State, C>) where C: Sendable, C.Element: Model & Identifiable & Sendable, C.Index: Sendable, C.Element.ID: Sendable { check(path) }
+    mutating func visitContainerCollection<C: MutableCollection>(path: WritableKeyPath<State, C>) where C.Element: ModelContainer & Identifiable & Sendable, C: Sendable, C.Index: Sendable, C.Element.ID: Sendable { check(path) }
+}
+
 extension ModelContainer {
     func visitIndex<T>(of path: WritableKeyPath<Self, T>) -> Int? {
         var visitor = IndexVisitor(path: path)
