@@ -60,6 +60,28 @@ struct MemoizedMacroTests {
         }
     }
 
+    @Test func withDebugOptions() {
+        assertMacro {
+            """
+            struct List {
+                @Memoized(debug: .triggers(.withValue)) var sorted: [Int] {
+                    items.sorted()
+                }
+            }
+            """
+        } expansion: {
+            #"""
+            struct List {
+                var sorted: [Int] {
+                    return node.memoize(for: \Self.sorted, debug: .triggers(.withValue)) {
+                        items.sorted()
+                    }
+                }
+            }
+            """#
+        }
+    }
+
     @Test func onThrowingGetterIsAnError() {
         assertMacro {
             """

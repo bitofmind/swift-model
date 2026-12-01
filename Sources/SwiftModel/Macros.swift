@@ -112,10 +112,14 @@ public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "Mode
 ///
 /// It can also be written on the getter: `var filtered: [Item] { @Memoized get { … } }`.
 ///
+/// `@Memoized(debug: .triggers())` passes debug options to `memoize`, to print what
+/// made the value recompute. See ``DebugOptions``. The argument can't use the model's own
+/// members (`self`), as a macro argument is checked outside any instance.
+///
 /// Requires Swift 6.4 or later: earlier compilers can't attach a body macro to a
 /// property or getter. Use `node.memoize(for:)` there.
 @attached(body)
-public macro Memoized() = #externalMacro(module: "SwiftModelMacros", type: "MemoizedMacro")
+public macro Memoized(debug: DebugOptions? = nil) = #externalMacro(module: "SwiftModelMacros", type: "MemoizedMacro")
 
 /// Internal macro applied by `@Model` to ignored (non-observable) properties.
 ///

@@ -51,9 +51,13 @@ public struct MemoizedMacro: BodyMacro {
             $0.with(\.leadingTrivia, .newline).with(\.trailingTrivia, [])
         })
         let closure = ClosureExprSyntax(statements: statements, rightBrace: .rightBraceToken(leadingTrivia: .newline))
+        // `@Memoized(debug: …)` passes its argument through to `memoize(for:debug:)`.
+        let debug = node.arguments?.as(LabeledExprListSyntax.self)?
+            .first { $0.label?.text == "debug" }?.expression.trimmedDescription
+        let debugArgument = debug.map { ", debug: \($0)" } ?? ""
         return [
             """
-            return node.memoize(for: \\Self.\(raw: name)) \(closure.formatted().as(ClosureExprSyntax.self) ?? closure)
+            return node.memoize(for: \\Self.\(raw: name)\(raw: debugArgument)) \(closure.formatted().as(ClosureExprSyntax.self) ?? closure)
             """
         ]
     }

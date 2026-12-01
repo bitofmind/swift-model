@@ -60,8 +60,33 @@ extension MemoNamed {
     }
 }
 
+private final class DebugLines: TextOutputStream, Sendable {
+    private let text = LockIsolated("")
+    var value: String { text.value }
+    func write(_ string: String) { text.withValue { $0 += string } }
+}
+
+// A macro argument is checked outside any instance, so it can't use `self`.
+private let memoDebugLines = DebugLines()
+
+@Model private struct MemoDebugged {
+    var value = 1
+
+    @Memoized(debug: DebugOptions(name: "doubledForDebugTest", printer: memoDebugLines)) var doubled: Int {
+        value * 2
+    }
+}
+
 @Suite(.modelTesting(exhaustivity: .off))
 struct MemoizedAttributeTests {
+    @Test func debugOptionsArePassedThrough() async {
+        let model = MemoDebugged().withAnchor()
+        #expect(model.doubled == 2)
+        model.value = 2
+        #expect(model.doubled == 4)
+        await expect(memoDebugLines.value.contains("doubledForDebugTest"))
+    }
+
     @Test func inAProtocolExtension() {
         let model = MemoAdjustable().withAnchor()
         #expect(model.memoTypeName == "MemoAdjustable")
