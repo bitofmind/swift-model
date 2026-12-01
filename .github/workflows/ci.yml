@@ -241,14 +241,20 @@ jobs:
           fi
           bash "$SETUP_SCRIPT"
 
-      - name: Build SwiftModelTests for Android (aarch64)
+      - name: Build SwiftModel for Android (aarch64)
+        # The library, as an Android app builds it. Not the tests: they use the
+        # `.modelTesting` trait, which the library leaves out on Android
+        # (`ModelTestingTrait.swift`). Under Swift 6.3 a cross-compiler bug meant
+        # `--build-tests` never really compiled the test sources for Android
+        # (only the generated test-discovery file), so this checks what the job
+        # always checked.
         # ANDROID_NDK_ROOT must be unset: it overrides ANDROID_NDK_HOME and
         # breaks the SDK bundle's NDK path resolution.
         run: |
           unset ANDROID_NDK_ROOT
           swift build \
             --swift-sdk aarch64-unknown-linux-android28 \
-            --build-tests
+            --target SwiftModel
 
   wasm:
     name: WASM (wasm32-unknown-wasip1)

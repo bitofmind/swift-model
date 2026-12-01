@@ -11,7 +11,7 @@ GitHub Actions (`.github/workflows/ci.yml`):
   The suite has been TSan-clean since the 2026-07-02 concurrency-audit fixes — any report is a
   regression.
 - **Linux** (matrix: `parallel` | `serial`): `ubuntu-latest`, `swift:6.4.2` container, `scripts/ci-test` (wraps `swift test` — see below).
-- **Android**: compile-only cross-compile to `aarch64-unknown-linux-android28`.
+- **Android**: compile-only cross-compile of the `SwiftModel` library to `aarch64-unknown-linux-android28` (not the tests: the `.modelTesting` trait is left out on Android).
 - **WASM**: build to `wasm32-unknown-wasip1` — the library on its own,
   plus `--build-tests`, which links a full test executable. The link step needs
   `OMIT_DYNAMIC_TEST_SUPPORT=1` (xctest-dynamic-overlay ≥ 1.11.0, hence the
