@@ -268,13 +268,11 @@ struct DualRegistrarTests {
         let model = withModelOptions([.disableMemoizeCoalescing]) { TestModel().withAnchor() }
         
         let values = LockIsolated<[Int]>([])
-        let observationStarted = LockIsolated(false)
-        
+
         let observationTask = Task {
-            // Observations only emits when values change, not initially
-            for try await value in Observations<Int, Never>({ 
-                observationStarted.setValue(true)
-                return model.value 
+            // Observations emits the current value first, then each (coalesced) change.
+            for try await value in Observations<Int, Never>({
+                model.value
             }) {
                 values.withValue { $0.append(value) }
                 if value == 42 {
@@ -282,9 +280,10 @@ struct DualRegistrarTests {
                 }
             }
         }
-        
-        // Wait for observation to actually start
-        try await waitUntil(observationStarted.value)
+
+        // Wait for the first emission: Observations starts tracking only once its closure
+        // has returned, so a write before that goes unseen (see the transactions test below).
+        try await waitUntil(!values.value.isEmpty)
 
         // Add small delays between changes to ensure they're observed separately
         model.value = 10
@@ -310,13 +309,11 @@ struct DualRegistrarTests {
         let model = TestModel().withAnchor()
 
         let transactionCount = LockIsolated(0)
-        let observationStarted = LockIsolated(false)
 
         let observationTask = Task {
-            // Observations only emits when values change, not initially
+            // Observations emits the current value first, then each (coalesced) change.
             for try await _ in Observations<Int, Never>({
-                observationStarted.setValue(true)
-                return model.value
+                model.value
             }) {
                 transactionCount.withValue { $0 += 1 }
                 if transactionCount.value >= 2 {
@@ -325,8 +322,11 @@ struct DualRegistrarTests {
             }
         }
 
-        // Wait for observation to actually start
-        try await waitUntil(observationStarted.value)
+        // Wait for the first emission, not for the closure to start: Observations starts
+        // tracking only once the closure has returned, so a write in between goes unseen.
+        // Flagging from inside the closure raced exactly that, and the test then waited
+        // for a second emission that never came (macOS 27 CI).
+        try await waitUntil(transactionCount.value >= 1)
 
         model.node.transaction {
             model.value = 10
