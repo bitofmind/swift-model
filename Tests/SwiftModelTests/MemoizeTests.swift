@@ -176,6 +176,7 @@ struct MemoizeTests {
 
     // MARK: - Reset Memoization
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test func testResetMemoizationClearsCache() async throws {
         let model = ResetModel().withAnchor()
 
@@ -585,6 +586,7 @@ struct MemoizeTests {
 
     // MARK: - Reset Memoization Then Immediate Re-access
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test(arguments: UpdatePath.allCases)
     func testResetMemoizationThenImmediateReaccess(updatePath: UpdatePath) async throws {
         let model = updatePath.withOptions { ResetImmediateModel().withAnchor() }
@@ -606,6 +608,7 @@ struct MemoizeTests {
         #expect(model.computeCount.value == 2, "Third access must use cache (no recompute)")
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test(arguments: UpdatePath.allCases)
     func testResetMemoizationThenImmediateReaccess_WithAnchor(updatePath: UpdatePath) async throws {
         let model = updatePath.withOptions { ResetImmediateModel().withAnchor() }
@@ -697,6 +700,7 @@ struct MemoizeTests {
 
     // MARK: - Concurrent Reset and Access
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test
     func testConcurrentResetAndAccess() async throws {
         let model = ConcurrentResetModel().withAnchor()
@@ -811,6 +815,7 @@ struct MemoizeTests {
         }
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     func resetComputed() {
         node.resetMemoization(for: "computed")
         resetDone = true
@@ -869,6 +874,7 @@ struct MemoizeTests {
         }
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     func resetComputed() {
         node.resetMemoization(for: "computed")
     }
@@ -982,6 +988,7 @@ struct MemoizeTests {
         }
     }
 
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     func resetComputed() {
         node.resetMemoization(for: "computed")
     }

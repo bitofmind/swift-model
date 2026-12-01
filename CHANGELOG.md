@@ -23,6 +23,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Deprecated
 
 - **The key-less `node.memoize { … }` is deprecated; use `@Memoized` or `node.memoize(for:)`.** It keyed the cache by its call site, so a helper called with different arguments returned the first call's result, and two calls on one line shared a cache. For a whole computed property, write `@Memoized var x: T { … }`. Anywhere else, pass a key built from what the value depends on: `node.memoize(for: query) { … }`. In parallel-apple's editor every key-less use is a whole computed-property getter, which `@Memoized` replaces one for one. The key-less overloads will be removed in 2.0.
+- **`node.resetMemoization(for:)` is deprecated; read a counter in the memoized body and increment it.** Reset dropped the cache and its subscription without notifying observers, so a view showing the value kept the old one until something else made it re-read. A tracked counter (`var revision = 0`, read in the body, `revision += 1` to recompute) marks the value dirty and notifies observers like any other change. In parallel-apple its only use reset a `memoize(for: segment.id)` cache whose body read the segment's comments from its argument, which isn't tracked; a key covering those inputs removes the need. It will be removed in 2.0.
 
 ---
 

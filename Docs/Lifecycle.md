@@ -75,7 +75,7 @@ All three share the same options (`initial`, `removeDuplicates`, `coalesceUpdate
 
 For `Equatable` results, observers are notified only when a recompute produces a different value. The cache is keyed by the property's name, so two memoized properties never share one. `@Memoized(debug: .triggers())` prints what made it recompute (see [Debugging](Debugging.md)).
 
-Use `node.memoize(for:)` with a key you build yourself when the value isn't a whole computed property: it depends on arguments, it is part of a larger function, it lives in a generic helper, or you reset it by hand with `node.resetMemoization(for:)`:
+Use `node.memoize(for:)` with a key you build yourself when the value isn't a whole computed property: it depends on arguments, it is part of a larger function, or it lives in a generic helper. The key must cover every input that isn't model state: model properties read in the body are tracked, arguments are not.
 
 ```swift
 func comment(for segment: Segment) -> Comment? {
@@ -85,7 +85,20 @@ func comment(for segment: Segment) -> Comment? {
 }
 ```
 
-The key-less `node.memoize { … }` is deprecated. It keyed the cache by its call site, so a helper like the one above, called with different arguments, returned the first call's result every time.
+To recompute when something outside the model changed, read a counter in the body and increment it. The value is recomputed and observers are notified, as for any other change:
+
+```swift
+var revision = 0
+
+@Memoized var catalog: [Item] {
+    _ = revision
+    return loadCatalog()
+}
+
+func catalogChanged() { revision += 1 }
+```
+
+`node.resetMemoization(for:)` is deprecated: it dropped the cache without telling observers, so a view showing the value kept the old one. The key-less `node.memoize { … }` is deprecated too. It keyed the cache by its call site, so a helper like `comment(for:)` above, called with different arguments, returned the first call's result every time.
 
 ### Cancellation
 

@@ -137,8 +137,8 @@ public extension ModelNode {
     /// the properties accessed within `produce` change.
     ///
     /// For a whole computed property, prefer ``Memoized(debug:)``, which keys the cache by the property's name.
-    /// Call `memoize(for:)` directly when the key comes from arguments, for part of a function, in generic
-    /// helpers, or to reset the value with ``resetMemoization(for:)``.
+    /// Call `memoize(for:)` directly when the key comes from arguments, for part of a function, or in
+    /// generic helpers.
     ///
     /// - Parameters:
     ///   - key: A unique key identifying this memoized computation. Must be unique within the model.
@@ -196,12 +196,22 @@ public extension ModelNode {
     /// - Rarely accessed values
     /// - Computations with no dependencies on model state
     ///
-    /// ## Manual Cache Control
+    /// ## Forcing a Recompute
     ///
-    /// You can explicitly invalidate the cache using `resetMemoization(for:)`:
+    /// The key must cover everything the value depends on that isn't model state: model properties
+    /// read in `produce` are tracked, but arguments and other captured values are not. To recompute
+    /// when something outside the model changed, read a counter in `produce` and increment it. The
+    /// value is recomputed and observers are notified, as for any other change:
     ///
     /// ```swift
-    /// node.resetMemoization(for: "sorted")
+    /// var revision = 0
+    ///
+    /// @Memoized var catalog: [Item] {
+    ///     _ = revision
+    ///     return loadCatalog()
+    /// }
+    ///
+    /// func catalogChanged() { revision += 1 }
     /// ```
     ///
     /// ## Unanchored Models
@@ -334,31 +344,14 @@ public extension ModelNode {
         memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
     }
 
-    /// Explicitly clears the cached value for a memoized computation.
+    /// Clears the cached value for a memoized computation.
     ///
-    /// Use this to manually invalidate a cache when you know the value should be recomputed,
-    /// even if SwiftModel hasn't detected a change in dependencies.
+    /// Deprecated: it drops the cache without notifying observers, so a view showing the value
+    /// isn't told. Read a counter in the memoized body and increment it instead (see
+    /// ``memoize(for:debug:produce:)``), or `touch` a property the body reads.
     ///
-    /// ```swift
-    /// @Model struct CacheModel {
-    ///     var data: [Item] = []
-    ///
-    ///     var processed: [ProcessedItem] {
-    ///         node.memoize(for: "processed") {
-    ///             expensiveProcessing(data)
-    ///         }
-    ///     }
-    ///
-    ///     func forceRefresh() {
-    ///         node.resetMemoization(for: "processed")
-    ///     }
-    /// }
-    /// ```
-    ///
-    /// **Note**: This cancels the dependency tracking subscription and removes the cached value.
-    /// The next access will recompute and re-establish tracking.
-    ///
-    /// - Parameter key: The key used when creating the memoized computation.
+    /// - Parameter key: The key passed to `memoize(for:)`.
+    @available(*, deprecated, message: "Reset drops the cache without notifying observers. Read a tracked counter in the memoized body and increment it, or touch a property it reads, so the value recomputes and observers update.")
     func resetMemoization(for key: some Hashable&Sendable) {
         guard let context = enforcedContext() else { return }
 

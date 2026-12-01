@@ -107,8 +107,7 @@ public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "Mode
 ///
 /// The key is the property's name, so two memoized properties never share a cache, and a
 /// `node.memoize(for:)` call never shares one with a memoized property. For a value that
-/// depends on arguments, that you reset by hand with `node.resetMemoization(for:)`, or to
-/// memoize part of a function, call `node.memoize(for:)` with a key you build yourself.
+/// depends on arguments, or to memoize part of a function, call `node.memoize(for:)` with a key you build yourself.
 ///
 /// It can also be written on the getter: `var filtered: [Item] { @Memoized get { … } }`.
 ///

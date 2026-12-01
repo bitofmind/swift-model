@@ -303,6 +303,7 @@ struct MemoizeEdgeCaseTests {
     // MARK: - Memory/State Edge Cases
 
     /// Test resetMemoization during dirty state
+    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
     @Test
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
     func testResetDuringDirty() async throws {
