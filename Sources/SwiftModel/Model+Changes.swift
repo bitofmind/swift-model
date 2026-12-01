@@ -132,9 +132,13 @@ func _modificationScopeAccepts(_ scope: ModificationScope, depth: Int) -> Bool {
 public extension ModelNode {
     /// Caches the result of an expensive computation and automatically recomputes when dependencies change.
     ///
-    /// Memoization is useful for computed properties that depend on model state and are expensive to calculate
+    /// Memoization is useful for values that depend on model state and are expensive to calculate
     /// (e.g., sorting, filtering, complex calculations). The memoized value is cached and only recomputed when
     /// the properties accessed within `produce` change.
+    ///
+    /// For a whole computed property, prefer ``Memoized(debug:)``, which keys the cache by the property's name.
+    /// Call `memoize(for:)` directly when the key comes from arguments, for part of a function, in generic
+    /// helpers, or to reset the value with ``resetMemoization(for:)``.
     ///
     /// - Parameters:
     ///   - key: A unique key identifying this memoized computation. Must be unique within the model.
@@ -149,9 +153,9 @@ public extension ModelNode {
     /// @Model struct DataModel {
     ///     var items: [Item] = []
     ///
-    ///     var sortedItems: [Item] {
-    ///         node.memoize(for: "sorted") {
-    ///             items.sorted { $0.name < $1.name }
+    ///     func items(matching query: String) -> [Item] {
+    ///         node.memoize(for: query) {
+    ///             items.filter { $0.name.contains(query) }
     ///         }
     ///     }
     /// }
@@ -164,21 +168,20 @@ public extension ModelNode {
     /// and recomputed on the next access:
     ///
     /// ```swift
-    /// let sorted = model.sortedItems  // Computes and caches
-    /// let again = model.sortedItems   // Returns cached value (fast!)
+    /// let found = model.items(matching: "a")    // Computes and caches
+    /// let again = model.items(matching: "a")    // Returns cached value (fast!)
     ///
-    /// model.items.append(newItem)     // Invalidates cache
-    /// let updated = model.sortedItems // Recomputes with new item
+    /// model.items.append(newItem)               // Invalidates cache
+    /// let updated = model.items(matching: "a")  // Recomputes with new item
     /// ```
     ///
     /// ## Performance Characteristics
     ///
     /// - **First access**: O(n) where n is the complexity of `produce()`
     /// - **Cache hit**: O(1) with lock acquisition overhead
-    /// - **After change**: Recomputes on next access (lazy evaluation)
-    ///
-    /// **Note**: Currently, each property mutation triggers an immediate recomputation. For bulk updates,
-    /// wrap modifications in `node.transaction { }` to batch changes (optimization in progress).
+    /// - **After change**: marked dirty at once. The value is recomputed on the next read, and also in
+    ///   the background so observers learn whether it changed; several writes in a row coalesce into
+    ///   one background recompute, and `node.transaction { }` batches them explicitly.
     ///
     /// ## When to Use Memoization
     ///
@@ -291,22 +294,22 @@ public extension ModelNode {
 
     /// Caches a computation using source location as the cache key.
     ///
-    /// This convenience overload automatically generates a unique key based on the call site's
-    /// file, line, and column. Useful when you don't want to manually specify keys:
+    /// Deprecated: the key is the call site, so a helper called with different arguments
+    /// returns the first call's result, and two calls on one line share a cache. For a
+    /// computed property use ``Memoized(debug:)``:
     ///
     /// ```swift
-    /// var sortedItems: [Item] {
-    ///     node.memoize {  // Key is auto-generated from call site
-    ///         items.sorted()
-    ///     }
+    /// @Memoized var sortedItems: [Item] {
+    ///     items.sorted()
     /// }
     /// ```
     ///
-    /// **Warning**: If you have multiple memoize calls on the same line (e.g., in a multi-line
-    /// expression), they will share the same key and conflict. Use explicit keys in such cases.
+    /// Anywhere else, use ``memoize(for:debug:produce:)`` with a key built from what the
+    /// value depends on, such as the arguments.
     ///
     /// - Parameter produce: A closure that computes the value.
     /// - Returns: The cached value, or the result of `produce()` if not cached or dependencies changed.
+    @available(*, deprecated, message: "The call-site key gives one cache per call site, not per argument. Use @Memoized on a computed property, or memoize(for:) with a key built from the arguments.")
     func memoize<T: Sendable>(fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> T) -> T {
         memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
     }
@@ -317,6 +320,7 @@ public extension ModelNode {
     ///
     /// - Parameter produce: A closure that computes the value.
     /// - Returns: The cached value, or the result of `produce()` if not cached or dependencies changed.
+    @available(*, deprecated, message: "The call-site key gives one cache per call site, not per argument. Use @Memoized on a computed property, or memoize(for:) with a key built from the arguments.")
     func memoize<T: Sendable&Equatable>(fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> T) -> T {
         memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
     }
@@ -325,6 +329,7 @@ public extension ModelNode {
     ///
     /// - Parameter produce: A closure that computes the tuple value.
     /// - Returns: The cached tuple, or the result of `produce()` if not cached or dependencies changed.
+    @available(*, deprecated, message: "The call-site key gives one cache per call site, not per argument. Use @Memoized on a computed property, or memoize(for:) with a key built from the arguments.")
     func memoize<each T: Sendable&Equatable>(fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> (repeat each T)) -> (repeat each T) {
         memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
     }

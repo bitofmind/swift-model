@@ -72,10 +72,8 @@ private struct MemoizeLeaf {
     // Memoized computed property that reads an environment key from the ancestor chain.
     // When the environment set is mutated, this property's memoize observer fires an
     // async performUpdate via BatchedCalls.drainLoop on a background thread.
-    var isContained: Bool {
-        node.memoize {
-            node.environment.environmentSet.contains(id)
-        }
+    @Memoized var isContained: Bool {
+        node.environment.environmentSet.contains(id)
     }
 }
 

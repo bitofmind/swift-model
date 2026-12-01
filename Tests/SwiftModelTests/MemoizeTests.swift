@@ -747,11 +747,9 @@ struct MemoizeTests {
     var value = 0
     let computeCount = LockIsolated(0)
 
-    var doubled: Int {
-        node.memoize {
-            computeCount.withValue { $0 += 1 }
-            return value * 2
-        }
+    @Memoized var doubled: Int {
+        computeCount.withValue { $0 += 1 }
+        return value * 2
     }
 }
 
@@ -760,18 +758,14 @@ struct MemoizeTests {
     let computeCountA = LockIsolated(0)
     let computeCountB = LockIsolated(0)
 
-    var doubledA: Int {
-        node.memoize {
-            computeCountA.withValue { $0 += 1 }
-            return value * 2
-        }
+    @Memoized var doubledA: Int {
+        computeCountA.withValue { $0 += 1 }
+        return value * 2
     }
 
-    var tripledA: Int {
-        node.memoize {
-            computeCountB.withValue { $0 += 1 }
-            return value * 3
-        }
+    @Memoized var tripledA: Int {
+        computeCountB.withValue { $0 += 1 }
+        return value * 3
     }
 }
 

@@ -664,12 +664,12 @@ struct UpdateStreamTests {
     var squared: Int { count1 * count1 }
 
 
-    var memoizeComputed: Int {
-        node.memoize { computed }
+    @Memoized var memoizeComputed: Int {
+        computed
     }
 
-    var memoizeSquared: Int {
-        node.memoize { squared }
+    @Memoized var memoizeSquared: Int {
+        squared
     }
 
     var computes: [Int] = []

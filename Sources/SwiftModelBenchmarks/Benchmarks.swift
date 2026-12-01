@@ -459,8 +459,11 @@ func benchSourceLocationKeys() {
     }
 
     let (model, anchor) = BenchSourceKeys().returningAnchor()
-    measure("memoize read (default key)", iterations: 200_000) {
+    measure("memoize read (@Memoized, name key)", iterations: 200_000) {
         blackhole &+= model.doubled
+    }
+    measure("memoize read (call-site key)", iterations: 200_000) {
+        blackhole &+= model.doubledByCallSite
     }
 
     model.fileKeyed(400)

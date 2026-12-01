@@ -89,7 +89,7 @@ evaluations, so memoized properties never go silently stale.
 
 ## Other levers
 
-- **Memoize derived values.** `node.memoize` caches a computed value and
+- **Memoize derived values.** `@Memoized` (or `node.memoize(for:)`) caches a computed value and
   recomputes only when its tracked dependencies change — often the better fix
   when the same scan result is read repeatedly.
 - **Batch writes with transactions.** `node.transaction { }` coalesces

@@ -19,11 +19,11 @@ private enum MemoizedDiagnostic: DiagnosticMessage {
 }
 
 /// `@Memoized var sorted: [Item] { items.sorted() }`: a computed property whose value is
-/// cached by `node.memoize`, keyed by the property itself.
+/// cached by `node.memoize`, keyed by the property's name.
 ///
 /// A body macro: on a property it applies to the getter (the form above), and it can also be
 /// written on the getter (`var sorted: [Item] { @Memoized get { … } }`). The body becomes
-/// `return node.memoize(for: \Self.sorted) { <original body> }`.
+/// `return node.memoize(for: SwiftModel._MemoizedKey("sorted")) { <original body> }`.
 public struct MemoizedMacro: BodyMacro {
     public static func expansion(
         of node: AttributeSyntax,
@@ -57,7 +57,7 @@ public struct MemoizedMacro: BodyMacro {
         let debugArgument = debug.map { ", debug: \($0)" } ?? ""
         return [
             """
-            return node.memoize(for: \\Self.\(raw: name)\(raw: debugArgument)) \(closure.formatted().as(ClosureExprSyntax.self) ?? closure)
+            return node.memoize(for: SwiftModel._MemoizedKey("\(raw: name)")\(raw: debugArgument)) \(closure.formatted().as(ClosureExprSyntax.self) ?? closure)
             """
         ]
     }

@@ -685,10 +685,8 @@ private struct DirtyTrackingModel {
 private struct ConditionalMemoizeModel {
     var hoverID: Int?
 
-    var segments: [Int] {
-        node.memoize {
-            guard let id = hoverID else { return [] }
-            return [id]
-        }
+    @Memoized var segments: [Int] {
+        guard let id = hoverID else { return [] }
+        return [id]
     }
 }

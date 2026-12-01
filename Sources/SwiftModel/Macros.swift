@@ -105,10 +105,10 @@ public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "Mode
 /// (a view, `Observed`, another memoized property) update when its value changes; for an
 /// `Equatable` type, only when the new value differs.
 ///
-/// The key is the property itself, so two memoized properties never share a cache, and
-/// `node.resetMemoization(for: \.filtered)` drops the cached value. For a value that
-/// depends on arguments, or to memoize part of a function, call `node.memoize(for:)`
-/// with a key built from the arguments.
+/// The key is the property's name, so two memoized properties never share a cache, and a
+/// `node.memoize(for:)` call never shares one with a memoized property. For a value that
+/// depends on arguments, that you reset by hand with `node.resetMemoization(for:)`, or to
+/// memoize part of a function, call `node.memoize(for:)` with a key you build yourself.
 ///
 /// It can also be written on the getter: `var filtered: [Item] { @Memoized get { … } }`.
 ///
@@ -120,6 +120,18 @@ public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "Mode
 /// property or getter. Use `node.memoize(for:)` there.
 @attached(body)
 public macro Memoized(debug: DebugOptions? = nil) = #externalMacro(module: "SwiftModelMacros", type: "MemoizedMacro")
+
+/// The cache key `@Memoized` passes to `memoize(for:)`: the property's name. A distinct
+/// type, so it never equals a key passed to `memoize(for:)` directly. Not for direct use.
+public struct _MemoizedKey: Hashable, Sendable, CustomStringConvertible {
+    let name: String
+
+    public init(_ name: String) {
+        self.name = name
+    }
+
+    public var description: String { name }
+}
 
 /// Internal macro applied by `@Model` to ignored (non-observable) properties.
 ///

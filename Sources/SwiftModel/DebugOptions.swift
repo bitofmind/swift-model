@@ -12,9 +12,9 @@ import Foundation
 /// node.debug(.triggers(.withValue))               // just triggers with old → new values
 /// node.debug(.init(name: "App"))                  // all output with a custom label
 ///
-/// memoize(debug: .all) { ... }                    // on with defaults
-/// memoize(debug: .init(name: "sorted")) { ... }   // on with a custom label
-/// memoize { ... }                                 // no debug (nil = disabled)
+/// @Memoized(debug: .all) var sorted: [Item] { ... }                       // on with defaults
+/// node.memoize(for: id, debug: .init(name: "row")) { ... }               // on with a custom label
+/// node.memoize(for: id) { ... }                                          // no debug (nil = disabled)
 /// ```
 public struct DebugOptions: Sendable {
     /// How (or whether) to report which dependencies triggered an update.

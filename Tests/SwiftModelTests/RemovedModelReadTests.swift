@@ -34,10 +34,8 @@ extension DependencyValues {
 
     /// The non-optional child → ancestor accessor shape: memoized, falling back to a
     /// stand-in when no ancestor is found.
-    var root: RemovedReadRoot {
-        node.memoize {
-            node.mapHierarchy(for: .ancestors) { $0 as? RemovedReadRoot }.first ?? RemovedReadRoot(title: "stand-in", child: nil)
-        }
+    @Memoized var root: RemovedReadRoot {
+        node.mapHierarchy(for: .ancestors) { $0 as? RemovedReadRoot }.first ?? RemovedReadRoot(title: "stand-in", child: nil)
     }
 
     var rootTitle: String {
@@ -77,10 +75,8 @@ extension DependencyValues {
         }
     }
 
-    var rootTitle: String {
-        node.memoize {
-            node.mapHierarchy(for: .ancestors) { $0 as? TeardownReaderRoot }.first?.title ?? "none"
-        }
+    @Memoized var rootTitle: String {
+        node.mapHierarchy(for: .ancestors) { $0 as? TeardownReaderRoot }.first?.title ?? "none"
     }
 
     var greeting: String { node.removedReadGreeting.text }
