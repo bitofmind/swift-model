@@ -261,26 +261,6 @@ jobs:
           fi
           bash "$SETUP_SCRIPT"
 
-      - name: Build Linux tests (seed index store for Android cross-compilation)
-        # Workaround for a Swift 6.3 cross-compilation bug: the cross-compiler
-        # writes index units to the HOST store instead of the Android store.
-        # Building for Linux first seeds those units so that SPM's test-discovery
-        # step can find them when cross-compiling for Android (next step copies
-        # them to the Android index store path).
-        run: swift build --build-tests
-
-      - name: Seed Android index store from Linux build
-        run: |
-          LINUX_STORE=".build/x86_64-unknown-linux-gnu/debug/index/store/v5"
-          ANDROID_STORE=".build/aarch64-unknown-linux-android28/debug/index/store/v5"
-          mkdir -p "$ANDROID_STORE/units" "$ANDROID_STORE/records"
-          cp "$LINUX_STORE/units/"* "$ANDROID_STORE/units/"
-          for subdir in "$LINUX_STORE/records/"*/; do
-            name=$(basename "$subdir")
-            mkdir -p "$ANDROID_STORE/records/$name"
-            cp "$subdir"* "$ANDROID_STORE/records/$name/"
-          done
-
       - name: Build SwiftModelTests for Android (aarch64)
         # ANDROID_NDK_ROOT must be unset: it overrides ANDROID_NDK_HOME and
         # breaks the SDK bundle's NDK path resolution.
