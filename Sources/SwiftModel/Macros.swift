@@ -87,6 +87,40 @@ public macro _ModelTracked(_ index: Int, count: Int) = #externalMacro(module: "S
 @attached(peer, names: prefixed(_), prefixed(`$`))
 public macro ModelRef() = #externalMacro(module: "SwiftModelMacros", type: "ModelRefMacro")
 
+/// Caches a computed property's value with `node.memoize`, keyed by the property.
+///
+/// ```swift
+/// @Model struct ItemList {
+///     var items: [Item]
+///     var query = ""
+///
+///     @Memoized var filtered: [Item] {
+///         items.filter { $0.matches(query) }
+///     }
+/// }
+/// ```
+///
+/// The body runs on first read and again on the next read after a model property it read
+/// has changed, as for ``ModelNode/memoize(for:debug:produce:)``. Observers of the property
+/// (a view, `Observed`, another memoized property) update when its value changes; for an
+/// `Equatable` type, only when the new value differs.
+///
+/// The key is the property itself, so two memoized properties never share a cache, and
+/// `node.resetMemoization(for: \.filtered)` drops the cached value. For a value that
+/// depends on arguments, or to memoize part of a function, call `node.memoize(for:)`
+/// with a key built from the arguments.
+///
+/// It can also be written on the getter: `var filtered: [Item] { @Memoized get { … } }`.
+///
+/// `@Memoized(debug: .triggers())` passes debug options to `memoize`, to print what
+/// made the value recompute. See ``DebugOptions``. The argument can't use the model's own
+/// members (`self`), as a macro argument is checked outside any instance.
+///
+/// Requires Swift 6.4 or later: earlier compilers can't attach a body macro to a
+/// property or getter. Use `node.memoize(for:)` there.
+@attached(body)
+public macro Memoized(debug: DebugOptions? = nil) = #externalMacro(module: "SwiftModelMacros", type: "MemoizedMacro")
+
 /// Internal macro applied by `@Model` to ignored (non-observable) properties.
 ///
 /// > Warning: Do not apply this macro directly. It is an implementation detail of `@Model`.

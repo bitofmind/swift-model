@@ -75,6 +75,18 @@ var processedData: [ProcessedItem] {
 
 The cache key is synthesised from the call site (pass `for:` to override). For `Equatable` results, memoize also suppresses updates when a recompute produces the same value.
 
+A call-site key means one cache per call site, not per argument: a helper such as `func filtered(by query: String) -> [Item] { node.memoize { … query … } }` returns the first query's result for every query. Pass a key built from the arguments instead, `node.memoize(for: query) { … }`.
+
+With Swift 6.4 or later, `@Memoized` writes the same thing for a computed property, keyed by the property itself:
+
+```swift
+@Memoized var processedData: [ProcessedItem] {
+    items.map(processItem)
+}
+```
+
+It expands to `node.memoize(for: \Self.processedData) { … }`, so two memoized properties never share a cache and `node.resetMemoization(for: \.processedData)` drops the cached value. Earlier compilers can't attach this kind of macro to a property; use `node.memoize(for:)` there.
+
 ### Cancellation
 
 Every task is cancelled automatically when the model deactivates. For earlier or grouped cancellation, `task` and `forEach` return a `Cancellable`:
