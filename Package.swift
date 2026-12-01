@@ -219,18 +219,19 @@ let package = Package(
         // `"509.0.0"..<"605.0.0"`. Deliberately NOT tightened to the highest major
         // verified here (603): a bound below theirs would make SwiftModel the binding
         // constraint on swift-syntax again the moment 604 ships, which is the exact
-        // failure mode this change exists to remove. The lower bound stays at 600
-        // because that is the oldest major the macro plugin is actually built against
-        // — `swift-tools-version: 6.1` already puts the toolchain floor above what
-        // 509–511 were for.
+        // failure mode this change exists to remove.
         //
-        // Verified across the range: 600.0.1, 601.0.1, 602.0.0 and 603.0.2 each build
-        // the macro plugin warning-free and produce byte-identical macro expansions
-        // (all 29 `SwiftModelMacroTests` snapshots pass unchanged on every one). 604 is
-        // prerelease-only at time of writing and SwiftPM won't select a prerelease from
-        // a range, so nothing resolves to it yet; re-run that four-major check when it
-        // tags, since swift-syntax majors do break source compatibility (600 → 603
-        // needed both of the workarounds below).
+        // The lower bound is 604.0.0 (Swift 6.4's swift-syntax, since 1.6.1). `@Memoized`
+        // is a body macro on a computed property or getter, and only 604's macro
+        // expansion builds the implicit getter for it: with 603 every use fails with
+        // "declaration is not a type with an optional code block". 1.6.0 still allowed
+        // 600, so an app whose Package.resolved held 603.0.2 (parallel-apple) couldn't
+        // use `@Memoized`. `swift-tools-version: 6.4` already requires a Swift 6.4
+        // toolchain, whose swift-syntax is 604.
+        //
+        // Earlier, 600.0.1, 601.0.1, 602.0.0 and 603.0.2 were each verified to build the
+        // macro plugin warning-free with byte-identical expansions; the workarounds below
+        // date from that range and are harmless on 604.
         //
         // Two source-level constraints follow from supporting the whole range; both
         // are noted where they apply:
@@ -238,7 +239,7 @@ let package = Package(
         //     `String.contains(_: String)` resolve to the macOS 13+ overload.
         //   • Both `MemberMacro` conformances implement the `conformingTo:` overload,
         //     which 603 deprecates the default forwarding for and 600 already offers.
-        .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"605.0.0"),
+        .package(url: "https://github.com/swiftlang/swift-syntax", "604.0.0"..<"605.0.0"),
         .package(url: "https://github.com/pointfreeco/swift-macro-testing", from: "0.6.0"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.18.6"),
         .package(url: "https://github.com/apple/swift-collections", from: "1.1.0"),

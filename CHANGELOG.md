@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- **`@Memoized` failed to compile when the app resolved swift-syntax 603: "declaration is not a type with an optional code block".** Only swift-syntax 604 (Swift 6.4's) can expand a body macro on a computed property or getter, but 1.6.0 still accepted swift-syntax from 600. An app whose Package.resolved already held 603.0.2, as parallel-apple's did, kept it and could not use `@Memoized` in either form. SwiftModel now requires swift-syntax 604.0.0 or later (below 605), so the resolver moves such an app to 604. Swift 6.4, which 1.6.0 already requires, ships with 604.
+
 ---
 
 ## [1.6.0] — Ownership audit, `@Memoized` and Swift 6.4
