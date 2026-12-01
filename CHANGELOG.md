@@ -16,6 +16,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- **SwiftModel requires Swift 6.4 (Xcode 27) or later.** `swift-tools-version` is now 6.4. `@Memoized` attaches a body macro to a property, which earlier compilers reject. CI builds and tests with Swift 6.4.2 on Linux, Android and WASM, and with the latest Xcode on macOS. Apps that ship a prebuilt framework built with SwiftModel are unaffected for their own consumers, as long as SwiftModel stays out of the framework's public interface.
+
 - **Storing a removed model now explains itself.** The issue used to read "It is not allowed to add a destructed nor frozen model to …", using internal words. It now says that a removed model can't come alive again, and suggests storing a new model or pointing at the removed one with `@ModelRef`.
 
 ---

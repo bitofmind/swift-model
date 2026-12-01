@@ -25,8 +25,6 @@ import SwiftModel
 
 Assertions `await` because state and event propagation are asynchronous.
 
-> On Swift 6.0 the `.modelTesting` trait isn't available (it needs 6.1+); wrap the body in `await withModelTesting { … }` instead.
-
 #### Link `IssueReportingTestSupport` into every test target
 
 Every test target that tests models should link the `IssueReportingTestSupport` product. Tests pass without it but run much slower, especially in parallel:

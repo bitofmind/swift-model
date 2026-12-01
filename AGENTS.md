@@ -61,7 +61,7 @@ are required. Serial is the deterministic regression gate; parallel checks the
 framework's claim that tests can run in parallel. See
 [Docs/Contributing/CI.md](Docs/Contributing/CI.md).
 
-`swift-tools-version` is 6.1 and the language mode is Swift 6. All code must be
+`swift-tools-version` is 6.4 and the language mode is Swift 6. All code must be
 strict-concurrency-safe.
 
 Macro tests only build for the macOS host. In Xcode with a simulator

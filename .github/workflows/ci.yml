@@ -12,7 +12,7 @@ env:
 jobs:
   macos:
     name: macOS (${{ matrix.mode }})
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 15
     # The executor-drain is the unconditional default on this runner (macOS 15,
     # Swift 6 — see `_makeTestExecutorBox`); there is no flag and no wall-clock
@@ -41,6 +41,8 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest
+      - name: Show the Swift version
+        run: swift --version
       - name: Build and test (${{ matrix.mode }})
         # `--parallel` validates the framework's parallel-safety claim — a real
         # differentiator vs. e.g. TCA's enforced `@MainActor`. `--no-parallel` is
@@ -60,7 +62,7 @@ jobs:
 
   tsan:
     name: macOS (TSan)
-    runs-on: macos-15
+    runs-on: xcode-27
     # ThreadSanitizer gate over the full parallel suite. Added after the
     # 2026-07-02 concurrency audit: the suite is TSan-clean (the audit's 25
     # warnings / 5 distinct races are fixed), so any new report is a regression.
@@ -91,6 +93,8 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest
+      - name: Show the Swift version
+        run: swift --version
       - name: Build and test under ThreadSanitizer (parallel)
         env:
           SWIFT_MODEL_TIMEOUT_SCALE: "6"
@@ -123,7 +127,7 @@ jobs:
     # the 2-vCPU container) is now green after the Update 22–24 fixes, so it
     # blocks merges too.
     container:
-      image: swift:6.3.0
+      image: swift:6.4.2
     strategy:
       fail-fast: false
       matrix:
@@ -153,9 +157,9 @@ jobs:
           # Mode is part of the key so parallel/serial don't fight over
           # build artifacts (different test ordering can trigger different
           # incremental rebuild patterns).
-          key: ${{ runner.os }}-swift-6.3-${{ matrix.mode }}-v2-${{ hashFiles('Package.swift') }}
+          key: ${{ runner.os }}-swift-6.4-${{ matrix.mode }}-v2-${{ hashFiles('Package.swift') }}
           restore-keys: |
-            ${{ runner.os }}-swift-6.3-${{ matrix.mode }}-v2-${{ hashFiles('Package.swift') }}
+            ${{ runner.os }}-swift-6.4-${{ matrix.mode }}-v2-${{ hashFiles('Package.swift') }}
       - name: Build and test (${{ matrix.mode }})
         # See the macOS job for the dual-mode rationale and
         # `SWIFT_MODEL_TIMEOUT_SCALE` justification.
@@ -211,7 +215,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
-      image: swift:6.3.0
+      image: swift:6.4.2
     steps:
       - uses: actions/checkout@v6
 
@@ -225,8 +229,8 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
 
           swift sdk install \
-            "https://download.swift.org/swift-6.3-release/android-sdk/swift-6.3-RELEASE/swift-6.3-RELEASE_android.artifactbundle.tar.gz" \
-            --checksum 2f2942c4bcea7965a08665206212c66991dabe23725aeec7c4365fc91acad088
+            "https://download.swift.org/swift-6.4.2-release/android-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_android.artifactbundle.tar.gz" \
+            --checksum 4d6ad63ea74becd58e123ff58b1b48c3be5ec0db0dff0ea5abe37ac007dd3233
           # swift sdk install uses FileManager.homeDirectoryForCurrentUser (getpwuid)
           # on Linux, which returns /root regardless of the $HOME env var. GitHub
           # Actions containers set HOME=/github/home, but the bundle always lands
@@ -237,34 +241,20 @@ jobs:
           fi
           bash "$SETUP_SCRIPT"
 
-      - name: Build Linux tests (seed index store for Android cross-compilation)
-        # Workaround for a Swift 6.3 cross-compilation bug: the cross-compiler
-        # writes index units to the HOST store instead of the Android store.
-        # Building for Linux first seeds those units so that SPM's test-discovery
-        # step can find them when cross-compiling for Android (next step copies
-        # them to the Android index store path).
-        run: swift build --build-tests
-
-      - name: Seed Android index store from Linux build
-        run: |
-          LINUX_STORE=".build/x86_64-unknown-linux-gnu/debug/index/store/v5"
-          ANDROID_STORE=".build/aarch64-unknown-linux-android28/debug/index/store/v5"
-          mkdir -p "$ANDROID_STORE/units" "$ANDROID_STORE/records"
-          cp "$LINUX_STORE/units/"* "$ANDROID_STORE/units/"
-          for subdir in "$LINUX_STORE/records/"*/; do
-            name=$(basename "$subdir")
-            mkdir -p "$ANDROID_STORE/records/$name"
-            cp "$subdir"* "$ANDROID_STORE/records/$name/"
-          done
-
-      - name: Build SwiftModelTests for Android (aarch64)
+      - name: Build SwiftModel for Android (aarch64)
+        # The library, as an Android app builds it. Not the tests: they use the
+        # `.modelTesting` trait, which the library leaves out on Android
+        # (`ModelTestingTrait.swift`). Under Swift 6.3 a cross-compiler bug meant
+        # `--build-tests` never really compiled the test sources for Android
+        # (only the generated test-discovery file), so this checks what the job
+        # always checked.
         # ANDROID_NDK_ROOT must be unset: it overrides ANDROID_NDK_HOME and
         # breaks the SDK bundle's NDK path resolution.
         run: |
           unset ANDROID_NDK_ROOT
           swift build \
             --swift-sdk aarch64-unknown-linux-android28 \
-            --build-tests
+            --target SwiftModel
 
   wasm:
     name: WASM (wasm32-unknown-wasip1)
@@ -274,7 +264,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: swift:6.3.0
+      image: swift:6.4.2
     # Both levers are set job-wide so every `swift` invocation evaluates the
     # same manifest configuration (a step that omitted one would force SwiftPM
     # to re-evaluate manifests and rebuild).
@@ -307,8 +297,8 @@ jobs:
       - name: Install Swift WASM SDK
         run: |
           swift sdk install \
-            "https://download.swift.org/swift-6.3-release/wasm-sdk/swift-6.3-RELEASE/swift-6.3-RELEASE_wasm.artifactbundle.tar.gz" \
-            --checksum 9fa4016ee632c7e9e906608ec3b55cf13dfc4dff44e47574c5af58064dc33fd9
+            "https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz" \
+            --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
 
       - name: Build SwiftModel for WASM (compile check)
         # The library on its own, with no test scaffolding in the graph — this
@@ -317,7 +307,7 @@ jobs:
         # test-only one.
         run: |
           swift build \
-            --swift-sdk swift-6.3-RELEASE_wasm \
+            --swift-sdk swift-6.4.2-RELEASE_wasm \
             --target SwiftModel
 
       - name: Build test bundle for WASM (compile + link)
@@ -327,7 +317,7 @@ jobs:
         # used to block. See the job-level `env:` block above.
         run: |
           swift build --build-tests \
-            --swift-sdk swift-6.3-RELEASE_wasm
+            --swift-sdk swift-6.4.2-RELEASE_wasm
 
       - name: Install xz (unpacks the wasmtime release tarball)
         # The swift:6.3.0 container image doesn't ship xz, and the setup
@@ -349,4 +339,4 @@ jobs:
         # `LocalStorage<UInt64>` trap (see `OverAlignedKeyPathIndexTests`).
         run: scripts/wasm-smoke
         env:
-          SWIFT_WASM_SDK: swift-6.3-RELEASE_wasm
+          SWIFT_WASM_SDK: swift-6.4.2-RELEASE_wasm
