@@ -84,7 +84,7 @@ enum OwnershipAudit {
                 }
             }
         } else {
-            fputs("SwiftModel ownership audit: \(finding.message)\n", stderr)
+            FileHandle.standardError.write(Data("SwiftModel ownership audit: \(finding.message)\n".utf8))
         }
     }
 }
