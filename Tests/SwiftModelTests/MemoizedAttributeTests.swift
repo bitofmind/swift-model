@@ -37,8 +37,47 @@ private final class RunCounter: Sendable {
     }
 }
 
+// Studio memoizes in protocol extensions (`extension Model { var timelineModel }`) and on
+// properties with a setter (`get { node.memoize { … } } nonmutating set { … }`).
+private protocol MemoNamed: Model {}
+
+extension MemoNamed {
+    @Memoized var memoTypeName: String {
+        String(describing: Self.self)
+    }
+}
+
+@Model private struct MemoAdjustable: MemoNamed {
+    var value = 1
+    let getRuns = RunCounter()
+
+    var adjusted: Int {
+        @Memoized get {
+            getRuns.run()
+            return value + 1
+        }
+        nonmutating set { value = newValue - 1 }
+    }
+}
+
 @Suite(.modelTesting(exhaustivity: .off))
 struct MemoizedAttributeTests {
+    @Test func inAProtocolExtension() {
+        let model = MemoAdjustable().withAnchor()
+        #expect(model.memoTypeName == "MemoAdjustable")
+        #expect(model.memoTypeName == "MemoAdjustable")
+    }
+
+    @Test func getterWithASetter() {
+        let model = MemoAdjustable().withAnchor()
+        #expect(model.adjusted == 2)
+        #expect(model.adjusted == 2)
+        #expect(model.getRuns.value == 1)
+        model.adjusted = 10
+        #expect(model.value == 9)
+        #expect(model.adjusted == 10)
+    }
+
     @Test func readsAreCached() {
         let list = MemoList().withAnchor()
         #expect(list.sorted == [1, 2, 3])
