@@ -225,7 +225,7 @@ private func installPropertyUndoUnchecked<M: Model, T>(
     // Wrapped in a class box so @Sendable closures can capture it without a T: Sendable constraint.
     // For Model/ModelContainer typed properties we use initialCopy (not frozenCopy) so that
     // restored values can be re-anchored by the context assignment path. Frozen copies are
-    // rejected by the setter ("It is not allowed to add a destructed nor frozen model.").
+    // rejected by the setter ("A removed model, or a frozen snapshot of one, can't be stored …").
     // An `any` existential property snapshots the models it holds (one, or a collection of
     // them) as initial copies, as a model property would, so a restore can re-anchor them.
     @Sendable func snapshot(_ value: T) -> T {

@@ -153,6 +153,8 @@ Work the model doesn't own can legitimately arrive after its removal: a view's `
 }
 ```
 
+To show or react to whether a model is still there, read `node.isAlive`: `true` while the model is anchored and not removed, `false` before anchoring and after removal. It is observed like a property, so a view, `Observed` or `onChange(of:)` updates when the model is removed. Use it for display and observation only, since the model can be removed right after you check; to act on the model, use `node.ifAlive`. `$property.isAlive` answers the same for a `@ModelRef` property.
+
 A chained write such as `host.child?.value = x` is two steps: it reads `child` out of `host`, then writes into that child. If another thread replaces `child` in between, the write lands on the removed one and reports. When a child can be replaced concurrently, do the chain inside the parent's transaction, `host.node.transaction { host.child?.value = x }`, so the replacement can't land in between.
 
 A model that was never anchored is different: it has no tree to answer from, so dependency reads and every effect report. Its plain reads don't: `node.local`, `node.environment` and `node.preference` return their defaults, and `node.memoize` is a plain computed property that calls `produce()` on every read.

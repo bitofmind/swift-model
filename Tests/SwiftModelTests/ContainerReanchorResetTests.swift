@@ -173,7 +173,7 @@ private struct ContainerReanchorResetTests {
         // Two unsynchronized whole-array RMW appenders are last-write-wins: one
         // append can clobber the other's, dropping (and tearing down) an element a
         // stale snapshot then momentarily re-adds — which the framework correctly
-        // flags as "add a destructed nor frozen model". That `reportIssue` is the
+        // flags as storing a removed model ("can't come alive again"). That `reportIssue` is the
         // INHERENT consequence of the concurrent-writer scenario under test, not a
         // failure of it (the keeper, id 0, is never in that set — its assertions
         // below still hold). It fires INSIDE these detached tasks, which have no
@@ -213,7 +213,7 @@ private struct ContainerReanchorResetTests {
         _ = await player.result
         _ = await inserter.result
         _ = await inserter2.result
-        for message in inserterIssues.messages where !message.contains("destructed nor frozen model") {
+        for message in inserterIssues.messages where !message.contains("can't come alive again") {
             Issue.record("Unexpected issue in a concurrent appender: \(message)")
         }
         await settle()

@@ -1085,7 +1085,7 @@ extension _ModelSourceBox {
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
             if didReplaceModelWithDestructedOrFrozenCopy {
-                reportIssue("It is not allowed to add a destructed nor frozen model to \(modelTypeName(M.self)).")
+                reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
                 return
             }
 
@@ -1184,7 +1184,7 @@ extension _ModelSourceBox {
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
             if didReplaceModelWithDestructedOrFrozenCopy {
-                reportIssue("It is not allowed to add a destructed nor frozen model to \(modelTypeName(M.self)).")
+                reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
                 return
             }
 
@@ -1250,7 +1250,7 @@ extension _ModelSourceBox {
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
                 if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportIssue("It is not allowed to add a destructed nor frozen model to \(modelTypeName(M.self)).")
+                    reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
                     return
                 }
 
@@ -1357,7 +1357,7 @@ extension _ModelSourceBox {
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
                 if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportIssue("It is not allowed to add a destructed nor frozen model to \(modelTypeName(M.self)).")
+                    reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
                     return
                 }
 
