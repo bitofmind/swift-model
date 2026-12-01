@@ -186,6 +186,38 @@ struct ModelRefTests {
         await expect(seen.value.last == false)
     }
 
+    @Test func nodeIsAliveFollowsAnchoringAndRemoval() {
+        let item = RefItem(id: 7)
+        #expect(!item.node.isAlive, "never anchored: false, and no report")
+        let editor = makeEditor(TestResult())
+        editor.timeline.items.append(item)
+        #expect(item.node.isAlive)
+        #expect(editor.node.isAlive)
+        editor.timeline.items.removeLast()
+        #expect(!item.node.isAlive)
+        #expect(editor.node.isAlive)
+    }
+
+    @Test func nodeIsAliveIsObservable() async {
+        let editor = makeEditor(TestResult())
+        let item = editor.timeline.items[0]
+        let seen = LockIsolated<[Bool]>([])
+        editor.node.forEach(Observed { item.node.isAlive }) { value in seen.withValue { $0.append(value) } }
+        await expect(seen.value == [true])
+        editor.timeline.items.removeFirst()
+        await expect(seen.value.last == false)
+    }
+
+    @Test func nodeIsAliveMatchesTheReference() {
+        let editor = makeEditor(TestResult())
+        let item = editor.timeline.items[1]
+        editor.hover.inspected = item
+        #expect(item.node.isAlive == editor.hover.$inspected.isAlive)
+        editor.timeline.items.remove(at: 1)
+        #expect(item.node.isAlive == editor.hover.$inspected.isAlive)
+        #expect(!item.node.isAlive)
+    }
+
     @Test func readsThroughTheReferenceAreObserved() async {
         let editor = makeEditor(TestResult())
         editor.hover.inspected = editor.timeline.items[0]

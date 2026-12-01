@@ -1,6 +1,27 @@
 import Foundation
 
 public extension ModelNode {
+    /// True while the model is anchored in a tree and not removed from it.
+    ///
+    /// `false` before the model is anchored and after it is removed. Removal is permanent:
+    /// once `false` after anchoring, it stays `false`.
+    ///
+    /// Reading it in an observed context (a view, `Observed`, `onChange(of:)`, `memoize`)
+    /// registers on the model, so the observer updates when the model is removed:
+    ///
+    /// ```swift
+    /// Text(model.node.isAlive ? model.title : "Removed")
+    /// ```
+    ///
+    /// The model can be removed on another thread right after you check, so use `isAlive`
+    /// for display and observation. To act on the model only while it is alive, use
+    /// ``ifAlive(_:)``. `$property.isAlive` answers the same for a `@ModelRef`.
+    var isAlive: Bool {
+        guard let context = _context else { return false }
+        context.willAccessParents()
+        return !context.isDestructed
+    }
+
     /// Runs `body` unless the model was already removed from its tree, and tells whether it
     /// ran to the end with the model still alive.
     ///
