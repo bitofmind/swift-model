@@ -44,6 +44,7 @@ for example in "${examples[@]}"; do
             -scheme "$example" \
             -destination 'platform=macOS' \
             -derivedDataPath "$REPO_ROOT/.build/examples/$example" \
+            -clonedSourcePackagesDirPath "$REPO_ROOT/.build/examples/SourcePackages" \
             -skipMacroValidation \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO); then
