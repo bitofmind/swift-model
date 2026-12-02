@@ -2,9 +2,9 @@ import Testing
 @testable import SwiftModel
 import Dependencies
 
-// `ModelOption.singleOwnership` reports what single ownership does not allow, through the
-// public `withAnchor(options:)`, and changes no behaviour yet. Each test uses its own model
-// types, so the messages it matches are its own.
+// `ModelOption.singleOwnership`, through the public `withAnchor(options:)`: what single
+// ownership does not allow is reported, and a second owning place only points at the model.
+// Each test uses its own model types, so the messages it matches are its own.
 
 private func singleOwner<M: Model>(_ model: M) -> M {
     model.withAnchor(options: .singleOwnership)
@@ -31,6 +31,21 @@ private func issueText(_ issue: Issue) -> String {
     var left: [SOStillAliveItem] = []
     var right: [SOStillAliveItem] = []
 }
+
+@Model private struct SOKeepItem { let id: Int }
+@Model private struct SOKeepItemLists {
+    var left: [SOKeepItem] = []
+    var right: [SOKeepItem] = []
+}
+
+@Model private struct SOMovedItem { let id: Int }
+@Model private struct SOMovedLists {
+    var left: [SOMovedItem] = []
+    var right: [SOMovedItem] = []
+}
+
+@Model private struct SOGraftItem { let id: Int }
+@Model private struct SOGraftList { var items: [SOGraftItem] = [] }
 
 @Model private struct SOMoveItem { let id: Int }
 @Model private struct SOMoveLists {
@@ -93,16 +108,68 @@ struct SingleOwnershipTests {
         #expect(count.value == 1)
     }
 
-    @Test func behaviourIsUnchanged() {
-        // The option only reports: the second owner still keeps the model alive.
+    @Test func aSecondOwnerIsOnlyAReference() {
+        // The first owner keeps the model alive and decides where it sits. The second
+        // property still holds the same live model, but removing it from its owner
+        // removes it, and the second property then holds the removed model.
         let lists = singleOwner(SOStillAliveLists(left: [SOStillAliveItem(id: 1)]))
         let item = lists.left[0]
         withKnownIssue {
             lists.right.append(item)
         }
-        lists.left.removeAll()
         #expect(item.node.isAlive)
+        #expect(lists.right[0].node.isAlive)
+        #expect(item.node.mapHierarchy(for: .parent) { $0 is SOStillAliveLists ? "lists" : nil } == ["lists"])
+
+        lists.left.removeAll()
+        #expect(!item.node.isAlive)
         #expect(lists.right.map(\.id) == [1])
+        #expect(!lists.right[0].node.isAlive)
+
+        // The list holding the removed model can still be written.
+        lists.right.append(SOStillAliveItem(id: 2))
+        #expect(lists.right.map(\.id) == [1, 2])
+        #expect(lists.right[1].node.isAlive)
+        lists.right.removeAll()
+        #expect(lists.right.isEmpty)
+    }
+
+    @Test func removingTheReferenceLeavesTheOwner() {
+        let lists = singleOwner(SOKeepItemLists(left: [SOKeepItem(id: 1)]))
+        let item = lists.left[0]
+        withKnownIssue {
+            lists.right.append(item)
+        }
+        lists.right.removeAll()
+        #expect(item.node.isAlive)
+        lists.right.append(item)  // reported once per hierarchy, demoted again
+        lists.right.removeAll()
+        #expect(item.node.isAlive)
+        lists.left.removeAll()
+        #expect(!item.node.isAlive)
+    }
+
+    @Test func aMoveInsideATransactionMovesTheOwner() {
+        let lists = singleOwner(SOMovedLists(left: [SOMovedItem(id: 1)]))
+        let item = lists.left[0]
+        lists.node.transaction {
+            lists.right.append(item)
+            lists.left.removeAll()
+        }
+        #expect(item.node.isAlive)
+        lists.right.removeAll()
+        #expect(!item.node.isAlive)
+    }
+
+    @Test func aModelFromAnotherHierarchyIsOnlyAReference() {
+        let list = singleOwner(SOGraftList())
+        let other = SOGraftItem(id: 1).withAnchor()
+        withKnownIssue {
+            list.items.append(other)
+        }
+        #expect(other.node.mapHierarchy(for: .parent) { _ in 1 }.isEmpty)
+        list.items.removeAll()
+        #expect(other.node.isAlive)
     }
 
     @Test func moveInsideATransactionIsNotReported() {

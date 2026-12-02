@@ -83,6 +83,26 @@ class AnyContext: @unchecked Sendable {
         didSet { bumpChildrenStamp() }
     }
 
+    /// Under `ModelOption.singleOwnership`: models stored in a property of this context that
+    /// another place owns, keyed like `children`. A property that holds such a model only
+    /// points at it: it is not a parent, does not keep the model alive and does not decide
+    /// where the model sits. Hierarchy lock.
+    var referencedChildren: [AnyKeyPath: [ModelRef: ReferencedChild]] = [:]
+
+    struct ReferencedChild {
+        /// The model's `referenceIdentity`. Stable while the property holds the model, even
+        /// after its owner removed it and its context went away.
+        var referenceIdentity: ObjectIdentifier
+        weak var context: AnyContext?
+    }
+
+    /// Whether the model with `referenceIdentity` is stored as a reference under
+    /// `containerPath` here. Lock held.
+    func isReferencedLocked(_ referenceIdentity: ObjectIdentifier, at containerPath: AnyKeyPath) -> Bool {
+        guard !referencedChildren.isEmpty, let bucket = referencedChildren[containerPath] else { return false }
+        return bucket.values.contains { $0.referenceIdentity == referenceIdentity }
+    }
+
     // Protects `_dependencyContexts` and `_dependencyCache` independently of the hierarchy
     // lock — the same leaf-lock pattern as `parentsLock` above. The hierarchy lock alone
     // cannot protect these dictionaries: `setupModelDependency` writes to

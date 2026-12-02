@@ -18,23 +18,27 @@ public struct ModelOption: OptionSet, Sendable {
         self.rawValue = rawValue
     }
 
-    /// Report the ways of holding a model that single ownership, planned as the default
-    /// for SwiftModel 2.0, does not allow.
+    /// Give every model a single owner, as SwiftModel 2.0 will by default.
     ///
-    /// Under single ownership every model has one owner: the property that holds it,
-    /// which keeps it alive and decides where it sits in the hierarchy. Any other place
-    /// only points at it, with `@ModelRef`. With this option set, SwiftModel reports an
-    /// issue (which fails a test, and shows as a runtime warning in an app) when:
+    /// Every model has one owner: the property that first holds it, which keeps it alive
+    /// and decides where it sits in the hierarchy (its ancestors, environment and the
+    /// events it sends up). Any other place should only point at it, with `@ModelRef`.
     ///
-    /// - a model is held by a second owning property once a write, or the
-    ///   `node.transaction` it is part of, has completed. Moving a model by adding it
-    ///   to its new place and removing it from the old one inside one transaction is
-    ///   not reported;
-    /// - a model anchored in another hierarchy is stored in this one.
+    /// With this option set:
     ///
-    /// Each finding is reported once per anchored hierarchy. The option does not change
-    /// behaviour yet: the second owner still keeps the model alive. Later releases enforce
-    /// single ownership under this option, before it becomes the default.
+    /// - A model stored in a second owning property, once the write (or the
+    ///   `node.transaction` it is part of) has completed, is reported as an issue naming
+    ///   both places. The second property keeps holding the same live model, but only
+    ///   points at it: when the owner removes the model it is removed, and the second
+    ///   property then holds the removed model (its last state stays readable).
+    /// - Adding a model to its new place and removing it from the old one inside one
+    ///   `node.transaction` moves it: the new place becomes the owner. Removing it first
+    ///   and adding it afterwards removes it, as without the option.
+    /// - A model anchored in another hierarchy and stored in this one is reported, and the
+    ///   property only points at it.
+    ///
+    /// Issues fail a test and show as a runtime warning in an app, once per anchored
+    /// hierarchy.
     ///
     /// The environment variable `SWIFT_MODEL_OWNERSHIP=single` turns this option on for
     /// every hierarchy in the process, for example for a whole test run.

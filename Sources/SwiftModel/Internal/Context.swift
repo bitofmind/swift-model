@@ -970,6 +970,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// The registered children under `path` this traversal did not see — the removed ones.
     /// Lock held.
     private func unseenChildren(at path: AnyKeyPath) -> [AnyContext] {
+        if !referencedChildren.isEmpty, let references = referencedChildren[path] {
+            // A reference no longer stored under `path` is forgotten. Nothing to tear down.
+            let kept = references.filter { _, entry in seenChildren.contains(entry.referenceIdentity) }
+            referencedChildren[path] = kept.isEmpty ? nil : kept
+        }
         guard let bucket = children[path] else { return [] }
         var removed: [AnyContext] = []
         for child in bucket.values where !seenChildren.contains(child.referenceIdentity) {
@@ -985,6 +990,27 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// tell new elements from existing ones (an existential collection) activates only those.
     /// Set and consumed under the hierarchy lock by the caller of the traversal.
     @exclusivity(unchecked) var registeredChildrenCollector: [AnyContext]?
+
+    /// Under `ModelOption.singleOwnership`, whether storing the live `child` under
+    /// `containerPath` only points at it, so the caller must not register it as a child:
+    /// it is already stored here as a reference, or it belongs to another anchored tree
+    /// (reported). Lock held.
+    private func storesAsReferenceLocked(_ child: AnyContext, at containerPath: AnyKeyPath, as modelRef: ModelRef, callbacks: inout [() -> Void]) -> Bool {
+        guard enforcesSingleOwnership else { return false }
+        if referencedChildren[containerPath]?[modelRef]?.context === child {
+            seenChildren.insert(child.referenceIdentity)
+            return true
+        }
+        guard child.lock !== lock else { return false }
+        referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+        seenChildren.insert(child.referenceIdentity)
+        let tree = child.rootParent.typeDescription
+        let place = storedPlaceName(at: containerPath, as: modelRef)
+        callbacks.append { [self] in
+            reportOwnership(.crossTree, model: child.typeDescription, places: [tree, place])
+        }
+        return true
+    }
 
     private func didRegisterLocked(_ child: AnyContext, at containerPath: AnyKeyPath) {
         seenChildren.insert(child.referenceIdentity)
@@ -1052,7 +1078,14 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             } else {
                 lifetime = snapshot.isDestructed ? .destructed : .initial
             }
-            if lifetime.isDestructedOrFrozenCopy { return .destructedOrFrozen }
+            if lifetime.isDestructedOrFrozenCopy {
+                // A reference may keep pointing at a model its owner removed.
+                if isReferencedLocked(referenceIdentity, at: containerPath) {
+                    seenChildren.insert(referenceIdentity)
+                    return .upToDate
+                }
+                return .destructedOrFrozen
+            }
             if snapshot.hasLazyContextCreator { return .lazyPending }
         }
         // `modelContext.context`: materialisation can only apply to a live source here — a
@@ -2072,7 +2105,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[containerPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
-                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
+                if storesAsReferenceLocked(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks) {
+                    return child
+                }
+                auditStoredLiveChild(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
                 // Only update myModelRef for same-hierarchy children (child.lock === self.lock).
@@ -2143,7 +2179,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[containerPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
-                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
+                if storesAsReferenceLocked(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks) {
+                    return child
+                }
+                auditStoredLiveChild(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
                 if child.lock === self.lock {
@@ -2280,7 +2319,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[collectionPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
-                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
+                if storesAsReferenceLocked(child, at: collectionPath, as: modelRef, callbacks: &postLockCallbacks) {
+                    return child
+                }
+                auditStoredLiveChild(child, at: collectionPath, as: modelRef, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[collectionPath, default: [:]][modelRef] = child
                 if child.lock === self.lock {

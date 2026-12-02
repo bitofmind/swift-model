@@ -200,12 +200,15 @@ extension AnyContext {
         places(of: child).first ?? typeDescription
     }
 
-    /// After a write that stored an already-live `child` in one of `self`'s
-    /// properties: report it as cross-tree, or (once the write or its transaction
-    /// has completed) as held by more than one property.
-    func auditStoredLiveChild(_ child: AnyContext, callbacks: inout [() -> Void]) {
+    /// After a write that stored an already-live `child` under `containerPath` as
+    /// `modelRef`: report it as cross-tree, or (once the write or its transaction has
+    /// completed) as held by more than one property. Under `ModelOption.singleOwnership`
+    /// the new place is then demoted to a reference (see `demoteToReference`).
+    func auditStoredLiveChild(_ child: AnyContext, at containerPath: AnyKeyPath, as modelRef: ModelRef, callbacks: inout [() -> Void]) {
         guard auditsOwnership else { return }
         if child.lock !== lock {
+            // Under single ownership a store across trees never gets here: it is a
+            // reference from the start (`storesAsReferenceLocked`).
             let tree = child.rootParent.typeDescription
             callbacks.append { [self] in
                 reportOwnership(.crossTree, model: child.typeDescription, places: [tree, placeDescription(of: child)])
@@ -224,13 +227,91 @@ extension AnyContext {
         // that adding to a new place and removing from the old one in one
         // transaction (a move) is not reported.
         let weakChild = WeakParent(parent: child)
-        onPostTransaction(callbacks: &callbacks) { callbacks in
-            callbacks.append {
+        let enforces = enforcesSingleOwnership
+        onPostTransaction(callbacks: &callbacks) { [self] callbacks in
+            callbacks.append { [self] in
                 guard let child = weakChild.parent, !child.isDestructed else { return }
-                let places = child.owningPlaces
-                guard places.count >= 2 else { return }
-                child.reportOwnership(.secondOwner, model: child.typeDescription, places: places)
+                if enforces {
+                    guard child.isOwned(elsewhereThan: self, at: containerPath, as: modelRef) else { return }
+                    // Name the places before the demotion removes this one.
+                    var places = child.owningPlaces
+                    let place = storedPlaceName(at: containerPath, as: modelRef)
+                    if let index = places.firstIndex(of: place) {
+                        places.append(places.remove(at: index))
+                    }
+                    demoteToReference(child, at: containerPath, as: modelRef)
+                    if places.count >= 2 {
+                        child.reportOwnership(.secondOwner, model: child.typeDescription, places: places)
+                    }
+                } else {
+                    let places = child.owningPlaces
+                    guard places.count >= 2 else { return }
+                    child.reportOwnership(.secondOwner, model: child.typeDescription, places: places)
+                }
             }
+        }
+    }
+
+    /// `"Type.property"` for the place `containerPath` / `modelRef` names here.
+    func storedPlaceName(at containerPath: AnyKeyPath, as modelRef: ModelRef) -> String {
+        let path = containerPath == selfPath ? modelRef.elementPath : containerPath
+        return storedPropertyName(of: path).map { "\(typeDescription).\($0)" } ?? typeDescription
+    }
+
+    /// Whether a property other than `place`'s `containerPath` / `modelRef` holds `self` as
+    /// an owning child. Dependency readers don't count. Takes each parent's lock in turn;
+    /// call without holding any hierarchy lock.
+    func isOwned(elsewhereThan place: AnyContext, at containerPath: AnyKeyPath, as modelRef: ModelRef) -> Bool {
+        parents.contains { parent in
+            parent.lock {
+                parent.children.contains { path, bucket in
+                    bucket.contains { ref, child in
+                        child === self && !(parent === place && path == containerPath && ref == modelRef)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Under `ModelOption.singleOwnership`: turns the registration of `child` under
+    /// `containerPath` / `modelRef` into a reference, because another place owns it. The
+    /// property keeps holding the same live model, but this context stops being its parent
+    /// (unless it also owns it through another property), so it no longer keeps it alive or
+    /// decides where it sits. Call without holding a hierarchy lock.
+    func demoteToReference(_ child: AnyContext, at containerPath: AnyKeyPath, as modelRef: ModelRef) {
+        var callbacks: [() -> Void] = []
+        lock {
+            guard children[containerPath]?[modelRef] === child else { return }
+            removeChild(child, at: containerPath, callbacks: &callbacks)
+            referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+            let stillOwnsIt = children.values.contains { bucket in bucket.values.contains { $0 === child } }
+            if !stillOwnsIt {
+                child.removeParent(self, callbacks: &callbacks)
+            }
+            // Point the child's registration record back at a place that owns it, so the
+            // owner's reconcile keeps taking the fast path for it.
+            if child.lock === lock {
+                for parent in child.parents {
+                    if let (_, ref, position) = parent.registration(of: child) {
+                        child.myModelRef = ref
+                        child.setRegisteredPosition(position)
+                        break
+                    }
+                }
+            }
+        }
+        runPostLockCallbacks(callbacks)
+    }
+
+    /// Where `child` is registered among this context's children, if it is. Takes the lock.
+    func registration(of child: AnyContext) -> (path: AnyKeyPath, ref: ModelRef, position: Int)? {
+        lock {
+            for (path, bucket) in children {
+                if let position = bucket.values.firstIndex(where: { $0 === child }) {
+                    return (path, bucket.keys[position], position)
+                }
+            }
+            return nil
         }
     }
 }
