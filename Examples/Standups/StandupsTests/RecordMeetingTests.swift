@@ -27,6 +27,8 @@ struct RecordMeetingTests {
             $0.speechClient.authorizationStatus = { .denied }
         }
 
+        // Let the meeting's timer start sleeping on the test clock before advancing it.
+        await settle()
         await clock.advance(by: .seconds(1))
         await expect {
             recordMeeting.speakerIndex == 0
@@ -103,7 +105,9 @@ struct RecordMeetingTests {
             }
         }
 
-        await expect(recordMeeting.transcript == "I completed the project")
+        // The transcript can arrive before the meeting's timer has started sleeping on the
+        // test clock: settle, so the advance below isn't missed.
+        await settle { recordMeeting.transcript == "I completed the project" }
         await clock.advance(by: .seconds(6))
 
         await expect(onSave.wasCalled(with: "I completed the project"))
@@ -225,7 +229,9 @@ struct RecordMeetingTests {
             }
         }
 
-        await expect {
+        // Settle rather than expect, so the meeting's timer is sleeping on the test clock
+        // before the advance below.
+        await settle {
             recordMeeting.destination?.speechRecognizerFailed != nil
             recordMeeting.transcript == "I completed the project ❌"
         }

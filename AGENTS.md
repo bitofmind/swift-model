@@ -30,7 +30,7 @@ Tests/
   SwiftModelBenchmarkTests/  # Performance benchmarks (skipped from regular runs)
   SwiftModelMacroTests/      # Macro expansion tests (MacroTesting)
   WASMSmoke/                 # Separate package: wasm32 runtime smoke (scripts/wasm-smoke)
-Examples/                    # Standalone example apps (each embeds a copy of the library)
+Examples/                    # Example apps (Xcode projects using this checkout of the library)
 Docs/                        # User-facing guides (linked from README)
 Docs/Contributing/           # Contributor / agent deep-dives
 ```
@@ -48,6 +48,9 @@ scripts/test --filter SwiftModelTests.SomeTestName
 
 # WASM runtime smoke under wasmtime (CI runs it too).
 scripts/wasm-smoke
+
+# Build and test the example apps on macOS (CI runs each one too).
+scripts/test-examples [Name ...]
 
 # Stress loop. Use after touching observation / coalescing / settling code.
 scripts/test --loop 100

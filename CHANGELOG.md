@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+
+- **The example apps are built and tested in CI.** A new `Examples` job runs each app in `Examples/` with `xcodebuild test` on macOS, through `scripts/test-examples`, which also works locally. The Standups example had stopped building: it still asked for swiftui-navigation 1.x, whose last release doesn't compile against current swift-case-paths. It now uses swift-navigation 2.x, the same library under its new name, with no source changes.
+
 ---
 
 ## [1.6.1] — `@Memoized` requires swift-syntax 604
