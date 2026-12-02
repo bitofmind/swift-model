@@ -57,7 +57,10 @@ enum OwnershipAudit {
             case .crossTree:
                 return "\(model), anchored in another tree (\(places[0])), is stored in \(places[1]). With single ownership this store is dropped. Use @ModelRef to point at it."
             case .dependencyFirstReader:
-                return "\(model) is a default dependency model first read by \(places[0]), below a dependency override at \(places[1]). It takes that reader's dependencies today; with single ownership it takes the root's."
+                if places.count == 2 {
+                    return "\(model) is a default dependency model first read by \(places[0]), which overrides dependencies with withDependencies. It takes that reader's dependencies today; with single ownership it takes those of the root, \(places[1])."
+                }
+                return "\(model) is a default dependency model first read by \(places[0]), below a dependency override at \(places[1]). It takes that reader's dependencies today; with single ownership it takes those of the root, \(places[2])."
             case .dependencyInjectedTwice:
                 return "The same \(model) instance is injected as a dependency at \(places.joined(separator: " and ")). With single ownership one instance has one host: injected in the same change it is configured where those places meet; injected later, it only refers to the instance \(places[0]) hosts and goes when that one goes."
             case .childInjectedAsDependency:
@@ -156,13 +159,13 @@ extension AnyContext {
         }
     }
 
-    /// The type of the nearest context from `self` up to (not including) the root
-    /// that applies its own dependency overrides, or nil.
-    func nearestOwnDependencyOverride() -> String? {
+    /// The nearest context from `self` up to (not including) the root that applies its
+    /// own dependency overrides, or nil.
+    func nearestOwnDependencyOverride() -> AnyContext? {
         let root = rootParent
         var current: AnyContext? = self
         while let context = current, context !== root {
-            if context.hasOwnDependencyOverrides { return context.typeDescription }
+            if context.hasOwnDependencyOverrides { return context }
             current = context.parents.first
         }
         return nil

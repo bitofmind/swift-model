@@ -2113,9 +2113,13 @@ class AnyContext: @unchecked Sendable {
                     // Guard defensively — see equivalent comment at the other call site above.
                     guard model.context == nil else { return }
                     if auditsOwnership, self !== rootParent, let overriding = nearestOwnDependencyOverride() {
-                        let reader = typeDescription
+                        // Places: the reader, the model with the override when it is another
+                        // one, and the root.
+                        let places = overriding === self
+                            ? [typeDescription, rootParent.typeDescription]
+                            : [typeDescription, overriding.typeDescription, rootParent.typeDescription]
                         postSetups.append { [self] in
-                            reportOwnership(.dependencyFirstReader, model: String(describing: D.self), places: [reader, overriding])
+                            reportOwnership(.dependencyFirstReader, model: String(describing: D.self), places: places)
                         }
                     }
                     // Under single ownership a default dependency model sits at the root and is
