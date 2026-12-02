@@ -199,6 +199,82 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
+    /// Under `ModelOption.singleOwnership`, for an injected dependency model: true from its
+    /// creation until it is settled, when the first model that injected it activates. Every
+    /// injection of the same instance until then (one change) holds it; a later one only
+    /// refers to it. Hierarchy lock.
+    var awaitsSettlement = false
+
+    /// Under `ModelOption.singleOwnership`: the dependency models this model injected that
+    /// are settled when it activates. Hierarchy lock.
+    var pendingInjectedDependencies: [AnyContext] = []
+
+    /// Records an injection of `dependency` by `self`. Within the change that created it the
+    /// injection holds it (keeps it alive and takes part in choosing its host); once it is
+    /// settled an injection only refers to it.
+    func holdInjectedDependency(_ dependency: AnyContext) {
+        dependency.lock {
+            guard dependency.awaitsSettlement else { return }
+            dependency.addDependencyHolder(self)
+            if !pendingInjectedDependencies.contains(where: { $0 === dependency }) {
+                pendingInjectedDependencies.append(dependency)
+            }
+        }
+    }
+
+    /// Settles an injected dependency model and activates it. Injected by one model, it stays
+    /// at that model's parent, configured by it and the injecting layers. Injected by several
+    /// in one change, it moves to where they meet (their nearest common ancestor), configured
+    /// by that ancestor's dependencies, without the injectors' own layers.
+    func settleInjectedDependency() {
+        let holders: [AnyContext]? = lock {
+            guard awaitsSettlement else { return nil }
+            awaitsSettlement = false
+            dependencyHolders.removeAll { $0.parent == nil }
+            return dependencyHolders.compactMap(\.parent)
+        }
+        guard let holders else { return }
+        if holders.count > 1, let meeting = AnyContext.meetingPoint(of: holders.map(\.injectedDependencyHost)) {
+            withPostActions { callbacks in
+                lock {
+                    if let host = parents.first, host !== meeting {
+                        addParent(meeting, callbacks: &callbacks)
+                        removeParent(host, callbacks: &callbacks)
+                    }
+                    reconfigureInjectedDependency(from: meeting.capturedDependencies)
+                }
+            }
+        }
+        _ = onActivate()
+    }
+
+    /// Recomputes a settled dependency model's dependencies from `base` plus its own
+    /// `withDependencies` layers. Overridden by `Context`.
+    func reconfigureInjectedDependency(from base: DependencyValues) {}
+
+    /// The nearest context that is `contexts`' ancestor or equal to them, following each one's
+    /// first parent.
+    static func meetingPoint(of contexts: [AnyContext]) -> AnyContext? {
+        func chain(_ context: AnyContext) -> [AnyContext] {
+            var result = [context]
+            var current = context
+            while let parent = current.parents.first {
+                result.append(parent)
+                current = parent
+            }
+            return result
+        }
+        guard let first = contexts.first else { return nil }
+        var candidates = chain(first)
+        for context in contexts.dropFirst() {
+            let ids = Set(chain(context).map(ObjectIdentifier.init))
+            while let candidate = candidates.first, !ids.contains(ObjectIdentifier(candidate)) {
+                candidates.removeFirst()
+            }
+        }
+        return candidates.first
+    }
+
     /// Whether this context applies its own dependency overrides (`withDependencies`),
     /// rather than only inheriting its parent's. Set once in `Context.init`.
     var hasOwnDependencyOverrides = false
@@ -1804,9 +1880,10 @@ class AnyContext: @unchecked Sendable {
                     if !single {
                         child.addParent(self, callbacks: &postSetups)
                     } else if cacheKey == nil, child.isDepContext {
-                        // Injecting a live dependency model keeps it alive too. A live child
-                        // the tree owns is only pointed at.
-                        child.lock { child.addDependencyHolder(self) }
+                        // Injected again in the change that created it: it holds it too.
+                        // Once settled, and for a live child the tree owns, the injection
+                        // only refers to it.
+                        holdInjectedDependency(child)
                     }
                 }
                 return
@@ -1848,15 +1925,20 @@ class AnyContext: @unchecked Sendable {
                     guard model.context == nil else { return }
                     let host = single ? injectedDependencyHost : self
                     let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
-                    if single { child.addDependencyHolder(self) }
+                    if single {
+                        child.lock { child.awaitsSettlement = true }
+                        holdInjectedDependency(child)
+                    }
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     // Unconditional set: this branch is entered when the entry is nil OR the
                     // previous dep context was destructed — the destructed entry must be replaced.
                     setDependencyContext(child, for: ObjectIdentifier(D.self))
                     model.withContextAdded(context: child)
                     model.modelContext = ModelContext(context: child)
-                    postSetups.append {
-                        _ = child.onActivate()
+                    if !single {
+                        postSetups.append {
+                            _ = child.onActivate()
+                        }
                     }
                 }
             }
@@ -1952,7 +2034,7 @@ class AnyContext: @unchecked Sendable {
                     model.modelContext = ModelContext(context: existing)
                     if addDependencyContextIfAbsent(existing, for: depTypeID) {
                         if single {
-                            existing.lock { existing.addDependencyHolder(self) }
+                            holdInjectedDependency(existing)
                         } else {
                             existing.addParent(self, callbacks: &postSetups)
                         }
@@ -1964,7 +2046,10 @@ class AnyContext: @unchecked Sendable {
                     // including the one that injected it, kept alive by its injectors.
                     let host = single ? injectedDependencyHost : self
                     let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
-                    if single { child.addDependencyHolder(self) }
+                    if single {
+                        child.lock { child.awaitsSettlement = true }
+                        holdInjectedDependency(child)
+                    }
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     setDependencyContext(child, for: depTypeID)
                     model.withContextAdded(context: child)
@@ -1972,8 +2057,10 @@ class AnyContext: @unchecked Sendable {
                     // No _linkedReference needed: all pre-anchor copies already hold child.reference
                     // (the single shared Reference). After setContext, ref._context = child.
                     rootParent.setCachedDependencyValue(child, for: pendingKey)
-                    postSetups.append {
-                        _ = child.onActivate()
+                    if !single {
+                        postSetups.append {
+                            _ = child.onActivate()
+                        }
                     }
                 }
             }

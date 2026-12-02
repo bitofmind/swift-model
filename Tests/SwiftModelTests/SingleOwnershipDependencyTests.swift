@@ -71,6 +71,20 @@ extension SODLaterService: DependencyKey {
 }
 @Model private struct SODLaterRoot { var users: [SODLaterUser] = [] }
 
+@Model private struct SODMeetService {
+    var flavor: String { node[SODFlavor.self].name }
+}
+extension SODMeetService: DependencyKey {
+    static let liveValue = SODMeetService()
+    static let testValue = SODMeetService()
+}
+@Model private struct SODMeetUser {
+    let id: String
+    @ModelDependency var service: SODMeetService
+}
+@Model private struct SODMeetGroup { var users: [SODMeetUser] = [] }
+@Model private struct SODMeetRoot { var groups: [SODMeetGroup] = [] }
+
 // A dependency model that reads another injected beside it.
 @Model private struct SODInner { var value = "default" }
 extension SODInner: DependencyKey {
@@ -150,13 +164,64 @@ struct SingleOwnershipDependencyTests {
         #expect(!service.node.isAlive)
     }
 
-    @Test func injectingALiveInstanceLaterSharesIt() {
+    @Test func injectingALiveInstanceLaterOnlyRefersToIt() {
         let root = SODLaterRoot().withAnchor(options: .singleOwnership)
         root.users.append(SODLaterUser(id: "a").withDependencies { $0[SODLaterService.self] = SODLaterService() })
         let service = root.users[0].service
         root.users.append(SODLaterUser(id: "b").withDependencies { $0[SODLaterService.self] = service })
         service.count += 1
         #expect(root.users[1].service.count == 1)
+
+        // Only the model that injected it in the change that created it keeps it alive.
+        root.users.removeFirst()
+        #expect(!service.node.isAlive)
+    }
+
+    @Test func oneInstanceInjectedInSeveralModelsIsConfiguredWhereTheyMeet() {
+        let root = SODMeetRoot().withAnchor(options: .singleOwnership) {
+            $0[SODFlavor.self] = SODFlavor(name: "root")
+        }
+        let shared = SODMeetService()
+        root.groups.append(
+            SODMeetGroup(users: [
+                SODMeetUser(id: "a").withDependencies {
+                    $0[SODFlavor.self] = SODFlavor(name: "A")
+                    $0[SODMeetService.self] = shared
+                },
+                SODMeetUser(id: "b").withDependencies {
+                    $0[SODFlavor.self] = SODFlavor(name: "B")
+                    $0[SODMeetService.self] = shared
+                },
+            ])
+            .withDependencies { $0[SODFlavor.self] = SODFlavor(name: "group") }
+        )
+        let service = root.groups[0].users[0].service
+        #expect(root.groups[0].users[1].service.node.modelID == service.node.modelID)
+        // The users meet at the group: it is hosted and configured there, without the
+        // users' own layers.
+        #expect(service.flavor == "group")
+        #expect(typeNames(service.node.mapHierarchy(for: .ancestors) { $0 }) == ["SODMeetGroup", "SODMeetRoot"])
+        // Injected by one model, it is configured by that model's layer.
+        root.groups[0].users.append(SODMeetUser(id: "c").withDependencies {
+            $0[SODFlavor.self] = SODFlavor(name: "C")
+            $0[SODMeetService.self] = SODMeetService()
+        })
+        #expect(root.groups[0].users[2].service.flavor == "C")
+    }
+
+    @Test func instancesSharedAcrossTheAnchorMeetAtTheirCommonAncestor() {
+        let shared = SODMeetService()
+        let root = SODMeetRoot(groups: [
+            SODMeetGroup(users: [SODMeetUser(id: "a").withDependencies { $0[SODMeetService.self] = shared }]),
+            SODMeetGroup(users: [SODMeetUser(id: "b").withDependencies { $0[SODMeetService.self] = shared }])
+                .withDependencies { $0[SODFlavor.self] = SODFlavor(name: "second") },
+        ]).withAnchor(options: .singleOwnership) {
+            $0[SODFlavor.self] = SODFlavor(name: "root")
+        }
+        let service = root.groups[1].users[0].service
+        #expect(root.groups[0].users[0].service.node.modelID == service.node.modelID)
+        #expect(service.flavor == "root")
+        #expect(typeNames(service.node.mapHierarchy(for: .ancestors) { $0 }) == ["SODMeetRoot"])
     }
 
     @Test func anInjectedDependencyModelSeesTheOnesInjectedBesideIt() {

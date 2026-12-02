@@ -196,6 +196,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let modelSetupDeps = modelSetup?.dependencies ?? []
         let hasOverrides = dependencies != nil || !modelSetupDeps.isEmpty
         hasOwnDependencyOverrides = hasOverrides
+        if isDepContext, enforcesSingleOwnership {
+            injectedDependencyLayers = (dependencies.map { [$0] } ?? []) + modelSetupDeps
+        }
 
         // Under single ownership each `withDependencies` closure is a layer: a dependency model
         // injected in a layer is configured by the dependencies as they stand after that layer.
@@ -355,8 +358,44 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         reference.setRegisteredPosition(position)
     }
 
+    /// Under single ownership, an injected dependency model's own `withDependencies` layers,
+    /// reapplied when it is settled where its injectors meet. Set once in `init`.
+    private var injectedDependencyLayers: [(inout ModelDependencies) -> Void] = []
+
+    override func reconfigureInjectedDependency(from base: DependencyValues) {
+        let layers = injectedDependencyLayers
+        guard !layers.isEmpty else {
+            capturedDependencies = base
+            return
+        }
+        DependencyValues.$_current.withValue(base) {
+            Dependencies.withDependencies {
+                var contextDependencies = ModelDependencies(dependencies: $0)
+                for layer in layers {
+                    layer(&contextDependencies)
+                }
+                $0 = contextDependencies.dependencies
+            } operation: {
+                capturedDependencies = DependencyValues._current
+            }
+        }
+    }
+
     override func onActivate() -> Bool {
         let shouldActivate = super.onActivate()
+
+        // Under single ownership, settle the dependency models this model injected before
+        // anything in it activates: every injection of the same change is recorded by now.
+        if shouldActivate {
+            let injected = lock { () -> [AnyContext] in
+                let pending = pendingInjectedDependencies
+                pendingInjectedDependencies = []
+                return pending
+            }
+            for dependency in injected {
+                dependency.settleInjectedDependency()
+            }
+        }
 
         // `pendingActivation` must be consumed exactly once, by the single caller that won the
         // atomic anchored→active transition in `super.onActivate()` (which returns `true` only
