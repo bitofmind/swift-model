@@ -1079,7 +1079,33 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             }
             return true
         }
-        guard child.lock !== lock else { return false }
+        if child.lock === lock {
+            // Already owned elsewhere in this tree: this place only points at it, so the
+            // model never has two parents. Inside a transaction it is a candidate owner if
+            // the owner lets go before the end (a move); otherwise it is reported once the
+            // write or transaction completes.
+            guard !child.parents.isEmpty else { return false }
+            referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+            seenChildren.insert(child.referenceIdentity)
+            if threadLocals.postTransactions != nil {
+                child.pendingMoves.append(PendingMove(holder: self, containerPath: containerPath, modelRef: modelRef))
+            }
+            let place = storedPlaceName(at: containerPath, as: modelRef)
+            let weakChild = WeakParent(parent: child)
+            let identity = child.referenceIdentity
+            onPostTransaction(callbacks: &callbacks) { [self] callbacks in
+                callbacks.append { [self] in
+                    guard let child = weakChild.parent else { return }
+                    let stillReferenced = lock { () -> Bool in
+                        child.pendingMoves.removeAll { $0.holder == nil || $0.holder === self }
+                        return isReferencedLocked(identity, at: containerPath)
+                    }
+                    guard stillReferenced, !child.isDestructed else { return }
+                    child.reportOwnership(.secondOwner, model: child.typeDescription, places: child.owningPlaces + [place])
+                }
+            }
+            return true
+        }
         referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
         seenChildren.insert(child.referenceIdentity)
         let tree = child.rootParent.typeDescription

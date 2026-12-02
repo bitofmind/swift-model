@@ -53,6 +53,26 @@ private func issueText(_ issue: Issue) -> String {
     var right: [SOMoveItem] = []
 }
 
+@Model private struct SOStepItem { let id: Int }
+@Model private struct SOStepLists {
+    var left: [SOStepItem] = []
+    var right: [SOStepItem] = []
+    var other: [SOStepItem] = []
+}
+
+@Model private struct SOTwoTargetsItem { let id: Int }
+@Model private struct SOTwoTargetsLists {
+    var left: [SOTwoTargetsItem] = []
+    var right: [SOTwoTargetsItem] = []
+    var other: [SOTwoTargetsItem] = []
+}
+
+@Model private struct SORemoveFirstItem { let id: Int }
+@Model private struct SORemoveFirstLists {
+    var left: [SORemoveFirstItem] = []
+    var right: [SORemoveFirstItem] = []
+}
+
 @Model private struct SORefItem { let id: Int }
 @Model private struct SORefHolder {
     var items: [SORefItem] = []
@@ -159,6 +179,58 @@ struct SingleOwnershipTests {
         #expect(item.node.isAlive)
         lists.right.removeAll()
         #expect(!item.node.isAlive)
+    }
+
+    @Test func aMoveNeverSharesTheModel() {
+        // At no point does the model have two parents: the new place points at it until
+        // the old place lets go, then takes it over.
+        let lists = singleOwner(SOStepLists(left: [SOStepItem(id: 1)]))
+        let item = lists.left[0]
+        lists.node.transaction {
+            lists.right.append(item)
+            #expect(item.context?.parents.count == 1)
+            lists.left.removeAll()
+            #expect(item.node.isAlive)
+            #expect(item.context?.parents.count == 1)
+            #expect(item.node.mapHierarchy(for: .parent) { $0 is SOStepLists ? "lists" : nil } == ["lists"])
+        }
+        #expect(item.context?.parents.count == 1)
+        // The new place owns it now: removing it there removes it.
+        lists.right.removeAll()
+        #expect(!item.node.isAlive)
+    }
+
+    @Test func aMoveGoesToTheFirstNewPlaceAndTheOtherIsReported() {
+        let lists = singleOwner(SOTwoTargetsLists(left: [SOTwoTargetsItem(id: 1)]))
+        let item = lists.left[0]
+        withKnownIssue {
+            lists.node.transaction {
+                lists.right.append(item)
+                lists.other.append(item)
+                lists.left.removeAll()
+            }
+        } matching: { issue in
+            issueText(issue).contains("SOTwoTargetsItem is held by SOTwoTargetsLists.right and SOTwoTargetsLists.other")
+        }
+        lists.other.removeAll()
+        #expect(item.node.isAlive)
+        lists.right.removeAll()
+        #expect(!item.node.isAlive)
+    }
+
+    @Test func removingBeforeAddingInATransactionRemovesTheModel() {
+        let lists = singleOwner(SORemoveFirstLists(left: [SORemoveFirstItem(id: 1)]))
+        let item = lists.left[0]
+        withKnownIssue {
+            lists.node.transaction {
+                lists.left.removeAll()
+                lists.right.append(item)
+            }
+        } matching: { issue in
+            issueText(issue).contains("A removed model, or a frozen snapshot of one, can't be stored")
+        }
+        #expect(!item.node.isAlive)
+        #expect(lists.right.isEmpty)
     }
 
     @Test func aModelFromAnotherHierarchyIsOnlyAReference() {

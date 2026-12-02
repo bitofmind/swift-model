@@ -96,6 +96,42 @@ class AnyContext: @unchecked Sendable {
         weak var context: AnyContext?
     }
 
+    /// Under `ModelOption.singleOwnership`: places that stored this model as a reference
+    /// inside the current `node.transaction` while it had an owner. If the owner lets go of
+    /// it before the transaction ends, the first of them that still holds it becomes the
+    /// owner instead of the model being removed: a move. Cleared when the transaction ends.
+    /// Hierarchy lock.
+    var pendingMoves: [PendingMove] = []
+
+    struct PendingMove {
+        weak var holder: AnyContext?
+        var containerPath: AnyKeyPath
+        var modelRef: ModelRef
+    }
+
+    /// Hands this model, which just lost its owner, to a place that stored it as a
+    /// reference earlier in the same transaction. False if none still holds it. Lock held.
+    func adoptByPendingMove(callbacks: inout [() -> Void]) -> Bool {
+        while !pendingMoves.isEmpty {
+            let move = pendingMoves.removeFirst()
+            guard let holder = move.holder, holder.lock === lock, !holder.unprotectedIsDestructed,
+                  let bucket = holder.referencedChildren[move.containerPath],
+                  let entry = bucket[move.modelRef], entry.referenceIdentity == referenceIdentity else { continue }
+            holder.referencedChildren[move.containerPath]![move.modelRef] = nil
+            if holder.referencedChildren[move.containerPath]!.isEmpty {
+                holder.referencedChildren[move.containerPath] = nil
+            }
+            holder.children[move.containerPath, default: [:]][move.modelRef] = self
+            addParent(holder, callbacks: &callbacks)
+            myModelRef = move.modelRef
+            if let position = holder.children[move.containerPath]?.index(forKey: move.modelRef) {
+                setRegisteredPosition(position)
+            }
+            return true
+        }
+        return false
+    }
+
     /// Whether the model with `referenceIdentity` is stored as a reference under
     /// `containerPath` here. Lock held.
     func isReferencedLocked(_ referenceIdentity: ObjectIdentifier, at containerPath: AnyKeyPath) -> Bool {
@@ -899,6 +935,12 @@ class AnyContext: @unchecked Sendable {
             }
 
             if parents.isEmpty {
+                // Under single ownership, a move inside a transaction: the place that
+                // stored it as a reference takes it over, so it never has two parents
+                // and is never removed in between.
+                if !pendingMoves.isEmpty, adoptByPendingMove(callbacks: &callbacks) {
+                    return
+                }
                 onRemoval(callbacks: &callbacks)
             }
         }
