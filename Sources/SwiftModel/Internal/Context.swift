@@ -165,7 +165,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     // Only written once during init; thereafter read-only (under lock for thread safety).
     var _modelSeed: M
 
-    init(model: M, lock: NSRecursiveLock, dependencies: ((inout ModelDependencies) -> Void)?, parent: AnyContext?, isDepContext: Bool = false) {
+    /// - Parameter baseDependencies: Under `ModelOption.singleOwnership`, the dependencies an
+    ///   injected dependency model starts from: its host's plus the `withDependencies` layers
+    ///   of its injector up to and including the one that injected it. Nil: the parent's.
+    init(model: M, lock: NSRecursiveLock, dependencies: ((inout ModelDependencies) -> Void)?, parent: AnyContext?, isDepContext: Bool = false, baseDependencies: DependencyValues? = nil) {
         // Allow `.initial` (normal first-time anchoring) and `.destructed` (re-anchoring a static
         // dependency model across test runs, or re-anchoring via undo). Block `.active` (already has
         // a live context) and `.frozenCopy` snapshots which must not be anchored.
@@ -194,6 +197,17 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let hasOverrides = dependencies != nil || !modelSetupDeps.isEmpty
         hasOwnDependencyOverrides = hasOverrides
 
+        // Under single ownership each `withDependencies` closure is a layer: a dependency model
+        // injected in a layer is configured by the dependencies as they stand after that layer.
+        var layerDependencies: [AnyHashableSendable: DependencyValues] = [:]
+        let recordsLayers = enforcesSingleOwnership
+        func recordLayer(_ contextDependencies: ModelDependencies) {
+            guard recordsLayers else { return }
+            for key in contextDependencies.models.keys where layerDependencies[key] == nil {
+                layerDependencies[key] = contextDependencies.dependencies
+            }
+        }
+
         if hasOverrides || parent == nil {
             // Full ceremony: root context, or context with explicit dependency overrides.
             // For child contexts, install parent.capturedDependencies (which includes all parent
@@ -202,12 +216,16 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             // initial values that withDependencies(from: parent) would provide.
             // For root contexts (parent == nil), self.capturedDependencies == .init() here, so
             // withOwnDependencies is a no-op and withDependencies starts from the default values.
-            (parent ?? self).withOwnDependencies {
+            func applyLayers() {
                 Dependencies.withDependencies {
                     var contextDependencies = ModelDependencies(dependencies: $0)
-                    dependencies?(&contextDependencies)
+                    if let dependencies {
+                        dependencies(&contextDependencies)
+                        recordLayer(contextDependencies)
+                    }
                     for dependency in modelSetupDeps {
                         dependency(&contextDependencies)
+                        recordLayer(contextDependencies)
                     }
 
                     $0 = contextDependencies.dependencies
@@ -216,10 +234,15 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     capturedDependencies = DependencyValues._current
                 }
             }
+            if let baseDependencies {
+                DependencyValues.$_current.withValue(baseDependencies) { applyLayers() }
+            } else {
+                (parent ?? self).withOwnDependencies { applyLayers() }
+            }
         } else {
             // Fast-path: child inherits parent dependencies unchanged. DependencyValues uses
             // COW internally (shared storage + shared CachedValues class), so this is O(1).
-            capturedDependencies = parent!.capturedDependencies
+            capturedDependencies = baseDependencies ?? parent!.capturedDependencies
         }
 
         // If this Reference was previously destroyed (re-anchoring a static let testValue),
@@ -305,7 +328,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                            nearestDependencyContext(for: ObjectIdentifier(type(of: model))) != nil {
                             continue
                         }
-                        setupModelDependency(&model, cacheKey: nil, postSetups: &postActions)
+                        setupModelDependency(&model, cacheKey: nil, layer: layerDependencies[key], postSetups: &postActions)
                         if versionChanged {
                             // capturedDependencies still has the RMW-polluted original Reference;
                             // update it to point to the clone's live Reference.

@@ -36,6 +36,12 @@ public struct ModelOption: OptionSet, Sendable {
     ///   and adding it afterwards removes it, as without the option.
     /// - A model anchored in another hierarchy and stored in this one is reported, and the
     ///   property only points at it.
+    /// - Dependency models (`@ModelDependency`) are never children of the models that read
+    ///   them. A default one (`liveValue`/`testValue`) sits at the root and takes the
+    ///   root's dependencies, wherever it is read first. One injected with
+    ///   `withDependencies` sits at the injecting model's parent, takes the dependencies of
+    ///   that parent and of the `withDependencies` layers up to and including the one that
+    ///   injected it, and lives as long as any model it was injected into.
     ///
     /// Issues fail a test and show as a runtime warning in an app, once per anchored
     /// hierarchy.
