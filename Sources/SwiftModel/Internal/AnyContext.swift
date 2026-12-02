@@ -274,8 +274,7 @@ class AnyContext: @unchecked Sendable {
             withPostActions { callbacks in
                 lock {
                     if let host = parents.first, host !== meeting {
-                        addParent(meeting, callbacks: &callbacks)
-                        removeParent(host, callbacks: &callbacks)
+                        replaceParent(host, with: meeting, callbacks: &callbacks)
                     }
                     reconfigureInjectedDependency(from: meeting.capturedDependencies)
                 }
@@ -867,6 +866,23 @@ class AnyContext: @unchecked Sendable {
             willModifyParents()
             parentsLock { weakParents.append(WeakParent(parent: parent)) }
             anyModificationActiveCount += parent.anyModificationActiveCount
+            didModifyParents(callbacks: &callbacks)
+        }
+    }
+
+    /// Moves this context from `oldParent` to `newParent` in one step, so it never has two
+    /// parents or none. Used to re-host a dependency model under single ownership.
+    func replaceParent(_ oldParent: AnyContext, with newParent: AnyContext, callbacks: inout [() -> Void]) {
+        lock {
+            willModifyParents()
+            let replaced = parentsLock { () -> Bool in
+                guard let index = weakParents.firstIndex(where: { $0.parent === oldParent }) else { return false }
+                weakParents[index] = WeakParent(parent: newParent)
+                return true
+            }
+            if replaced {
+                anyModificationActiveCount += newParent.anyModificationActiveCount - oldParent.anyModificationActiveCount
+            }
             didModifyParents(callbacks: &callbacks)
         }
     }
