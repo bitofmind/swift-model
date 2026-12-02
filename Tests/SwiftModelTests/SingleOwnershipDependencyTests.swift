@@ -85,6 +85,20 @@ extension SODMeetService: DependencyKey {
 @Model private struct SODMeetGroup { var users: [SODMeetUser] = [] }
 @Model private struct SODMeetRoot { var groups: [SODMeetGroup] = [] }
 
+@Model private struct SODStoredService { var count = 0 }
+extension SODStoredService: DependencyKey {
+    static let liveValue = SODStoredService()
+    static let testValue = SODStoredService()
+}
+@Model private struct SODStoredUser {
+    let id: String
+    @ModelDependency var service: SODStoredService
+}
+@Model private struct SODStoredRoot {
+    var users: [SODStoredUser] = []
+    var held: SODStoredService? = nil
+}
+
 // A dependency model that reads another injected beside it.
 @Model private struct SODInner { var value = "default" }
 extension SODInner: DependencyKey {
@@ -231,5 +245,31 @@ struct SingleOwnershipDependencyTests {
             $0[SODOuter.self] = SODOuter()
         })
         #expect(root.users[0].outer.inner.value == "beside")
+    }
+
+    @Test func storingAnInjectedDependencyModelInAPropertyOnlyRefersToIt() {
+        let root = SODStoredRoot().withAnchor(options: .singleOwnership)
+        root.users.append(SODStoredUser(id: "a").withDependencies { $0[SODStoredService.self] = SODStoredService() })
+        let service = root.users[0].service
+        root.held = service
+        // One parent link: its host. The property is not one.
+        #expect(service.context?.parents.count == 1)
+        root.held?.count += 1
+        #expect(service.count == 1)
+
+        // The model that injected it decides its lifetime, not the property.
+        root.users.removeAll()
+        #expect(!service.node.isAlive)
+        #expect(root.held?.node.isAlive == false)
+        root.held = nil
+    }
+
+    @Test func storingADefaultDependencyModelInAPropertyOnlyRefersToIt() {
+        let root = SODStoredRoot(users: [SODStoredUser(id: "a")]).withAnchor(options: .singleOwnership)
+        let service = root.users[0].service
+        root.held = service
+        #expect(service.context?.parents.count == 1)
+        root.held = nil
+        #expect(service.node.isAlive)
     }
 }

@@ -101,6 +101,20 @@ extension ChildService: DependencyKey {
     var users: [ChildServiceUser] = []
 }
 
+@Model private struct StoredDepService { var count = 0 }
+extension StoredDepService: DependencyKey {
+    static let liveValue = StoredDepService()
+    static let testValue = StoredDepService()
+}
+@Model private struct StoredDepUser {
+    let id: String
+    @ModelDependency var service: StoredDepService
+}
+@Model private struct StoredDepRoot {
+    var users: [StoredDepUser] = []
+    var held: StoredDepService? = nil
+}
+
 struct OwnershipAuditTests {
     @Test func modelInTwoPropertiesIsReported() {
         let lists = audited(SecondOwnerLists(left: [SecondOwnerItem(id: 1)]))
@@ -197,5 +211,15 @@ struct OwnershipAuditTests {
         let found = findings(for: "ChildService")
         #expect(found.map(\.kind) == [.childInjectedAsDependency])
         #expect(found.first?.places == ["ChildServiceRoot.service", "ChildServiceUser"])
+    }
+
+    @Test func dependencyStoredInPropertyIsReported() {
+        let root = audited(StoredDepRoot())
+        root.users.append(StoredDepUser(id: "a").withDependencies { $0[StoredDepService.self] = StoredDepService() })
+        root.held = root.users[0].service
+
+        let found = findings(for: "StoredDepService")
+        #expect(found.map(\.kind) == [.dependencyStoredInProperty])
+        #expect(found.first?.places == ["StoredDepRoot.held", "StoredDepUser"])
     }
 }

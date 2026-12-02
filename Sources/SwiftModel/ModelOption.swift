@@ -44,7 +44,8 @@ public struct ModelOption: OptionSet, Sendable {
     ///   injected it, and lives as long as that model. One instance injected in several
     ///   models in one change (one anchoring or one write) sits where they meet, their
     ///   nearest common ancestor, takes that ancestor's dependencies, and lives while any
-    ///   of them is there. Injecting an instance that is already live only refers to it.
+    ///   of them is there. Injecting an instance that is already live only refers to it,
+    ///   and so does a property that stores a dependency model.
     ///
     /// Issues fail a test and show as a runtime warning in an app, once per anchored
     /// hierarchy.

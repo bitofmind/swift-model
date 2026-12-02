@@ -30,13 +30,15 @@ enum OwnershipAudit {
         case dependencyInjectedTwice
         /// A model stored in a property that is also injected as a dependency.
         case childInjectedAsDependency
+        /// A dependency model (injected or default) that is also stored in a property.
+        case dependencyStoredInProperty
 
         /// Whether single ownership does not allow it, so that `.singleOwnership`
         /// reports it as an issue rather than logging it.
         var isViolation: Bool {
             switch self {
             case .secondOwner, .crossTree: return true
-            case .dependencyFirstReader, .dependencyInjectedTwice, .childInjectedAsDependency: return false
+            case .dependencyFirstReader, .dependencyInjectedTwice, .childInjectedAsDependency, .dependencyStoredInProperty: return false
             }
         }
     }
@@ -60,6 +62,8 @@ enum OwnershipAudit {
                 return "The same \(model) instance is injected as a dependency at \(places.joined(separator: " and ")). With single ownership one instance has one host: injected in the same change it is configured where those places meet; injected later, it only refers to the instance \(places[0]) hosts and goes when that one goes."
             case .childInjectedAsDependency:
                 return "\(model) is held by \(places[0]) and also injected as a dependency at \(places[1]). With single ownership the property owns it and the injection only points at it."
+            case .dependencyStoredInProperty:
+                return "\(model), a dependency model of \(places[1]), is also stored in \(places[0]). With single ownership it stays where the dependency put it, and the property only points at it."
             }
         }
 
@@ -219,7 +223,7 @@ extension AnyContext {
             // A dependency model (injected or default) stored in a property.
             let injector = child.parents.first?.typeDescription ?? "?"
             callbacks.append { [self] in
-                reportOwnership(.childInjectedAsDependency, model: child.typeDescription, places: [placeDescription(of: child), injector])
+                reportOwnership(.dependencyStoredInProperty, model: child.typeDescription, places: [placeDescription(of: child), injector])
             }
             return
         }

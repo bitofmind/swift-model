@@ -1059,8 +1059,24 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// (reported). Lock held.
     private func storesAsReferenceLocked(_ child: AnyContext, at containerPath: AnyKeyPath, as modelRef: ModelRef, callbacks: inout [() -> Void]) -> Bool {
         guard enforcesSingleOwnership else { return false }
-        if referencedChildren[containerPath]?[modelRef]?.context === child {
+        // Not `referencedChildren[containerPath]?[modelRef]?.context`: Swift 6.4.2 debug builds
+        // miscompile a weak field read through a chained nested-dictionary lookup whose inner
+        // key is missing, loading garbage as the weak reference (a SIGBUS in
+        // swift_weakLoadStrong under `SWIFT_MODEL_OWNERSHIP=single`).
+        if let bucket = referencedChildren[containerPath], let entry = bucket[modelRef], entry.context === child {
             seenChildren.insert(child.referenceIdentity)
+            return true
+        }
+        if child.isDepContext, child.lock === lock {
+            // A dependency model already has its host and the models that injected it: a
+            // property that stores it only points at it.
+            referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+            seenChildren.insert(child.referenceIdentity)
+            let place = storedPlaceName(at: containerPath, as: modelRef)
+            let injector = child.lock { child.dependencyHolders.first?.parent ?? child.parents.first }?.typeDescription ?? "?"
+            callbacks.append {
+                child.reportOwnership(.dependencyStoredInProperty, model: child.typeDescription, places: [place, injector])
+            }
             return true
         }
         guard child.lock !== lock else { return false }
