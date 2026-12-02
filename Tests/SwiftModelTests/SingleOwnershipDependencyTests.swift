@@ -17,6 +17,21 @@ private func typeNames(_ models: [any Model]) -> [String] {
     models.map { String(describing: type(of: $0)) }
 }
 
+private func issueText(_ issue: Issue) -> String {
+    issue.comments.map(\.rawValue).joined()
+}
+
+private struct SODToneKey: DependencyKey, Sendable {
+    static let liveValue = "default"
+    static let testValue = "default"
+}
+extension DependencyValues {
+    fileprivate var sodTone: String {
+        get { self[SODToneKey.self] }
+        set { self[SODToneKey.self] = newValue }
+    }
+}
+
 // MARK: - Default dependency models
 
 @Model private struct SODDefaultService {
@@ -73,6 +88,7 @@ extension SODLaterService: DependencyKey {
 
 @Model private struct SODMeetService {
     var flavor: String { node[SODFlavor.self].name }
+    var tone: String { node.sodTone }
 }
 extension SODMeetService: DependencyKey {
     static let liveValue = SODMeetService()
@@ -212,7 +228,12 @@ struct SingleOwnershipDependencyTests {
         let service = root.groups[0].users[0].service
         #expect(root.groups[0].users[1].service.node.modelID == service.node.modelID)
         // The users meet at the group: it is hosted and configured there, without the
-        // users' own layers.
+        // users' own layers. Reading a key one of them overrides is reported, once.
+        withKnownIssue {
+            #expect(service.flavor == "group")
+        } matching: { issue in
+            issueText(issue).contains("reads SODFlavor, which SODMeetUser overrides")
+        }
         #expect(service.flavor == "group")
         #expect(typeNames(service.node.mapHierarchy(for: .ancestors) { $0 }) == ["SODMeetGroup", "SODMeetRoot"])
         // Injected by one model, it is configured by that model's layer.
@@ -234,8 +255,46 @@ struct SingleOwnershipDependencyTests {
         }
         let service = root.groups[1].users[0].service
         #expect(root.groups[0].users[0].service.node.modelID == service.node.modelID)
-        #expect(service.flavor == "root")
+        // The second group, between an injector and where they meet, overrides it.
+        withKnownIssue {
+            #expect(service.flavor == "root")
+        } matching: { issue in
+            issueText(issue).contains("reads SODFlavor, which SODMeetGroup overrides")
+        }
         #expect(typeNames(service.node.mapHierarchy(for: .ancestors) { $0 }) == ["SODMeetRoot"])
+    }
+
+    @Test func aSharedInstanceReadingAKeyPathItsInjectorOverridesIsReported() {
+        let root = SODMeetRoot().withAnchor(options: .singleOwnership)
+        let shared = SODMeetService()
+        root.groups.append(SODMeetGroup(users: [
+            SODMeetUser(id: "a").withDependencies {
+                $0.sodTone = "A"
+                $0[SODMeetService.self] = shared
+            },
+            SODMeetUser(id: "b").withDependencies { $0[SODMeetService.self] = shared },
+        ]))
+        let service = root.groups[0].users[0].service
+        // Not overridden between the injectors and where they meet: not reported.
+        #expect(service.flavor == "default")
+        withKnownIssue {
+            #expect(service.tone == "default")
+        } matching: { issue in
+            issueText(issue).contains("which SODMeetUser overrides")
+        }
+    }
+
+    @Test func aSharedInstanceSeesItsOwnOverrides() {
+        let root = SODMeetRoot().withAnchor(options: .singleOwnership)
+        let shared = SODMeetService().withDependencies { $0[SODFlavor.self] = SODFlavor(name: "own") }
+        root.groups.append(SODMeetGroup(users: [
+            SODMeetUser(id: "a").withDependencies {
+                $0[SODFlavor.self] = SODFlavor(name: "A")
+                $0[SODMeetService.self] = shared
+            },
+            SODMeetUser(id: "b").withDependencies { $0[SODMeetService.self] = shared },
+        ]))
+        #expect(root.groups[0].users[0].service.flavor == "own")
     }
 
     @Test func anInjectedDependencyModelSeesTheOnesInjectedBesideIt() {

@@ -203,13 +203,16 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // Under single ownership each `withDependencies` closure is a layer: a dependency model
         // injected in a layer is configured by the dependencies as they stand after that layer.
         var layerDependencies: [AnyHashableSendable: DependencyValues] = [:]
+        var layerOverrides: [AnyHashableSendable: [AnyHashableSendable: String]] = [:]
         let recordsLayers = enforcesSingleOwnership
         func recordLayer(_ contextDependencies: ModelDependencies) {
             guard recordsLayers else { return }
             for key in contextDependencies.models.keys where layerDependencies[key] == nil {
                 layerDependencies[key] = contextDependencies.dependencies
+                layerOverrides[key] = contextDependencies.overriddenKeys
             }
         }
+        var ownOverrides: [AnyHashableSendable: String] = [:]
 
         if hasOverrides || parent == nil {
             // Full ceremony: root context, or context with explicit dependency overrides.
@@ -233,6 +236,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
                     $0 = contextDependencies.dependencies
                     dependencyModels = contextDependencies.models
+                    if recordsLayers {
+                        ownOverrides = contextDependencies.overriddenKeys
+                    }
                 } operation: {
                     capturedDependencies = DependencyValues._current
                 }
@@ -251,6 +257,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // If this Reference was previously destroyed (re-anchoring a static let testValue),
         // restore state from _genesisState so withContextAdded can traverse children.
         // The full re-anchoring reset (_isDestructed, generation) happens in setContext below.
+        if !ownOverrides.isEmpty {
+            ownDependencyOverrides = ownOverrides
+        }
+
         reference.prepareForReanchoring()
 
         // Create pre-`withContextAdded` snapshots for RMW pollution protection.
@@ -331,7 +341,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                            nearestDependencyContext(for: ObjectIdentifier(type(of: model))) != nil {
                             continue
                         }
-                        setupModelDependency(&model, cacheKey: nil, layer: layerDependencies[key], postSetups: &postActions)
+                        setupModelDependency(&model, cacheKey: nil, layer: layerDependencies[key], layerOverrides: layerOverrides[key] ?? ownDependencyOverrides, postSetups: &postActions)
                         if versionChanged {
                             // capturedDependencies still has the RMW-polluted original Reference;
                             // update it to point to the clone's live Reference.

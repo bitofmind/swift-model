@@ -26,14 +26,15 @@ public struct ModelOption: OptionSet, Sendable {
     ///
     /// With this option set:
     ///
-    /// - A model stored in a second owning property, once the write (or the
-    ///   `node.transaction` it is part of) has completed, is reported as an issue naming
-    ///   both places. The second property keeps holding the same live model, but only
-    ///   points at it: when the owner removes the model it is removed, and the second
-    ///   property then holds the removed model (its last state stays readable).
-    /// - Adding a model to its new place and removing it from the old one inside one
-    ///   `node.transaction` moves it: the new place becomes the owner. Removing it first
-    ///   and adding it afterwards removes it, as without the option.
+    /// - A model stored in a second owning property only points at it, from the moment it
+    ///   is stored: when the owner removes the model it is removed, and the second
+    ///   property then holds the removed model (its last state stays readable). Once the
+    ///   write (or the `node.transaction` it is part of) has completed, that is reported
+    ///   as an issue naming both places.
+    /// - Moving a model inside one `node.transaction`, adding it to its new place and
+    ///   removing it from the old one in either order, moves it: the new place takes it
+    ///   over, it never has two owners, and it is never removed in between. A model removed
+    ///   in a transaction and not stored again is removed when the transaction ends.
     /// - A model anchored in another hierarchy and stored in this one is reported, and the
     ///   property only points at it.
     /// - Dependency models (`@ModelDependency`) are never children of the models that read
@@ -44,8 +45,10 @@ public struct ModelOption: OptionSet, Sendable {
     ///   injected it, and lives as long as that model. One instance injected in several
     ///   models in one change (one anchoring or one write) sits where they meet, their
     ///   nearest common ancestor, takes that ancestor's dependencies, and lives while any
-    ///   of them is there. Injecting an instance that is already live only refers to it,
-    ///   and so does a property that stores a dependency model.
+    ///   of them is there. If it reads a dependency that one of those models, or a model
+    ///   between it and where they meet, overrides, that is reported: it doesn't see the
+    ///   override. Injecting an instance that is already live only refers to it, and so
+    ///   does a property that stores a dependency model.
     ///
     /// Issues fail a test and show as a runtime warning in an app, once per anchored
     /// hierarchy.

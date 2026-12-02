@@ -233,7 +233,7 @@ extension AnyContext {
         // Under single ownership a model owned elsewhere in this tree never gets here: it is
         // a reference from the start (`storesAsReferenceLocked`).
         let weakChild = WeakParent(parent: child)
-        onPostTransaction(callbacks: &callbacks) { [self] callbacks in
+        onPostTransaction(callbacks: &callbacks) { callbacks in
             callbacks.append {
                 guard let child = weakChild.parent, !child.isDestructed else { return }
                 let places = child.owningPlaces

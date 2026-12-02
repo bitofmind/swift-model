@@ -245,13 +245,43 @@ class AnyContext: @unchecked Sendable {
     /// are settled when it activates. Hierarchy lock.
     var pendingInjectedDependencies: [AnyContext] = []
 
+    /// Under `ModelOption.singleOwnership`: the dependency keys this model's own
+    /// `withDependencies` layers set, with a name for reports. Set once in `Context.init`.
+    var ownDependencyOverrides: [AnyHashableSendable: String] = [:]
+
+    struct InjectorOverrides {
+        var injector: WeakParent
+        var keys: [AnyHashableSendable: String]
+    }
+
+    /// Under `ModelOption.singleOwnership`, until settled: per injector, the keys its layers
+    /// up to the injecting one set. Hierarchy lock.
+    var injectorOverrides: [InjectorOverrides] = []
+
+    struct IgnoredDependencyOverride {
+        var name: String
+        var place: String
+    }
+
+    /// Under `ModelOption.singleOwnership`, a dependency model settled where several
+    /// injectors meet: the keys an injector, or a model between it and where they meet,
+    /// overrides, which this model doesn't see. Reading one reports it, once.
+    /// Hierarchy lock.
+    var ignoredDependencyOverrides: [AnyHashableSendable: IgnoredDependencyOverride] = [:]
+
     /// Records an injection of `dependency` by `self`. Within the change that created it the
     /// injection holds it (keeps it alive and takes part in choosing its host); once it is
     /// settled an injection only refers to it.
-    func holdInjectedDependency(_ dependency: AnyContext) {
+    ///
+    /// `overrides` are the keys the layers of `self` up to and including the injecting one
+    /// set: settled where several injectors meet, the model doesn't see them.
+    func holdInjectedDependency(_ dependency: AnyContext, overrides: [AnyHashableSendable: String]) {
         dependency.lock {
             guard dependency.awaitsSettlement else { return }
             dependency.addDependencyHolder(self)
+            if !overrides.isEmpty {
+                dependency.injectorOverrides.append(InjectorOverrides(injector: WeakParent(parent: self), keys: overrides))
+            }
             if !pendingInjectedDependencies.contains(where: { $0 === dependency }) {
                 pendingInjectedDependencies.append(dependency)
             }
@@ -277,10 +307,46 @@ class AnyContext: @unchecked Sendable {
                         replaceParent(host, with: meeting, callbacks: &callbacks)
                     }
                     reconfigureInjectedDependency(from: meeting.capturedDependencies)
+                    ignoredDependencyOverrides = ignoredOverrides(meetingAt: meeting)
                 }
             }
         }
+        lock { injectorOverrides = [] }
         _ = onActivate()
+    }
+
+    /// The overrides between the injectors and `meeting` that a dependency model settled at
+    /// `meeting` doesn't see: those of each injector's layers up to the injecting one, and of
+    /// the models from its parent up to `meeting`. Its own layers still apply. Hierarchy lock.
+    private func ignoredOverrides(meetingAt meeting: AnyContext) -> [AnyHashableSendable: IgnoredDependencyOverride] {
+        var ignored: [AnyHashableSendable: IgnoredDependencyOverride] = [:]
+        func add(_ keys: [AnyHashableSendable: String], at place: AnyContext) {
+            for (key, name) in keys where ignored[key] == nil && ownDependencyOverrides[key] == nil {
+                ignored[key] = IgnoredDependencyOverride(name: name, place: place.typeDescription)
+            }
+        }
+        for entry in injectorOverrides {
+            guard let injector = entry.injector.parent else { continue }
+            add(entry.keys, at: injector)
+        }
+        for injector in dependencyHolders.compactMap(\.parent) {
+            var current: AnyContext? = injector.injectedDependencyHost
+            while let context = current, context !== meeting, context !== injector {
+                add(context.ownDependencyOverrides, at: context)
+                current = context.parents.first
+            }
+        }
+        return ignored
+    }
+
+    /// Reports reading `key` when this shared dependency model doesn't see an override of it.
+    func reportIgnoredDependencyOverride(_ key: AnyHashableSendable) {
+        guard let ignored = ignoredDependencyOverrides.removeValue(forKey: key) else { return }
+        let holders = dependencyHolders.compactMap(\.parent).map(\.typeDescription)
+        var holderTypes: [String] = []
+        for holder in holders where !holderTypes.contains(holder) { holderTypes.append(holder) }
+        let meeting = parents.first?.typeDescription ?? "?"
+        reportIssue("\(typeDescription), one instance injected in \(holders.count) models (\(holderTypes.joined(separator: ", "))), reads \(ignored.name), which \(ignored.place) overrides. A dependency model has a single host (ModelOption.singleOwnership): injected in several models in one change, it is configured where they meet, \(meeting), so it doesn't see that override. Override \(ignored.name) at \(meeting) or above, in the dependency model's own withDependencies, or inject separate instances.")
     }
 
     /// Recomputes a settled dependency model's dependencies from `base` plus its own
@@ -955,6 +1021,19 @@ class AnyContext: @unchecked Sendable {
                 // stored it as a reference takes it over, so it never has two parents
                 // and is never removed in between.
                 if !pendingMoves.isEmpty, adoptByPendingMove(callbacks: &callbacks) {
+                    return
+                }
+                // Under single ownership, removed inside a `node.transaction` before being
+                // stored in its new place: the removal waits for the transaction to end, so
+                // a later store in the same transaction can still take the model over.
+                if threadLocals.postTransactions != nil, enforcesSingleOwnership, !unprotectedIsDestructed {
+                    threadLocals.postTransactions!.append { [self] callbacks in
+                        lock {
+                            if parents.isEmpty, !unprotectedIsDestructed {
+                                onRemoval(callbacks: &callbacks)
+                            }
+                        }
+                    }
                     return
                 }
                 onRemoval(callbacks: &callbacks)
@@ -1903,7 +1982,7 @@ class AnyContext: @unchecked Sendable {
         parents.first ?? self
     }
 
-    func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, layer: DependencyValues? = nil, postSetups: inout [() -> Void]) {
+    func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, layer: DependencyValues? = nil, layerOverrides: [AnyHashableSendable: String] = [:], postSetups: inout [() -> Void]) {
         let single = enforcesSingleOwnership
         let modelSrc = model.modelContext._source
         let modelRef = modelSrc.reference
@@ -1941,7 +2020,7 @@ class AnyContext: @unchecked Sendable {
                         // Injected again in the change that created it: it holds it too.
                         // Once settled, and for a live child the tree owns, the injection
                         // only refers to it.
-                        holdInjectedDependency(child)
+                        holdInjectedDependency(child, overrides: layerOverrides)
                     }
                 }
                 return
@@ -1985,7 +2064,7 @@ class AnyContext: @unchecked Sendable {
                     let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
                     if single {
                         child.lock { child.awaitsSettlement = true }
-                        holdInjectedDependency(child)
+                        holdInjectedDependency(child, overrides: layerOverrides)
                     }
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     // Unconditional set: this branch is entered when the entry is nil OR the
@@ -2092,7 +2171,7 @@ class AnyContext: @unchecked Sendable {
                     model.modelContext = ModelContext(context: existing)
                     if addDependencyContextIfAbsent(existing, for: depTypeID) {
                         if single {
-                            holdInjectedDependency(existing)
+                            holdInjectedDependency(existing, overrides: layerOverrides)
                         } else {
                             existing.addParent(self, callbacks: &postSetups)
                         }
@@ -2106,7 +2185,7 @@ class AnyContext: @unchecked Sendable {
                     let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
                     if single {
                         child.lock { child.awaitsSettlement = true }
-                        holdInjectedDependency(child)
+                        holdInjectedDependency(child, overrides: layerOverrides)
                     }
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     setDependencyContext(child, for: depTypeID)
@@ -2127,6 +2206,9 @@ class AnyContext: @unchecked Sendable {
 
     func dependency<Value>(for keyPath: KeyPath<DependencyValues, Value>&Sendable) -> Value {
         lock {
+            if !ignoredDependencyOverrides.isEmpty {
+                reportIgnoredDependencyOverride(AnyHashableSendable(keyPath))
+            }
             if let value = cachedDependencyValue(for: keyPath) as? Value {
                 return value
             }
@@ -2165,6 +2247,9 @@ class AnyContext: @unchecked Sendable {
     func dependency<Value: DependencyKey>(for type: Value.Type) -> Value where Value.Value == Value {
         lock {
             let key = ObjectIdentifier(type)
+            if !ignoredDependencyOverrides.isEmpty {
+                reportIgnoredDependencyOverride(AnyHashableSendable(key))
+            }
             if let value = cachedDependencyValue(for: key) as? Value {
                 return value
             }

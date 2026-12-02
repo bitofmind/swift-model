@@ -218,19 +218,28 @@ struct SingleOwnershipTests {
         #expect(!item.node.isAlive)
     }
 
-    @Test func removingBeforeAddingInATransactionRemovesTheModel() {
+    @Test func removingBeforeAddingInATransactionMovesTheModel() {
         let lists = singleOwner(SORemoveFirstLists(left: [SORemoveFirstItem(id: 1)]))
         let item = lists.left[0]
-        withKnownIssue {
-            lists.node.transaction {
-                lists.left.removeAll()
-                lists.right.append(item)
-            }
-        } matching: { issue in
-            issueText(issue).contains("A removed model, or a frozen snapshot of one, can't be stored")
+        lists.node.transaction {
+            lists.left.removeAll()
+            lists.right.append(item)
+            #expect(item.node.isAlive)
+        }
+        #expect(item.node.isAlive)
+        #expect(lists.right.map(\.id) == [1])
+        #expect(item.context?.parents.count == 1)
+        lists.right.removeAll()
+        #expect(!item.node.isAlive)
+    }
+
+    @Test func removingInATransactionWithoutAddingRemovesTheModelWhenItEnds() {
+        let lists = singleOwner(SORemoveFirstLists(left: [SORemoveFirstItem(id: 1)]))
+        let item = lists.left[0]
+        lists.node.transaction {
+            lists.left.removeAll()
         }
         #expect(!item.node.isAlive)
-        #expect(lists.right.isEmpty)
     }
 
     @Test func aModelFromAnotherHierarchyIsOnlyAReference() {
