@@ -10,6 +10,12 @@ GitHub Actions (`.github/workflows/ci.yml`):
   (`testObservedStreamWithModelAccessingObservable`, which races by design in test code).
   The suite has been TSan-clean since the 2026-07-02 concurrency-audit fixes — any report is a
   regression.
+- **Examples**: `xcode-27`, `scripts/test-examples`, which runs `xcodebuild test` on macOS for
+  every app in `Examples/`, one after another with one shared package checkout (one job per
+  app left jobs waiting for a macOS runner until GitHub cancelled them). Each example's project uses this checkout of
+  SwiftModel through a local package reference and commits no `Package.resolved`, so the
+  job catches library changes that break an example and upstream releases of its other
+  dependencies that do.
 - **Linux** (matrix: `parallel` | `serial`): `ubuntu-latest`, `swift:6.4.2` container, `scripts/ci-test` (wraps `swift test` — see below).
 - **Android**: compile-only cross-compile of the `SwiftModel` library to `aarch64-unknown-linux-android28` (not the tests: the `.modelTesting` trait is left out on Android).
 - **WASM**: build to `wasm32-unknown-wasip1` — the library on its own,

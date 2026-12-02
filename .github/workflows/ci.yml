@@ -117,6 +117,30 @@ jobs:
           fi
           echo "ThreadSanitizer: clean (0 warnings)"
 
+  examples:
+    name: Examples
+    runs-on: xcode-27
+    # Builds and tests each app in Examples/ on macOS. They use this checkout of
+    # SwiftModel through a local package reference and commit no
+    # Package.resolved, so this catches both library changes that break them and
+    # upstream releases of their other dependencies that do (Standups stopped
+    # building when swift-case-paths moved on while it still asked for
+    # swiftui-navigation 1.x). Run them locally with `scripts/test-examples`.
+    #
+    # One job, the examples one after another, sharing one package checkout:
+    # macOS runners are limited, and one job per example left jobs (this one's
+    # and the macOS suite's) waiting until GitHub cancelled them unstarted.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest
+      - name: Build and test the examples
+        env:
+          SWIFT_MODEL_TIMEOUT_SCALE: "3"
+        run: scripts/test-examples
+
   linux:
     name: Linux (${{ matrix.mode }})
     runs-on: ubuntu-latest
