@@ -1,0 +1,58 @@
+#!/bin/bash
+# Build and test the example apps in Examples/ on macOS with xcodebuild.
+#
+# Each example's Xcode project uses this checkout of SwiftModel (a local package
+# reference to ../..), so this catches library changes that break the examples,
+# and upstream releases of their other dependencies that break them (they commit
+# no Package.resolved, so they get the newest versions their projects allow).
+#
+# Usage:
+#   scripts/test-examples              # every example
+#   scripts/test-examples Standups     # only the named ones
+#
+# SWIFT_MODEL_TIMEOUT_SCALE and SWIFT_MODEL_OWNERSHIP* are passed on to the
+# test runner when set (xcodebuild forwards TEST_RUNNER_-prefixed variables).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ $# -gt 0 ]]; then
+    examples=("$@")
+else
+    examples=()
+    for project in "$REPO_ROOT"/Examples/*/*.xcodeproj; do
+        examples+=("$(basename "$(dirname "$project")")")
+    done
+fi
+
+for name in SWIFT_MODEL_TIMEOUT_SCALE SWIFT_MODEL_OWNERSHIP SWIFT_MODEL_OWNERSHIP_LOG; do
+    if [[ -n "${!name:-}" ]]; then
+        export "TEST_RUNNER_$name=${!name}"
+    fi
+done
+
+failed=()
+for example in "${examples[@]}"; do
+    dir="$REPO_ROOT/Examples/$example"
+    if [[ ! -d "$dir/$example.xcodeproj" ]]; then
+        echo "error: no Examples/$example/$example.xcodeproj" >&2
+        exit 1
+    fi
+    echo "== $example"
+    if ! (cd "$dir" && xcodebuild test \
+            -project "$example.xcodeproj" \
+            -scheme "$example" \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$REPO_ROOT/.build/examples/$example" \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO); then
+        failed+=("$example")
+    fi
+done
+
+if [[ ${#failed[@]} -gt 0 ]]; then
+    echo "error: failed: ${failed[*]}" >&2
+    exit 1
+fi
+echo "All examples passed: ${examples[*]}"

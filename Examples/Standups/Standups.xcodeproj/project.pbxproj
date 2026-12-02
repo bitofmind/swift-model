@@ -242,7 +242,7 @@
 			mainGroup = DC808D6629E9C3AC0072B4A9;
 			packageReferences = (
 				DC808DB429E9C58F0072B4A9 /* XCRemoteSwiftPackageReference "swift-tagged" */,
-				CA0934B42A12A9680020DEF5 /* XCRemoteSwiftPackageReference "swiftui-navigation" */,
+				CA0934B42A12A9680020DEF5 /* XCRemoteSwiftPackageReference "swift-navigation" */,
 				F6CDB5B72AB5903F00574552 /* XCRemoteSwiftPackageReference "swift-identified-collections" */,
 				F660EB7F2B0BA24300B17D32 /* XCRemoteSwiftPackageReference "swift-case-paths" */,
 				F6045EB12F7D00410036A5F4 /* XCRemoteSwiftPackageReference "swift-async-algorithms" */,
@@ -603,12 +603,12 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		CA0934B42A12A9680020DEF5 /* XCRemoteSwiftPackageReference "swiftui-navigation" */ = {
+		CA0934B42A12A9680020DEF5 /* XCRemoteSwiftPackageReference "swift-navigation" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/pointfreeco/swiftui-navigation.git";
+			repositoryURL = "https://github.com/pointfreeco/swift-navigation";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.5.4;
+				minimumVersion = 2.0.0;
 			};
 		};
 		DC808DB429E9C58F0072B4A9 /* XCRemoteSwiftPackageReference "swift-tagged" */ = {
@@ -648,7 +648,7 @@
 /* Begin XCSwiftPackageProductDependency section */
 		CA0934B52A12A9680020DEF5 /* SwiftUINavigation */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = CA0934B42A12A9680020DEF5 /* XCRemoteSwiftPackageReference "swiftui-navigation" */;
+			package = CA0934B42A12A9680020DEF5 /* XCRemoteSwiftPackageReference "swift-navigation" */;
 			productName = SwiftUINavigation;
 		};
 		DC808DB529E9C58F0072B4A9 /* Tagged */ = {
