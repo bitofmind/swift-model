@@ -25,15 +25,22 @@ public extension Model {
     /// `withAnchor()` in the same scope reports an issue naming both models.
     ///
     /// - Parameters:
+    ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
     func withAnchor(
         function: String = #function,
+        options: ModelOption = [],
         withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in },
         fileID: StaticString = #fileID,
         filePath: StaticString = #filePath,
         line: UInt = #line,
         column: UInt = #column
     ) -> Self {
+        if !options.isEmpty {
+            return ModelOption.$current.withValue(ModelOption.current.union(options)) {
+                withAnchor(function: function, withDependencies: dependencies, fileID: fileID, filePath: filePath, line: line, column: column)
+            }
+        }
         // When called inside a @Test(.modelTesting) test, auto-connect to the test scope.
         if let slot = _ModelTestingLocals.scope as? _PendingModelTestScope {
             assertInitialState(function: function)
@@ -77,10 +84,13 @@ public extension Model {
     ///     }
     ///
     /// - Parameters:
+    ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
-    func returningAnchor(function: String = #function, withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
+    func returningAnchor(function: String = #function, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
         assertInitialState(function: function)
-        let context = Context(model: self, lock: NSRecursiveLock(), dependencies: dependencies, parent: nil)
+        let context = ModelOption.$current.withValue(ModelOption.current.union(options)) {
+            Context(model: self, lock: NSRecursiveLock(), dependencies: dependencies, parent: nil)
+        }
         var model = self
         model.withContextAdded(context: context)
         // Call onActivate() directly on the context rather than traversing via activate()

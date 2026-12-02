@@ -1,4 +1,5 @@
 import Foundation
+import IssueReporting
 
 /// Ownership audit: logs the places where a model is held in a way that single
 /// ownership (planned for 2.0) will treat differently. It only logs; it never
@@ -11,6 +12,10 @@ import Foundation
 /// test processes can be collected in one place.
 ///
 /// Internal tests turn it on per anchor with `ModelOption.auditOwnership`.
+///
+/// `ModelOption.singleOwnership` (or `SWIFT_MODEL_OWNERSHIP=single`) runs the same
+/// checks, but reports the findings single ownership does not allow (`isViolation`) with
+/// `reportIssue`, once per anchored hierarchy. The other findings are logged as above.
 enum OwnershipAudit {
     enum Kind: String, Sendable {
         /// A model held by two or more owning properties once the write (or the
@@ -25,6 +30,15 @@ enum OwnershipAudit {
         case dependencyInjectedTwice
         /// A model stored in a property that is also injected as a dependency.
         case childInjectedAsDependency
+
+        /// Whether single ownership does not allow it, so that `.singleOwnership`
+        /// reports it as an issue rather than logging it.
+        var isViolation: Bool {
+            switch self {
+            case .secondOwner, .crossTree: return true
+            case .dependencyFirstReader, .dependencyInjectedTwice, .childInjectedAsDependency: return false
+            }
+        }
     }
 
     struct Finding: Hashable, Sendable {
@@ -43,9 +57,22 @@ enum OwnershipAudit {
             case .dependencyFirstReader:
                 return "\(model) is a default dependency model first read by \(places[0]), below a dependency override at \(places[1]). It takes that reader's dependencies today; with single ownership it takes the root's."
             case .dependencyInjectedTwice:
-                return "The same \(model) instance is injected as a dependency at \(places.joined(separator: " and ")). With single ownership inject it once, at a common ancestor."
+                return "The same \(model) instance is injected as a dependency at \(places.joined(separator: " and ")). With single ownership one instance has one host: injected in the same change it is configured where those places meet; injected later, it only refers to the instance \(places[0]) hosts and goes when that one goes."
             case .childInjectedAsDependency:
                 return "\(model) is held by \(places[0]) and also injected as a dependency at \(places[1]). With single ownership the property owns it and the injection only points at it."
+            }
+        }
+
+        /// The message of the issue `.singleOwnership` reports for a violation.
+        var issueMessage: String {
+            switch kind {
+            case .secondOwner:
+                let others = places.dropFirst().joined(separator: " and ")
+                return "\(model) is held by \(places.joined(separator: " and ")). A model has a single owner (ModelOption.singleOwnership): \(places[0]) owns it, so \(others) should point at it with @ModelRef."
+            case .crossTree:
+                return "\(model), anchored in another hierarchy (\(places[0])), is stored in \(places[1]). A model has a single owner (ModelOption.singleOwnership) and can't be owned across anchored hierarchies: point at it with @ModelRef."
+            default:
+                return message
             }
         }
     }
@@ -53,9 +80,14 @@ enum OwnershipAudit {
     private static let environment = ProcessInfo.processInfo.environment
     private static let logPath: String? = environment["SWIFT_MODEL_OWNERSHIP_LOG"]
 
+    private static let mode: String? = environment["SWIFT_MODEL_OWNERSHIP"]?.lowercased()
+
     /// True when the environment turns the audit on for every anchor in the process.
-    static let isEnabledByEnvironment: Bool =
-        environment["SWIFT_MODEL_OWNERSHIP"]?.lowercased() == "audit" || logPath != nil
+    static let isEnabledByEnvironment: Bool = mode == "audit" || mode == "single" || logPath != nil
+
+    /// True when `SWIFT_MODEL_OWNERSHIP=single` turns `ModelOption.singleOwnership` on for
+    /// every anchor in the process.
+    static let isSingleByEnvironment: Bool = mode == "single"
 
     private static let reported = LockedValue<Set<Finding>>([])
     private static let recorded = LockedValue<[Finding]>([])
@@ -65,9 +97,13 @@ enum OwnershipAudit {
     /// the same one first. Tests filter by their own (private) model type names.
     static var recordedFindings: [Finding] { recorded.value }
 
+    static func record(_ finding: Finding) {
+        recorded.withValueInPlace { $0.append(finding) }
+    }
+
     static func report(_ finding: Finding, recordForTesting: Bool) {
         if recordForTesting {
-            recorded.withValueInPlace { $0.append(finding) }
+            record(finding)
         }
         let isNew = reported.withValueInPlace { $0.insert(finding).inserted }
         guard isNew else { return }
@@ -90,16 +126,30 @@ enum OwnershipAudit {
 }
 
 extension AnyContext {
-    /// Whether this tree logs ownership findings.
+    /// Whether this tree checks ownership: it logs findings, or under single ownership
+    /// reports the violations.
     var auditsOwnership: Bool {
-        options.contains(.auditOwnership) || OwnershipAudit.isEnabledByEnvironment
+        options.contains(.auditOwnership) || options.contains(.singleOwnership) || OwnershipAudit.isEnabledByEnvironment
+    }
+
+    /// Whether this tree reports ownership violations as issues.
+    var enforcesSingleOwnership: Bool {
+        options.contains(.singleOwnership) || OwnershipAudit.isSingleByEnvironment
     }
 
     func reportOwnership(_ kind: OwnershipAudit.Kind, model: String, places: [String]) {
-        OwnershipAudit.report(
-            .init(kind: kind, model: model, places: places),
-            recordForTesting: options.contains(.auditOwnership)
-        )
+        let finding = OwnershipAudit.Finding(kind: kind, model: model, places: places)
+        guard kind.isViolation, enforcesSingleOwnership else {
+            OwnershipAudit.report(finding, recordForTesting: options.contains(.auditOwnership))
+            return
+        }
+        if options.contains(.auditOwnership) {
+            OwnershipAudit.record(finding)
+        }
+        // Once per hierarchy: a holder written per frame would otherwise report on every write.
+        if rootParent.insertReportedOwnershipViolation(finding) {
+            reportIssue(finding.issueMessage)
+        }
     }
 
     /// The type of the nearest context from `self` up to (not including) the root

@@ -1,14 +1,44 @@
 import Foundation
 
-// Internal configuration options for model behavior. Not part of the public API.
-// Set via `ModelOption.$current.withValue(...)` before calling `withAnchor()`.
-// The value is captured into `AnyContext.options` at init time and inherited by child contexts.
-struct ModelOption: OptionSet, Sendable {
-    let rawValue: Int
+/// Options that change how an anchored model hierarchy behaves.
+///
+/// Pass them when anchoring a model, with `withAnchor(options:)` or
+/// `returningAnchor(options:)`. Every model in the hierarchy uses the options of the root
+/// it is anchored under.
+///
+/// ```swift
+/// let app = AppModel().withAnchor(options: .singleOwnership)
+/// ```
+///
+/// The raw value is not part of the API: build options only from the static members.
+public struct ModelOption: OptionSet, Sendable {
+    public let rawValue: Int
 
-    init(rawValue: Int) {
+    public init(rawValue: Int) {
         self.rawValue = rawValue
     }
+
+    /// Report the ways of holding a model that single ownership, planned as the default
+    /// for SwiftModel 2.0, does not allow.
+    ///
+    /// Under single ownership every model has one owner: the property that holds it,
+    /// which keeps it alive and decides where it sits in the hierarchy. Any other place
+    /// only points at it, with `@ModelRef`. With this option set, SwiftModel reports an
+    /// issue (which fails a test, and shows as a runtime warning in an app) when:
+    ///
+    /// - a model is held by a second owning property once a write, or the
+    ///   `node.transaction` it is part of, has completed. Moving a model by adding it
+    ///   to its new place and removing it from the old one inside one transaction is
+    ///   not reported;
+    /// - a model anchored in another hierarchy is stored in this one.
+    ///
+    /// Each finding is reported once per anchored hierarchy. The option does not change
+    /// behaviour yet: the second owner still keeps the model alive. Later releases enforce
+    /// single ownership under this option, before it becomes the default.
+    ///
+    /// The environment variable `SWIFT_MODEL_OWNERSHIP=single` turns this option on for
+    /// every hierarchy in the process, for example for a whole test run.
+    public static let singleOwnership = ModelOption(rawValue: 1 << 5)
 
     @TaskLocal static var current: ModelOption = []
 

@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **`ModelOption.singleOwnership` reports what SwiftModel 2.0's single ownership will not allow.** Anchor with `withAnchor(options: .singleOwnership)` (or `returningAnchor(options:)`) and a model held by a second owning property, once a write or its `node.transaction` completes, is reported as an issue naming both places and suggesting `@ModelRef`; so is a model owned by another anchored tree stored in this one. Each is reported once per anchored tree. It fails a test, and shows as a runtime warning in an app. Moving a model inside one `node.transaction` is not reported, and injecting one dependency-model instance at several places is allowed. The option doesn't change behaviour yet: a second owner still keeps the model alive. The environment variable `SWIFT_MODEL_OWNERSHIP=single` turns it on for every tree in the process, and also logs the audit's other findings. `ModelOption` is now public with this one option; the others stay internal.
+
 ---
 
 ## [1.6.1] — `@Memoized` requires swift-syntax 604

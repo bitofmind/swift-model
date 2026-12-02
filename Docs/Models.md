@@ -169,6 +169,14 @@ SwiftModel 2.0 gives every model one owner. Only the property that holds it keep
 
 To collect findings from several test processes, set `SWIFT_MODEL_OWNERSHIP_LOG=<path>` instead: each finding is appended to that file as one tab-separated line.
 
+To make the first two an error, anchor with the `.singleOwnership` option:
+
+```swift
+let app = AppModel().withAnchor(options: .singleOwnership)
+```
+
+A model held by a second owning property, or a model owned by another anchored tree stored in this one, is then reported as an issue: it fails a test, and shows as a runtime warning in an app. Each is reported once per anchored tree, naming the places, and adding a model to its new place and removing it from the old one inside one `node.transaction` is not reported. The option doesn't change behaviour yet: the second owner still keeps the model alive. `SWIFT_MODEL_OWNERSHIP=single` turns it on for every tree in the process, for example for a whole test run, and also logs the other findings above.
+
 ## SwiftUI Integration
 
 Where plain SwiftUI uses `ObservableObject` + `@ObservedObject`, SwiftModel uses `@Model` + `@ObservedModel`. Accessing child models and derived properties works the way you'd expect:

@@ -63,6 +63,15 @@ class AnyContext: @unchecked Sendable {
     /// Last `rootPaths` result and the stamps of every context it was built from. Guarded by
     /// `parentsLock`.
     nonisolated(unsafe) private var rootPathsCache: (stamps: [UInt64], paths: [AnyKeyPath])?
+
+    /// Ownership violations already reported for the hierarchy this context is the root
+    /// of, under `ModelOption.singleOwnership`. Only used on a root. Guarded by `parentsLock`.
+    nonisolated(unsafe) private var reportedOwnershipViolations: Set<OwnershipAudit.Finding> = []
+
+    /// Records `finding` as reported for this hierarchy; false if it already was.
+    func insertReportedOwnershipViolation(_ finding: OwnershipAudit.Finding) -> Bool {
+        parentsLock { reportedOwnershipViolations.insert(finding).inserted }
+    }
     /// The most recently removed parent, held weakly. Once the last parent goes the model
     /// is removed but still readable, and reads that walk upwards (ancestor lookups,
     /// environment values) continue from here. When a whole subtree is removed this is
