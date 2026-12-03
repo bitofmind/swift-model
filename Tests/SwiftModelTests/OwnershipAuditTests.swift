@@ -65,6 +65,18 @@ extension FirstReaderService: DependencyKey {
 }
 @Model private struct FirstReaderRoot { var users: [FirstReaderUser] = [] }
 
+@Model private struct NestedReaderService { var count = 0 }
+extension NestedReaderService: DependencyKey {
+    static let liveValue = NestedReaderService()
+    static let testValue = NestedReaderService()
+}
+@Model private struct NestedReaderUser {
+    let id: String
+    @ModelDependency var service: NestedReaderService
+}
+@Model private struct NestedReaderGroup { var users: [NestedReaderUser] = [] }
+@Model private struct NestedReaderRoot { var groups: [NestedReaderGroup] = [] }
+
 @Model private struct PlainReaderService { var count = 0 }
 extension PlainReaderService: DependencyKey {
     static let liveValue = PlainReaderService()
@@ -99,6 +111,20 @@ extension ChildService: DependencyKey {
 @Model private struct ChildServiceRoot {
     var service = ChildService()
     var users: [ChildServiceUser] = []
+}
+
+@Model private struct StoredDepService { var count = 0 }
+extension StoredDepService: DependencyKey {
+    static let liveValue = StoredDepService()
+    static let testValue = StoredDepService()
+}
+@Model private struct StoredDepUser {
+    let id: String
+    @ModelDependency var service: StoredDepService
+}
+@Model private struct StoredDepRoot {
+    var users: [StoredDepUser] = []
+    var held: StoredDepService? = nil
 }
 
 struct OwnershipAuditTests {
@@ -168,7 +194,22 @@ struct OwnershipAuditTests {
 
         let found = findings(for: "FirstReaderService")
         #expect(found.map(\.kind) == [.dependencyFirstReader])
-        #expect(found.first?.places == ["FirstReaderUser", "FirstReaderUser"])
+        // The reader has the override itself: named once, then the root.
+        #expect(found.first?.places == ["FirstReaderUser", "FirstReaderRoot"])
+    }
+
+    @Test func defaultDependencyFirstReadBelowAnAncestorsOverrideNamesBoth() {
+        let root = audited(NestedReaderRoot())
+        root.groups.append(
+            NestedReaderGroup(users: [NestedReaderUser(id: "a")])
+                .withDependencies { $0[AuditFlavor.self] = AuditFlavor(name: "group") }
+        )
+        _ = root.groups[0].users[0].service.count
+
+        let found = findings(for: "NestedReaderService")
+        #expect(found.map(\.kind) == [.dependencyFirstReader])
+        #expect(found.first?.places == ["NestedReaderUser", "NestedReaderGroup", "NestedReaderRoot"])
+        #expect(found.first?.message.contains("below a dependency override at NestedReaderGroup") == true)
     }
 
     @Test func dependencyModelWithManyReadersIsNotReported() {
@@ -197,5 +238,15 @@ struct OwnershipAuditTests {
         let found = findings(for: "ChildService")
         #expect(found.map(\.kind) == [.childInjectedAsDependency])
         #expect(found.first?.places == ["ChildServiceRoot.service", "ChildServiceUser"])
+    }
+
+    @Test func dependencyStoredInPropertyIsReported() {
+        let root = audited(StoredDepRoot())
+        root.users.append(StoredDepUser(id: "a").withDependencies { $0[StoredDepService.self] = StoredDepService() })
+        root.held = root.users[0].service
+
+        let found = findings(for: "StoredDepService")
+        #expect(found.map(\.kind) == [.dependencyStoredInProperty])
+        #expect(found.first?.places == ["StoredDepRoot.held", "StoredDepUser"])
     }
 }

@@ -1,14 +1,61 @@
 import Foundation
 
-// Internal configuration options for model behavior. Not part of the public API.
-// Set via `ModelOption.$current.withValue(...)` before calling `withAnchor()`.
-// The value is captured into `AnyContext.options` at init time and inherited by child contexts.
-struct ModelOption: OptionSet, Sendable {
-    let rawValue: Int
+/// Options that change how an anchored model hierarchy behaves.
+///
+/// Pass them when anchoring a model, with `withAnchor(options:)` or
+/// `returningAnchor(options:)`. Every model in the hierarchy uses the options of the root
+/// it is anchored under.
+///
+/// ```swift
+/// let app = AppModel().withAnchor(options: .singleOwnership)
+/// ```
+///
+/// The raw value is not part of the API: build options only from the static members.
+public struct ModelOption: OptionSet, Sendable {
+    public let rawValue: Int
 
-    init(rawValue: Int) {
+    public init(rawValue: Int) {
         self.rawValue = rawValue
     }
+
+    /// Give every model a single owner, as SwiftModel 2.0 will by default.
+    ///
+    /// Every model has one owner: the property that first holds it, which keeps it alive
+    /// and decides where it sits in the hierarchy (its ancestors, environment and the
+    /// events it sends up). Any other place should only point at it, with `@ModelRef`.
+    ///
+    /// With this option set:
+    ///
+    /// - A model stored in a second owning property only points at it, from the moment it
+    ///   is stored: when the owner removes the model it is removed, and the second
+    ///   property then holds the removed model (its last state stays readable). Once the
+    ///   write (or the `node.transaction` it is part of) has completed, that is reported
+    ///   as an issue naming both places.
+    /// - Moving a model inside one `node.transaction`, adding it to its new place and
+    ///   removing it from the old one in either order, moves it: the new place takes it
+    ///   over, it never has two owners, and it is never removed in between. A model removed
+    ///   in a transaction and not stored again is removed when the transaction ends.
+    /// - A model anchored in another hierarchy and stored in this one is reported, and the
+    ///   property only points at it.
+    /// - Dependency models (`@ModelDependency`) are never children of the models that read
+    ///   them. A default one (`liveValue`/`testValue`) sits at the root and takes the
+    ///   root's dependencies, wherever it is read first. One injected with
+    ///   `withDependencies` sits at the injecting model's parent, takes the dependencies of
+    ///   that parent and of the `withDependencies` layers up to and including the one that
+    ///   injected it, and lives as long as that model. One instance injected in several
+    ///   models in one change (one anchoring or one write) sits where they meet, their
+    ///   nearest common ancestor, takes that ancestor's dependencies, and lives while any
+    ///   of them is there. If it reads a dependency that one of those models, or a model
+    ///   between it and where they meet, overrides, that is reported: it doesn't see the
+    ///   override. Injecting an instance that is already live only refers to it, and so
+    ///   does a property that stores a dependency model.
+    ///
+    /// Issues fail a test and show as a runtime warning in an app, once per anchored
+    /// hierarchy.
+    ///
+    /// The environment variable `SWIFT_MODEL_OWNERSHIP=single` turns this option on for
+    /// every hierarchy in the process, for example for a whole test run.
+    public static let singleOwnership = ModelOption(rawValue: 1 << 5)
 
     @TaskLocal static var current: ModelOption = []
 

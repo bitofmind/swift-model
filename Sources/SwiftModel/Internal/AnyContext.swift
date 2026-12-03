@@ -63,6 +63,15 @@ class AnyContext: @unchecked Sendable {
     /// Last `rootPaths` result and the stamps of every context it was built from. Guarded by
     /// `parentsLock`.
     nonisolated(unsafe) private var rootPathsCache: (stamps: [UInt64], paths: [AnyKeyPath])?
+
+    /// Ownership violations already reported for the hierarchy this context is the root
+    /// of, under `ModelOption.singleOwnership`. Only used on a root. Guarded by `parentsLock`.
+    nonisolated(unsafe) private var reportedOwnershipViolations: Set<OwnershipAudit.Finding> = []
+
+    /// Records `finding` as reported for this hierarchy; false if it already was.
+    func insertReportedOwnershipViolation(_ finding: OwnershipAudit.Finding) -> Bool {
+        parentsLock { reportedOwnershipViolations.insert(finding).inserted }
+    }
     /// The most recently removed parent, held weakly. Once the last parent goes the model
     /// is removed but still readable, and reads that walk upwards (ancestor lookups,
     /// environment values) continue from here. When a whole subtree is removed this is
@@ -72,6 +81,62 @@ class AnyContext: @unchecked Sendable {
     private(set) var lastParent: WeakParent?
     var children: OrderedDictionary<AnyKeyPath, OrderedDictionary<ModelRef, AnyContext>> = [:] {
         didSet { bumpChildrenStamp() }
+    }
+
+    /// Under `ModelOption.singleOwnership`: models stored in a property of this context that
+    /// another place owns, keyed like `children`. A property that holds such a model only
+    /// points at it: it is not a parent, does not keep the model alive and does not decide
+    /// where the model sits. Hierarchy lock.
+    var referencedChildren: [AnyKeyPath: [ModelRef: ReferencedChild]] = [:]
+
+    struct ReferencedChild {
+        /// The model's `referenceIdentity`. Stable while the property holds the model, even
+        /// after its owner removed it and its context went away.
+        var referenceIdentity: ObjectIdentifier
+        weak var context: AnyContext?
+    }
+
+    /// Under `ModelOption.singleOwnership`: places that stored this model as a reference
+    /// inside the current `node.transaction` while it had an owner. If the owner lets go of
+    /// it before the transaction ends, the first of them that still holds it becomes the
+    /// owner instead of the model being removed: a move. Cleared when the transaction ends.
+    /// Hierarchy lock.
+    var pendingMoves: [PendingMove] = []
+
+    struct PendingMove {
+        weak var holder: AnyContext?
+        var containerPath: AnyKeyPath
+        var modelRef: ModelRef
+    }
+
+    /// Hands this model, which just lost its owner, to a place that stored it as a
+    /// reference earlier in the same transaction. False if none still holds it. Lock held.
+    func adoptByPendingMove(callbacks: inout [() -> Void]) -> Bool {
+        while !pendingMoves.isEmpty {
+            let move = pendingMoves.removeFirst()
+            guard let holder = move.holder, holder.lock === lock, !holder.unprotectedIsDestructed,
+                  let bucket = holder.referencedChildren[move.containerPath],
+                  let entry = bucket[move.modelRef], entry.referenceIdentity == referenceIdentity else { continue }
+            holder.referencedChildren[move.containerPath]![move.modelRef] = nil
+            if holder.referencedChildren[move.containerPath]!.isEmpty {
+                holder.referencedChildren[move.containerPath] = nil
+            }
+            holder.children[move.containerPath, default: [:]][move.modelRef] = self
+            addParent(holder, callbacks: &callbacks)
+            myModelRef = move.modelRef
+            if let position = holder.children[move.containerPath]?.index(forKey: move.modelRef) {
+                setRegisteredPosition(position)
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Whether the model with `referenceIdentity` is stored as a reference under
+    /// `containerPath` here. Lock held.
+    func isReferencedLocked(_ referenceIdentity: ObjectIdentifier, at containerPath: AnyKeyPath) -> Bool {
+        guard !referencedChildren.isEmpty, let bucket = referencedChildren[containerPath] else { return false }
+        return bucket.values.contains { $0.referenceIdentity == referenceIdentity }
     }
 
     // Protects `_dependencyContexts` and `_dependencyCache` independently of the hierarchy
@@ -155,6 +220,161 @@ class AnyContext: @unchecked Sendable {
     /// and starts the search from the parent — preventing dep models from shadowing
     /// the root's explicit overrides with their own `testValue` dep defaults.
     var isDepContext: Bool = false
+
+    /// Under `ModelOption.singleOwnership`, for an injected dependency model: the models that
+    /// injected it, which keep it alive. Its one parent is its host, which configures it; the
+    /// models that inject or read it are never its parents. Once the last holder goes it is
+    /// removed from its host. Hierarchy lock.
+    var dependencyHolders: [WeakParent] = []
+
+    /// Records `injector` as keeping this dependency model alive. Lock held.
+    func addDependencyHolder(_ injector: AnyContext) {
+        dependencyHolders.removeAll { $0.parent == nil }
+        if !dependencyHolders.contains(where: { $0.parent === injector }) {
+            dependencyHolders.append(WeakParent(parent: injector))
+        }
+    }
+
+    /// Under `ModelOption.singleOwnership`, for an injected dependency model: true from its
+    /// creation until it is settled, when the first model that injected it activates. Every
+    /// injection of the same instance until then (one change) holds it; a later one only
+    /// refers to it. Hierarchy lock.
+    var awaitsSettlement = false
+
+    /// Under `ModelOption.singleOwnership`: the dependency models this model injected that
+    /// are settled when it activates. Hierarchy lock.
+    var pendingInjectedDependencies: [AnyContext] = []
+
+    /// Under `ModelOption.singleOwnership`: the dependency keys this model's own
+    /// `withDependencies` layers set, with a name for reports. Set once in `Context.init`.
+    var ownDependencyOverrides: [AnyHashableSendable: String] = [:]
+
+    struct InjectorOverrides {
+        var injector: WeakParent
+        var keys: [AnyHashableSendable: String]
+    }
+
+    /// Under `ModelOption.singleOwnership`, until settled: per injector, the keys its layers
+    /// up to the injecting one set. Hierarchy lock.
+    var injectorOverrides: [InjectorOverrides] = []
+
+    struct IgnoredDependencyOverride {
+        var name: String
+        var place: String
+    }
+
+    /// Under `ModelOption.singleOwnership`, a dependency model settled where several
+    /// injectors meet: the keys an injector, or a model between it and where they meet,
+    /// overrides, which this model doesn't see. Reading one reports it, once.
+    /// Hierarchy lock.
+    var ignoredDependencyOverrides: [AnyHashableSendable: IgnoredDependencyOverride] = [:]
+
+    /// Records an injection of `dependency` by `self`. Within the change that created it the
+    /// injection holds it (keeps it alive and takes part in choosing its host); once it is
+    /// settled an injection only refers to it.
+    ///
+    /// `overrides` are the keys the layers of `self` up to and including the injecting one
+    /// set: settled where several injectors meet, the model doesn't see them.
+    func holdInjectedDependency(_ dependency: AnyContext, overrides: [AnyHashableSendable: String]) {
+        dependency.lock {
+            guard dependency.awaitsSettlement else { return }
+            dependency.addDependencyHolder(self)
+            if !overrides.isEmpty {
+                dependency.injectorOverrides.append(InjectorOverrides(injector: WeakParent(parent: self), keys: overrides))
+            }
+            if !pendingInjectedDependencies.contains(where: { $0 === dependency }) {
+                pendingInjectedDependencies.append(dependency)
+            }
+        }
+    }
+
+    /// Settles an injected dependency model and activates it. Injected by one model, it stays
+    /// at that model's parent, configured by it and the injecting layers. Injected by several
+    /// in one change, it moves to where they meet (their nearest common ancestor), configured
+    /// by that ancestor's dependencies, without the injectors' own layers.
+    func settleInjectedDependency() {
+        let holders: [AnyContext]? = lock {
+            guard awaitsSettlement else { return nil }
+            awaitsSettlement = false
+            dependencyHolders.removeAll { $0.parent == nil }
+            return dependencyHolders.compactMap(\.parent)
+        }
+        guard let holders else { return }
+        if holders.count > 1, let meeting = AnyContext.meetingPoint(of: holders.map(\.injectedDependencyHost)) {
+            withPostActions { callbacks in
+                lock {
+                    if let host = parents.first, host !== meeting {
+                        replaceParent(host, with: meeting, callbacks: &callbacks)
+                    }
+                    reconfigureInjectedDependency(from: meeting.capturedDependencies)
+                    ignoredDependencyOverrides = ignoredOverrides(meetingAt: meeting)
+                }
+            }
+        }
+        lock { injectorOverrides = [] }
+        _ = onActivate()
+    }
+
+    /// The overrides between the injectors and `meeting` that a dependency model settled at
+    /// `meeting` doesn't see: those of each injector's layers up to the injecting one, and of
+    /// the models from its parent up to `meeting`. Its own layers still apply. Hierarchy lock.
+    private func ignoredOverrides(meetingAt meeting: AnyContext) -> [AnyHashableSendable: IgnoredDependencyOverride] {
+        var ignored: [AnyHashableSendable: IgnoredDependencyOverride] = [:]
+        func add(_ keys: [AnyHashableSendable: String], at place: AnyContext) {
+            for (key, name) in keys where ignored[key] == nil && ownDependencyOverrides[key] == nil {
+                ignored[key] = IgnoredDependencyOverride(name: name, place: place.typeDescription)
+            }
+        }
+        for entry in injectorOverrides {
+            guard let injector = entry.injector.parent else { continue }
+            add(entry.keys, at: injector)
+        }
+        for injector in dependencyHolders.compactMap(\.parent) {
+            var current: AnyContext? = injector.injectedDependencyHost
+            while let context = current, context !== meeting, context !== injector {
+                add(context.ownDependencyOverrides, at: context)
+                current = context.parents.first
+            }
+        }
+        return ignored
+    }
+
+    /// Reports reading `key` when this shared dependency model doesn't see an override of it.
+    func reportIgnoredDependencyOverride(_ key: AnyHashableSendable) {
+        guard let ignored = ignoredDependencyOverrides.removeValue(forKey: key) else { return }
+        let holders = dependencyHolders.compactMap(\.parent).map(\.typeDescription)
+        var holderTypes: [String] = []
+        for holder in holders where !holderTypes.contains(holder) { holderTypes.append(holder) }
+        let meeting = parents.first?.typeDescription ?? "?"
+        reportIssue("\(typeDescription), one instance injected in \(holders.count) models (\(holderTypes.joined(separator: ", "))), reads \(ignored.name), which \(ignored.place) overrides. A dependency model has a single host (ModelOption.singleOwnership): injected in several models in one change, it is configured where they meet, \(meeting), so it doesn't see that override. Override \(ignored.name) at \(meeting) or above, in the dependency model's own withDependencies, or inject separate instances.")
+    }
+
+    /// Recomputes a settled dependency model's dependencies from `base` plus its own
+    /// `withDependencies` layers. Overridden by `Context`.
+    func reconfigureInjectedDependency(from base: DependencyValues) {}
+
+    /// The nearest context that is `contexts`' ancestor or equal to them, following each one's
+    /// first parent.
+    static func meetingPoint(of contexts: [AnyContext]) -> AnyContext? {
+        func chain(_ context: AnyContext) -> [AnyContext] {
+            var result = [context]
+            var current = context
+            while let parent = current.parents.first {
+                result.append(parent)
+                current = parent
+            }
+            return result
+        }
+        guard let first = contexts.first else { return nil }
+        var candidates = chain(first)
+        for context in contexts.dropFirst() {
+            let ids = Set(chain(context).map(ObjectIdentifier.init))
+            while let candidate = candidates.first, !ids.contains(ObjectIdentifier(candidate)) {
+                candidates.removeFirst()
+            }
+        }
+        return candidates.first
+    }
 
     /// Whether this context applies its own dependency overrides (`withDependencies`),
     /// rather than only inheriting its parent's. Set once in `Context.init`.
@@ -716,6 +936,23 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
+    /// Moves this context from `oldParent` to `newParent` in one step, so it never has two
+    /// parents or none. Used to re-host a dependency model under single ownership.
+    func replaceParent(_ oldParent: AnyContext, with newParent: AnyContext, callbacks: inout [() -> Void]) {
+        lock {
+            willModifyParents()
+            let replaced = parentsLock { () -> Bool in
+                guard let index = weakParents.firstIndex(where: { $0.parent === oldParent }) else { return false }
+                weakParents[index] = WeakParent(parent: newParent)
+                return true
+            }
+            if replaced {
+                anyModificationActiveCount += newParent.anyModificationActiveCount - oldParent.anyModificationActiveCount
+            }
+            didModifyParents(callbacks: &callbacks)
+        }
+    }
+
     func removeParent(_ parent: AnyContext, callbacks: inout [() -> Void]) {
         // Take `self.lock` for the whole body — same reasoning as `addParent`.
         //
@@ -765,7 +1002,40 @@ class AnyContext: @unchecked Sendable {
 
             didModifyParents(callbacks: &callbacks)
 
+            // An injected dependency model under single ownership: the injector is a holder,
+            // not a parent (unless it is also the host). The last holder going removes the
+            // model from its host.
+            if !dependencyHolders.isEmpty, let index = dependencyHolders.firstIndex(where: { $0.parent === parent }) {
+                dependencyHolders.remove(at: index)
+                dependencyHolders.removeAll { $0.parent == nil }
+                if dependencyHolders.isEmpty {
+                    for host in parents {
+                        removeParent(host, callbacks: &callbacks)
+                    }
+                    return
+                }
+            }
+
             if parents.isEmpty {
+                // Under single ownership, a move inside a transaction: the place that
+                // stored it as a reference takes it over, so it never has two parents
+                // and is never removed in between.
+                if !pendingMoves.isEmpty, adoptByPendingMove(callbacks: &callbacks) {
+                    return
+                }
+                // Under single ownership, removed inside a `node.transaction` before being
+                // stored in its new place: the removal waits for the transaction to end, so
+                // a later store in the same transaction can still take the model over.
+                if threadLocals.postTransactions != nil, enforcesSingleOwnership, !unprotectedIsDestructed {
+                    threadLocals.postTransactions!.append { [self] callbacks in
+                        lock {
+                            if parents.isEmpty, !unprotectedIsDestructed {
+                                onRemoval(callbacks: &callbacks)
+                            }
+                        }
+                    }
+                    return
+                }
                 onRemoval(callbacks: &callbacks)
             }
         }
@@ -1685,6 +1955,12 @@ class AnyContext: @unchecked Sendable {
         // model's own testValue dep defaults (e.g. BackendModel.testValue overrides EnvDep to
         // "backendEnv", but root sets EnvDep to "editor" — root must win). If no parent has
         // an override, fall back to self's own dep contexts (set up by the dep loop in init).
+        // Under single ownership an injected dependency model sees the dependency models
+        // injected beside it, in its injector's layers, before its host's chain.
+        if isDepContext, let injector = lock({ dependencyHolders.first?.parent }),
+           let dep = injector.dependencyContext(for: typeID), dep !== self {
+            return dep
+        }
         var current: AnyContext? = isDepContext
             ? parentsLock { weakParents.first?.parent }
             : self
@@ -1699,7 +1975,15 @@ class AnyContext: @unchecked Sendable {
         return isDepContext ? dependencyContext(for: typeID) : nil
     }
 
-    func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, postSetups: inout [() -> Void]) {
+    /// Under single ownership, the host of a dependency model `self` injects: the layer
+    /// between `self`'s parent and `self`, so the parent (the root for the root's own
+    /// injections).
+    var injectedDependencyHost: AnyContext {
+        parents.first ?? self
+    }
+
+    func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, layer: DependencyValues? = nil, layerOverrides: [AnyHashableSendable: String] = [:], postSetups: inout [() -> Void]) {
+        let single = enforcesSingleOwnership
         let modelSrc = model.modelContext._source
         let modelRef = modelSrc.reference
 
@@ -1730,7 +2014,14 @@ class AnyContext: @unchecked Sendable {
                             }
                         }
                     }
-                    child.addParent(self, callbacks: &postSetups)
+                    if !single {
+                        child.addParent(self, callbacks: &postSetups)
+                    } else if cacheKey == nil, child.isDepContext {
+                        // Injected again in the change that created it: it holds it too.
+                        // Once settled, and for a live child the tree owns, the injection
+                        // only refers to it.
+                        holdInjectedDependency(child, overrides: layerOverrides)
+                    }
                 }
                 return
             } else if dependencyContext(for: ObjectIdentifier(D.self)) == nil || reference.lifetime == .destructed {
@@ -1750,7 +2041,7 @@ class AnyContext: @unchecked Sendable {
                     // so the child.rootParent === rootParent check in the recursive call would
                     // fail, producing an infinite recursion / stack overflow.
                     if let child = model.modelContext.reference?.context {
-                        if addDependencyContextIfAbsent(child, for: ObjectIdentifier(D.self)) {
+                        if addDependencyContextIfAbsent(child, for: ObjectIdentifier(D.self)), !single {
                             child.addParent(self, callbacks: &postSetups)
                         }
                     }
@@ -1769,15 +2060,22 @@ class AnyContext: @unchecked Sendable {
                     // a reference that was cleared before its first anchoring). Guard defensively
                     // rather than crashing — the dependency simply won't be registered this call.
                     guard model.context == nil else { return }
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: self, isDepContext: true)
-                    child.withModificationActiveCount { $0 = anyModificationActiveCount }
+                    let host = single ? injectedDependencyHost : self
+                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
+                    if single {
+                        child.lock { child.awaitsSettlement = true }
+                        holdInjectedDependency(child, overrides: layerOverrides)
+                    }
+                    child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     // Unconditional set: this branch is entered when the entry is nil OR the
                     // previous dep context was destructed — the destructed entry must be replaced.
                     setDependencyContext(child, for: ObjectIdentifier(D.self))
                     model.withContextAdded(context: child)
                     model.modelContext = ModelContext(context: child)
-                    postSetups.append {
-                        _ = child.onActivate()
+                    if !single {
+                        postSetups.append {
+                            _ = child.onActivate()
+                        }
                     }
                 }
             }
@@ -1815,13 +2113,20 @@ class AnyContext: @unchecked Sendable {
                     // Guard defensively — see equivalent comment at the other call site above.
                     guard model.context == nil else { return }
                     if auditsOwnership, self !== rootParent, let overriding = nearestOwnDependencyOverride() {
-                        let reader = typeDescription
+                        // Places: the reader, the model with the override when it is another
+                        // one, and the root.
+                        let places = overriding === self
+                            ? [typeDescription, rootParent.typeDescription]
+                            : [typeDescription, overriding.typeDescription, rootParent.typeDescription]
                         postSetups.append { [self] in
-                            reportOwnership(.dependencyFirstReader, model: String(describing: D.self), places: [reader, overriding])
+                            reportOwnership(.dependencyFirstReader, model: String(describing: D.self), places: places)
                         }
                     }
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: self, isDepContext: true)
-                    child.withModificationActiveCount { $0 = anyModificationActiveCount }
+                    // Under single ownership a default dependency model sits at the root and is
+                    // configured by it, whoever reads it first.
+                    let host = single ? rootParent : self
+                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true)
+                    child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     // For a grafted (separately-anchored) self, `rootParent.lock !== self.lock`
                     // — these writes are synchronized by rootParent's `dependenciesLock`, not
                     // by the hierarchy lock we hold.
@@ -1834,7 +2139,10 @@ class AnyContext: @unchecked Sendable {
                     }
                 }
                 if let child = model.modelContext.reference?.context {
-                    if addDependencyContextIfAbsent(child, for: depTypeID) {
+                    if single {
+                        // Readers only keep it in their dependency table.
+                        _ = addDependencyContextIfAbsent(child, for: depTypeID)
+                    } else if addDependencyContextIfAbsent(child, for: depTypeID) {
                         // Only add self as parent if this is a reused context (found via
                         // nearestDependencyContext). When we just created the context above
                         // with `parent: self`, self is already a parent — don't duplicate.
@@ -1843,8 +2151,9 @@ class AnyContext: @unchecked Sendable {
                         }
                     }
                     // Ensure the root parent is also a parent of the dependency context so
-                    // that metadataModelContext() can walk up to the root's TestAccess.
-                    if self !== rootParent, child.parents.allSatisfy({ $0 !== rootParent }) {
+                    // that metadataModelContext() can walk up to the root's TestAccess. (Under
+                    // single ownership its host's chain already reaches the root.)
+                    if !single, self !== rootParent, child.parents.allSatisfy({ $0 !== rootParent }) {
                         child.addParent(rootParent, callbacks: &postSetups)
                     }
                 }
@@ -1865,20 +2174,34 @@ class AnyContext: @unchecked Sendable {
                     model.withContextAdded(context: existing)
                     model.modelContext = ModelContext(context: existing)
                     if addDependencyContextIfAbsent(existing, for: depTypeID) {
-                        existing.addParent(self, callbacks: &postSetups)
+                        if single {
+                            holdInjectedDependency(existing, overrides: layerOverrides)
+                        } else {
+                            existing.addParent(self, callbacks: &postSetups)
+                        }
                     }
                 } else {
                     assert(model.context == nil)
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: self, isDepContext: true)
-                    child.withModificationActiveCount { $0 = anyModificationActiveCount }
+                    // Under single ownership an injected dependency model sits between this
+                    // model's parent and this model: configured by the layers up to and
+                    // including the one that injected it, kept alive by its injectors.
+                    let host = single ? injectedDependencyHost : self
+                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
+                    if single {
+                        child.lock { child.awaitsSettlement = true }
+                        holdInjectedDependency(child, overrides: layerOverrides)
+                    }
+                    child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     setDependencyContext(child, for: depTypeID)
                     model.withContextAdded(context: child)
                     model.modelContext = ModelContext(context: child)
                     // No _linkedReference needed: all pre-anchor copies already hold child.reference
                     // (the single shared Reference). After setContext, ref._context = child.
                     rootParent.setCachedDependencyValue(child, for: pendingKey)
-                    postSetups.append {
-                        _ = child.onActivate()
+                    if !single {
+                        postSetups.append {
+                            _ = child.onActivate()
+                        }
                     }
                 }
             }
@@ -1887,6 +2210,9 @@ class AnyContext: @unchecked Sendable {
 
     func dependency<Value>(for keyPath: KeyPath<DependencyValues, Value>&Sendable) -> Value {
         lock {
+            if !ignoredDependencyOverrides.isEmpty {
+                reportIgnoredDependencyOverride(AnyHashableSendable(keyPath))
+            }
             if let value = cachedDependencyValue(for: keyPath) as? Value {
                 return value
             }
@@ -1925,6 +2251,9 @@ class AnyContext: @unchecked Sendable {
     func dependency<Value: DependencyKey>(for type: Value.Type) -> Value where Value.Value == Value {
         lock {
             let key = ObjectIdentifier(type)
+            if !ignoredDependencyOverrides.isEmpty {
+                reportIgnoredDependencyOverride(AnyHashableSendable(key))
+            }
             if let value = cachedDependencyValue(for: key) as? Value {
                 return value
             }

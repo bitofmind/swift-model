@@ -100,6 +100,7 @@ import Testing
 ### Anchoring and Lifetime
 
 - ``ModelAnchor``
+- ``ModelOption``
 
 ### Dependencies
 

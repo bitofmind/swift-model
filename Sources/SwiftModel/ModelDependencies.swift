@@ -23,6 +23,9 @@ public struct ModelDependencies: Sendable {
     /// a `DependencyValues` snapshot — used by `Context.init` to keep `capturedDependencies`
     /// in sync with the cloned `dependencyModels` entries before `withContextAdded` runs.
     var models: [AnyHashableSendable: DepModelEntry] = [:]
+    /// The keys these layers set, with a name for reports, in the same key form
+    /// `AnyContext.dependency(for:)` reads them by.
+    var overriddenKeys: [AnyHashableSendable: String] = [:]
 
     struct DepModelEntry: @unchecked Sendable {
         var model: any Model
@@ -52,6 +55,7 @@ public struct ModelDependencies: Sendable {
         get { dependencies[type] }
         set {
             dependencies[type] = newValue
+            overriddenKeys[AnyHashableSendable(ObjectIdentifier(type))] = String(describing: type)
             updateWithValue(newValue, forKey: ObjectIdentifier(type)) { deps, v in
                 deps[Key.self] = v
             }
@@ -62,6 +66,7 @@ public struct ModelDependencies: Sendable {
         get { dependencies[keyPath: key] }
         set {
             dependencies[keyPath: key] = newValue
+            overriddenKeys[AnyHashableSendable(key)] = String(describing: key)
             updateWithValue(newValue, forKey: key) { deps, v in
                 deps[keyPath: key] = v
             }

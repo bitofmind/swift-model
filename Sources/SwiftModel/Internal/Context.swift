@@ -165,7 +165,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     // Only written once during init; thereafter read-only (under lock for thread safety).
     var _modelSeed: M
 
-    init(model: M, lock: NSRecursiveLock, dependencies: ((inout ModelDependencies) -> Void)?, parent: AnyContext?, isDepContext: Bool = false) {
+    /// - Parameter baseDependencies: Under `ModelOption.singleOwnership`, the dependencies an
+    ///   injected dependency model starts from: its host's plus the `withDependencies` layers
+    ///   of its injector up to and including the one that injected it. Nil: the parent's.
+    init(model: M, lock: NSRecursiveLock, dependencies: ((inout ModelDependencies) -> Void)?, parent: AnyContext?, isDepContext: Bool = false, baseDependencies: DependencyValues? = nil) {
         // Allow `.initial` (normal first-time anchoring) and `.destructed` (re-anchoring a static
         // dependency model across test runs, or re-anchoring via undo). Block `.active` (already has
         // a live context) and `.frozenCopy` snapshots which must not be anchored.
@@ -193,6 +196,23 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let modelSetupDeps = modelSetup?.dependencies ?? []
         let hasOverrides = dependencies != nil || !modelSetupDeps.isEmpty
         hasOwnDependencyOverrides = hasOverrides
+        if isDepContext, enforcesSingleOwnership {
+            injectedDependencyLayers = (dependencies.map { [$0] } ?? []) + modelSetupDeps
+        }
+
+        // Under single ownership each `withDependencies` closure is a layer: a dependency model
+        // injected in a layer is configured by the dependencies as they stand after that layer.
+        var layerDependencies: [AnyHashableSendable: DependencyValues] = [:]
+        var layerOverrides: [AnyHashableSendable: [AnyHashableSendable: String]] = [:]
+        let recordsLayers = enforcesSingleOwnership
+        func recordLayer(_ contextDependencies: ModelDependencies) {
+            guard recordsLayers else { return }
+            for key in contextDependencies.models.keys where layerDependencies[key] == nil {
+                layerDependencies[key] = contextDependencies.dependencies
+                layerOverrides[key] = contextDependencies.overriddenKeys
+            }
+        }
+        var ownOverrides: [AnyHashableSendable: String] = [:]
 
         if hasOverrides || parent == nil {
             // Full ceremony: root context, or context with explicit dependency overrides.
@@ -202,29 +222,45 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             // initial values that withDependencies(from: parent) would provide.
             // For root contexts (parent == nil), self.capturedDependencies == .init() here, so
             // withOwnDependencies is a no-op and withDependencies starts from the default values.
-            (parent ?? self).withOwnDependencies {
+            func applyLayers() {
                 Dependencies.withDependencies {
                     var contextDependencies = ModelDependencies(dependencies: $0)
-                    dependencies?(&contextDependencies)
+                    if let dependencies {
+                        dependencies(&contextDependencies)
+                        recordLayer(contextDependencies)
+                    }
                     for dependency in modelSetupDeps {
                         dependency(&contextDependencies)
+                        recordLayer(contextDependencies)
                     }
 
                     $0 = contextDependencies.dependencies
                     dependencyModels = contextDependencies.models
+                    if recordsLayers {
+                        ownOverrides = contextDependencies.overriddenKeys
+                    }
                 } operation: {
                     capturedDependencies = DependencyValues._current
                 }
             }
+            if let baseDependencies {
+                DependencyValues.$_current.withValue(baseDependencies) { applyLayers() }
+            } else {
+                (parent ?? self).withOwnDependencies { applyLayers() }
+            }
         } else {
             // Fast-path: child inherits parent dependencies unchanged. DependencyValues uses
             // COW internally (shared storage + shared CachedValues class), so this is O(1).
-            capturedDependencies = parent!.capturedDependencies
+            capturedDependencies = baseDependencies ?? parent!.capturedDependencies
         }
 
         // If this Reference was previously destroyed (re-anchoring a static let testValue),
         // restore state from _genesisState so withContextAdded can traverse children.
         // The full re-anchoring reset (_isDestructed, generation) happens in setContext below.
+        if !ownOverrides.isEmpty {
+            ownDependencyOverrides = ownOverrides
+        }
+
         reference.prepareForReanchoring()
 
         // Create pre-`withContextAdded` snapshots for RMW pollution protection.
@@ -305,7 +341,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                            nearestDependencyContext(for: ObjectIdentifier(type(of: model))) != nil {
                             continue
                         }
-                        setupModelDependency(&model, cacheKey: nil, postSetups: &postActions)
+                        setupModelDependency(&model, cacheKey: nil, layer: layerDependencies[key], layerOverrides: layerOverrides[key] ?? ownDependencyOverrides, postSetups: &postActions)
                         if versionChanged {
                             // capturedDependencies still has the RMW-polluted original Reference;
                             // update it to point to the clone's live Reference.
@@ -332,8 +368,44 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         reference.setRegisteredPosition(position)
     }
 
+    /// Under single ownership, an injected dependency model's own `withDependencies` layers,
+    /// reapplied when it is settled where its injectors meet. Set once in `init`.
+    private var injectedDependencyLayers: [(inout ModelDependencies) -> Void] = []
+
+    override func reconfigureInjectedDependency(from base: DependencyValues) {
+        let layers = injectedDependencyLayers
+        guard !layers.isEmpty else {
+            capturedDependencies = base
+            return
+        }
+        DependencyValues.$_current.withValue(base) {
+            Dependencies.withDependencies {
+                var contextDependencies = ModelDependencies(dependencies: $0)
+                for layer in layers {
+                    layer(&contextDependencies)
+                }
+                $0 = contextDependencies.dependencies
+            } operation: {
+                capturedDependencies = DependencyValues._current
+            }
+        }
+    }
+
     override func onActivate() -> Bool {
         let shouldActivate = super.onActivate()
+
+        // Under single ownership, settle the dependency models this model injected before
+        // anything in it activates: every injection of the same change is recorded by now.
+        if shouldActivate {
+            let injected = lock { () -> [AnyContext] in
+                let pending = pendingInjectedDependencies
+                pendingInjectedDependencies = []
+                return pending
+            }
+            for dependency in injected {
+                dependency.settleInjectedDependency()
+            }
+        }
 
         // `pendingActivation` must be consumed exactly once, by the single caller that won the
         // atomic anchored→active transition in `super.onActivate()` (which returns `true` only
@@ -970,6 +1042,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// The registered children under `path` this traversal did not see — the removed ones.
     /// Lock held.
     private func unseenChildren(at path: AnyKeyPath) -> [AnyContext] {
+        if !referencedChildren.isEmpty, let references = referencedChildren[path] {
+            // A reference no longer stored under `path` is forgotten. Nothing to tear down.
+            let kept = references.filter { _, entry in seenChildren.contains(entry.referenceIdentity) }
+            referencedChildren[path] = kept.isEmpty ? nil : kept
+        }
         guard let bucket = children[path] else { return [] }
         var removed: [AnyContext] = []
         for child in bucket.values where !seenChildren.contains(child.referenceIdentity) {
@@ -985,6 +1062,69 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// tell new elements from existing ones (an existential collection) activates only those.
     /// Set and consumed under the hierarchy lock by the caller of the traversal.
     @exclusivity(unchecked) var registeredChildrenCollector: [AnyContext]?
+
+    /// Under `ModelOption.singleOwnership`, whether storing the live `child` under
+    /// `containerPath` only points at it, so the caller must not register it as a child:
+    /// it is already stored here as a reference, or it belongs to another anchored tree
+    /// (reported). Lock held.
+    private func storesAsReferenceLocked(_ child: AnyContext, at containerPath: AnyKeyPath, as modelRef: ModelRef, callbacks: inout [() -> Void]) -> Bool {
+        guard enforcesSingleOwnership else { return false }
+        // Not `referencedChildren[containerPath]?[modelRef]?.context`: Swift 6.4.2 debug builds
+        // miscompile a weak field read through a chained nested-dictionary lookup whose inner
+        // key is missing, loading garbage as the weak reference (a SIGBUS in
+        // swift_weakLoadStrong under `SWIFT_MODEL_OWNERSHIP=single`).
+        if let bucket = referencedChildren[containerPath], let entry = bucket[modelRef], entry.context === child {
+            seenChildren.insert(child.referenceIdentity)
+            return true
+        }
+        if child.isDepContext, child.lock === lock {
+            // A dependency model already has its host and the models that injected it: a
+            // property that stores it only points at it.
+            referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+            seenChildren.insert(child.referenceIdentity)
+            let place = storedPlaceName(at: containerPath, as: modelRef)
+            let injector = child.lock { child.dependencyHolders.first?.parent ?? child.parents.first }?.typeDescription ?? "?"
+            callbacks.append {
+                child.reportOwnership(.dependencyStoredInProperty, model: child.typeDescription, places: [place, injector])
+            }
+            return true
+        }
+        if child.lock === lock {
+            // Already owned elsewhere in this tree: this place only points at it, so the
+            // model never has two parents. Inside a transaction it is a candidate owner if
+            // the owner lets go before the end (a move); otherwise it is reported once the
+            // write or transaction completes.
+            guard !child.parents.isEmpty else { return false }
+            referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+            seenChildren.insert(child.referenceIdentity)
+            if threadLocals.postTransactions != nil {
+                child.pendingMoves.append(PendingMove(holder: self, containerPath: containerPath, modelRef: modelRef))
+            }
+            let place = storedPlaceName(at: containerPath, as: modelRef)
+            let weakChild = WeakParent(parent: child)
+            let identity = child.referenceIdentity
+            onPostTransaction(callbacks: &callbacks) { [self] callbacks in
+                callbacks.append { [self] in
+                    guard let child = weakChild.parent else { return }
+                    let stillReferenced = lock { () -> Bool in
+                        child.pendingMoves.removeAll { $0.holder == nil || $0.holder === self }
+                        return isReferencedLocked(identity, at: containerPath)
+                    }
+                    guard stillReferenced, !child.isDestructed else { return }
+                    child.reportOwnership(.secondOwner, model: child.typeDescription, places: child.owningPlaces + [place])
+                }
+            }
+            return true
+        }
+        referencedChildren[containerPath, default: [:]][modelRef] = ReferencedChild(referenceIdentity: child.referenceIdentity, context: child)
+        seenChildren.insert(child.referenceIdentity)
+        let tree = child.rootParent.typeDescription
+        let place = storedPlaceName(at: containerPath, as: modelRef)
+        callbacks.append { [self] in
+            reportOwnership(.crossTree, model: child.typeDescription, places: [tree, place])
+        }
+        return true
+    }
 
     private func didRegisterLocked(_ child: AnyContext, at containerPath: AnyKeyPath) {
         seenChildren.insert(child.referenceIdentity)
@@ -1052,7 +1192,14 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             } else {
                 lifetime = snapshot.isDestructed ? .destructed : .initial
             }
-            if lifetime.isDestructedOrFrozenCopy { return .destructedOrFrozen }
+            if lifetime.isDestructedOrFrozenCopy {
+                // A reference may keep pointing at a model its owner removed.
+                if isReferencedLocked(referenceIdentity, at: containerPath) {
+                    seenChildren.insert(referenceIdentity)
+                    return .upToDate
+                }
+                return .destructedOrFrozen
+            }
             if snapshot.hasLazyContextCreator { return .lazyPending }
         }
         // `modelContext.context`: materialisation can only apply to a live source here — a
@@ -2072,7 +2219,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[containerPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
-                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
+                if storesAsReferenceLocked(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks) {
+                    return child
+                }
+                auditStoredLiveChild(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
                 // Only update myModelRef for same-hierarchy children (child.lock === self.lock).
@@ -2143,7 +2293,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[containerPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
-                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
+                if storesAsReferenceLocked(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks) {
+                    return child
+                }
+                auditStoredLiveChild(child, at: containerPath, as: modelRef, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
                 if child.lock === self.lock {
@@ -2280,7 +2433,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             assert(children[collectionPath]?[modelRef] == nil)
 
             if let child = childModel.modelContext.context {
-                auditStoredLiveChild(child, callbacks: &postLockCallbacks)
+                if storesAsReferenceLocked(child, at: collectionPath, as: modelRef, callbacks: &postLockCallbacks) {
+                    return child
+                }
+                auditStoredLiveChild(child, at: collectionPath, as: modelRef, callbacks: &postLockCallbacks)
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[collectionPath, default: [:]][modelRef] = child
                 if child.lock === self.lock {
