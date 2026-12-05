@@ -302,11 +302,13 @@ public extension ModelNode {
     }
 
     subscript<Value>(dynamicMember keyPath: KeyPath<DependencyValues, Value>&Sendable) -> Value {
-        if isDestructed {
-            return removedModelDependency(lookup: { $0.dependency(for: keyPath) }, fallback: { Dependency(keyPath).wrappedValue })
-        }
-
-        guard let context = enforcedContext("Accessing dependency `\(String(describing: keyPath).replacingOccurrences(of: "\\DependencyValues.", with: ""))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))") else {
+        // Context first, then "removed?": the other order races a removal on another
+        // thread (not removed yet, then no context once the removal released it).
+        guard let context = _context else {
+            if isDestructed {
+                return removedModelDependency(lookup: { $0.dependency(for: keyPath) }, fallback: { Dependency(keyPath).wrappedValue })
+            }
+            reportIssue("Accessing dependency `\(String(describing: keyPath).replacingOccurrences(of: "\\DependencyValues.", with: ""))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))")
             return Dependency(keyPath).wrappedValue
         }
 
@@ -319,11 +321,13 @@ public extension ModelNode {
     }
 
     subscript<Value: DependencyKey>(type: Value.Type) -> Value where Value.Value == Value {
-        if isDestructed {
-            return removedModelDependency(lookup: { $0.dependency(for: type) }, fallback: { Dependency(type).wrappedValue })
-        }
-
-        guard let context = enforcedContext("Accessing dependency `\(String(describing: type))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))") else {
+        // Context first, then "removed?": the other order races a removal on another
+        // thread (not removed yet, then no context once the removal released it).
+        guard let context = _context else {
+            if isDestructed {
+                return removedModelDependency(lookup: { $0.dependency(for: type) }, fallback: { Dependency(type).wrappedValue })
+            }
+            reportIssue("Accessing dependency `\(String(describing: type))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))")
             return Dependency(type).wrappedValue
         }
 

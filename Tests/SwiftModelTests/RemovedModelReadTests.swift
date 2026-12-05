@@ -2,6 +2,8 @@ import Testing
 @testable import SwiftModel
 import Dependencies
 import IssueReporting
+import Foundation
+import ConcurrencyExtras
 
 // A removed model is a read-only view of its last state: reads (properties, memoize,
 // dependencies, ancestor lookups) answer without reporting, while effects (tasks,
@@ -176,10 +178,53 @@ struct RemovedModelReadTests {
         }
     }
 
+    /// A dependency read racing the model's removal on another thread answers silently.
+    /// The read used to check "removed?" and then load the context as two steps, so a
+    /// removal (and context release) landing in between reported "Accessing dependency
+    /// on an unanchored node".
+    @Test func dependencyReadRacingRemovalDoesNotReport() async {
+        // The reader is a plain thread (a `Task` would run on the test executor, serial
+        // with the removal), so it collects its reports to assert on them here.
+        let reports = LockIsolated<[String]>([])
+        for _ in 0..<50 {
+            await withModelTesting {
+                let root = RemovedReadRoot().withAnchor {
+                    $0.removedReadGreeting = RemovedReadGreeting(text: "override")
+                }
+                let child = root.child!
+                let stop = LockIsolated(false)
+                let finished = LockIsolated(false)
+                Thread {
+                    withIssueReporters([CollectingIssueReporter(reports: reports)]) {
+                        while !stop.value {
+                            _ = child.greeting
+                        }
+                    }
+                    finished.setValue(true)
+                }.start()
+                root.child = nil
+                await child.waitUntilRemoved()
+                stop.setValue(true)
+                while !finished.value { await Task.yield() }
+                #expect(child.greeting == "override")
+            }
+        }
+        #expect(reports.value == [])
+    }
+
     /// Without a context, memoize is a plain computed property: a never-anchored model
     /// computes it uncached and reports nothing (an unexpected issue fails this test).
     @Test func neverAnchoredModelComputesMemoizeSilently() {
         let child = RemovedReadChild()
         _ = child.root
+    }
+}
+
+private struct CollectingIssueReporter: IssueReporter {
+    let reports: LockIsolated<[String]>
+
+    func reportIssue(_ message: @autoclosure () -> String?, severity: IssueSeverity, fileID: StaticString, filePath: StaticString, line: UInt, column: UInt) {
+        let message = message() ?? ""
+        reports.withValue { $0.append(message) }
     }
 }
