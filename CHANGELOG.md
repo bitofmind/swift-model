@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- **A dependency read racing its model's removal no longer reports or returns the default value.** A read on another thread (a detached task, an observer re-evaluating) could see the model as not yet removed and then find its context already released by the removal, so it reported "Accessing dependency … on an unanchored node … (it was already removed …)" and returned the dependency's default instead of the value the tree used. It now answers like any other read of a removed model: silently, with the dependencies its tree used.
+
 ---
 
 ## [1.7.0] — Single ownership
