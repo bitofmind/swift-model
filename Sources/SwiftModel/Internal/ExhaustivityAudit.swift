@@ -135,7 +135,7 @@ enum ExhaustivityAudit {
         if let path = configuration.logPath {
             written.withValueInPlace { _ in // serialize file appends
                 if let file = fopen(path, "a") {
-                    line.withUnsafeBytes { raw in _ = fwrite(raw.baseAddress, 1, raw.count, file) }
+                    fputs(String(decoding: line, as: UTF8.self), file)
                     fclose(file)
                 }
             }
