@@ -455,7 +455,9 @@ private extension ModelNode {
         guard let context = _context else { return produce() }
 
         let key = AnyHashableSendable(key)
-        let path: KeyPath<M._ModelState, AnyHashableSendable>&Sendable = \M._ModelState[memoizeKey: key]
+        // A function, not a `let`: only the two `willAccess` autoclosure arguments below use it, and
+        // they evaluate it only when an observer is active (the key path costs a `_swift_getKeyPath`).
+        @Sendable func path() -> KeyPath<M._ModelState, AnyHashableSendable>&Sendable { \M._ModelState[memoizeKey: key] }
 
         if let enclosing = threadLocals.enclosingMemoize {
             context.lock { context.memoizeDependents[key, default: [:]][enclosing.id] = enclosing.markDirty }
@@ -496,9 +498,9 @@ private extension ModelNode {
         // `wrappedOnUpdate` fire `modifyCallbacks[path]`, so subscribing on `path` closes
         // the Gap A/B windows for nested memoize dependencies. See
         // `Context.willAccessGapShadow`.
-        context.willAccessGapShadow(at: path)
+        context.willAccessGapShadow(at: path())
         // ViewAccess/AccessCollector/TestAccess tracking via active access:
-        _$modelContext.willAccess(at: path)?()
+        _$modelContext.willAccess(at: path())?()
 
         // Note: `forceNextBox` and `didModifyCallback` are built lazily inside the
         // first-access branch below, not here — they're only consumed by the
@@ -879,7 +881,7 @@ private extension ModelNode {
 
                                 if currentPrevValue != nil {
                                     context.onPostTransaction(callbacks: &postCallbacks) { callbacks in
-                                        if let modifyCallbacks = context.modifyCallbacks[path] {
+                                        if let modifyCallbacks = context.modifyCallbacks[path()] {
                                             for callback in modifyCallbacks.values {
                                                 if let postCallback = callback(false, false) {
                                                     callbacks.append(postCallback)
@@ -956,7 +958,7 @@ private extension ModelNode {
 
                         if prevValue != nil {
                             context.onPostTransaction(callbacks: &postLockCallbacks) { postCallbacks in
-                                if let modifyCallbacks = context.modifyCallbacks[path] {
+                                if let modifyCallbacks = context.modifyCallbacks[path()] {
                                     for callback in modifyCallbacks.values {
                                         if let postCallback = callback(false, false) {
                                             postCallbacks.append(postCallback)

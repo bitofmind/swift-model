@@ -76,6 +76,11 @@ if CommandLine.arguments.contains("--existential-arrays") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--synthetic-reads") {
+    benchUnobservedSyntheticReads()
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--source-keys") {
     benchSourceLocationKeys()
     exit(0)
@@ -98,6 +103,7 @@ func runAll() {
     benchDependencyAccess()
     benchAnchorDependencies()
     benchSourceLocationKeys()
+    benchUnobservedSyntheticReads()
     print("")
 }
 

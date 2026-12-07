@@ -149,7 +149,7 @@ extension ModelContext {
     /// Fires `activeAccess.willAccess` for the given path (AccessCollector / ViewAccess / TestAccess).
     /// ObservationRegistrar calls for _State paths are handled by `trackedRead` (in Context),
     /// and for synthetic paths (storage/preference/parents) by `willAccessSyntheticPath` (in Context).
-    func willAccess<T>(at path: KeyPath<M._ModelState, T>&Sendable) -> (() -> Void)? {
+    func willAccess<T>(at path: @autoclosure () -> (KeyPath<M._ModelState, T>&Sendable)) -> (() -> Void)? {
         // Suppress reads happening inside a memoize's async `observe()` body. The
         // outer `withObservationTracking` in `ObservationTracking.observe()` already
         // captures the deps for memoize's own re-evaluation; the calling view's
@@ -161,7 +161,7 @@ extension ModelContext {
         let tl = threadLocals
         if tl.isInsideMemoizeObserve || tl.untrackedReads { return nil }
         guard let activeAccess, let context else { return nil }
-        return activeAccess.willAccess(from: context, at: path)
+        return activeAccess.willAccess(from: context, at: path())
     }
 
     /// Fires `activeAccess.didModify` and drains the main call queue.
