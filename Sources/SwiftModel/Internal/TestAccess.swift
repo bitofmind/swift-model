@@ -218,6 +218,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     var events: [Event] = []
     var probes: [TestProbe] = []
+    /// The exhaustivity audit's own record of writes; nil unless the audit is on. See `ExhaustivityAudit`.
+    let auditShadow: ExhaustivityAudit.Shadow?
     let fileAndLine: FileAndLine
 
     // (context, path) pairs for which a read-only-path wake subscription has been
@@ -474,6 +476,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     struct Event {
         var event: Any
         var context: AnyContext
+        /// The phase the event was sent in; only recorded under the exhaustivity audit.
+        var auditEpoch: ExhaustivityAudit.Epoch?
     }
 
     /// The deadline scheduler backing every `expect` / `settle` wait.
@@ -485,6 +489,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     let tickScheduler: GlobalTickScheduler
 
     init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared) {
+        auditShadow = ExhaustivityAudit.makeShadow()
         expectedState = model.frozenCopy
         lastState = model.frozenCopy
         self.fileAndLine = fileAndLine
@@ -497,11 +502,13 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // (via `as? TestAccess<…>`) and propagate `didModify` notifications when
         // undo restores fire.
         context.modelAccess = self
-        usingAccess(self) {
-            // Call onActivate() directly on the context rather than traversing via activate()
-            // on context.model. Context.onActivate() uses allChildren directly and invokes
-            // pendingActivation for the model's own onActivate() with correct let values.
-            _ = context.onActivate()
+        ExhaustivityAudit.duringActivation(auditShadow) {
+            usingAccess(self) {
+                // Call onActivate() directly on the context rather than traversing via activate()
+                // on context.model. Context.onActivate() uses allChildren directly and invokes
+                // pendingActivation for the model's own onActivate() with correct let values.
+                _ = context.onActivate()
+            }
         }
         // Re-initialize snapshots from the activated model.
         //
@@ -546,6 +553,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             }
             lastState = activatedSnapshot
             expectedState = activatedSnapshot
+            auditShadow?.finishActivation()
         }
     }
 
@@ -650,6 +658,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     func beginHarnessTeardown() {
+        auditShadow?.beginTeardown()
         deferredRemovals.setValue([])
     }
 
@@ -778,6 +787,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             return { [weak self] in
                 guard let self else { return }
                 let cleanup: () -> Void = { [weak self] in
+                    self?.auditShadow?.consumeDependency(key: key, preference: area == .preference)
                     _ = self?.lock {
                         if area == .preference {
                             self?.dependencyPreferenceUpdates.removeValue(forKey: key)
@@ -966,6 +976,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // described above. The model hierarchy is stable at this point (no lock needed
             // to safely read the parent-child structure for an active context).
             let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
+            let auditInfo = self.auditShadow?.describe(context)
 
             // Compose Root→M path with M._modelState→Value path to get Root→Value path.
             // Guard: _EmptyModelState models have _modelStateKeyPath defaulting to fatalError();
@@ -997,6 +1008,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                 }
                 self.lock {
                     guard self.claimWrite(key, seqNum: mySeqNum, context: context) else { return }
+                    if let audit = self.auditShadow, let auditInfo {
+                        audit.recordDependency(key: key, area: area, model: String(describing: M.self), property: "\(prefix).\(name ?? "UNKNOWN")", info: auditInfo, value: value as Any)
+                    }
                     let update = ValueUpdate(
                         apply: { _ in },  // dependency storage not in Root snapshot
                         debugInfo: { "\(String(describing: M.self)).\(prefix).\(name ?? "UNKNOWN") == \(String(customDumping: value))" },
@@ -1054,6 +1068,15 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     }
 
                     let isStoragePath = area == .local || area == .environment || area == .preference
+                    if let audit = self.auditShadow, let auditInfo {
+                        audit.recordWrite(
+                            path: fullPath, area: area, model: String(describing: M.self),
+                            property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
+                            info: auditInfo,
+                            original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                            value: value as Any, transactionID: capturedTxID
+                        )
+                    }
 
                     // Transaction coalescing: if the last entry for this path was written
                     // during the same transaction, replace it rather than appending. This
@@ -1175,7 +1198,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     override func didSend<M: Model, Event>(event: Event, from context: Context<M>) {
         lock {
-            events.append(.init(event: event, context: context))
+            events.append(.init(event: event, context: context, auditEpoch: auditShadow?.currentEpochValue()))
         }
         // Notify any active wait: event arrival counts as activity (a predicate
         // waiting on `model.didSend(...)` can now re-evaluate).
@@ -1836,6 +1859,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     /// Resets exhaustivity categories within the lock. Called from settle(resetting:) settle paths in expect().
     func _applyResetting(_ bits: _ExhaustivityBits) {
+        auditSettle(resetting: bits)
         lock {
             if bits.contains(.state) {
                 expectedState = lastState
@@ -1859,6 +1883,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     func checkExhaustion(at fileAndLine: FileAndLine, includeUpdates: Bool, checkTasks: Bool = false, capturedUpdates: [PartialKeyPath<Root>: [ValueUpdate]]? = nil) {
+        auditCheck(site: checkTasks ? .endOfTest : .afterExpect)
         if checkTasks {
             for info in context.activeTasks + signalWork.activeTasks {
                 let taskWord = info.tasks.count == 1 ? "task" : "tasks"
@@ -2077,7 +2102,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // order would let a probe call slip through with the probe
         // installed but no wake-up — exactly the race that lost activity
         // signals to parked `expect` calls.
-        probe._setActivityNotifier { [weak self] in
+        probe._setActivityNotifier { [weak self, weak probe] in
+            if let probe { self?.auditShadow?.probeCalled(probe) }
             self?._noteActivity()
         }
         lock {

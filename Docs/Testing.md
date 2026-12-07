@@ -116,6 +116,35 @@ is `.inherited`, so a bare `withModelTesting { }` or `@Test(.modelTesting)` insi
 (`.full`, `.off`, `.state`, …) *override* what they inherit; relative modifiers
 (`.adding`, `.removing`) compose with it. With no enclosing scope the base is `.full`.
 
+#### Measuring what exhaustive testing would report
+
+To see how much a test suite would report at full exhaustivity (for example before turning
+it on), run it with `SWIFT_MODEL_EXHAUSTIVITY=audit`. Nothing changes: every test passes or
+fails as before. Wherever an exhaustion check runs (after a passing `expect`, at the end of
+the test) and wherever `settle` resets without checking, the audit works out what `.full`
+minus `.tasks` would report, whatever the test is configured with, and logs it to standard
+error. Set `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` (which also turns the audit on) to append
+one JSON line per finding to a file instead, so the runs of several test processes can be
+collected in one place. A finding has the fields `test`, `suite`, `category` (`state`,
+`event`, `probe`, `local`, `environment` or `preference`), `model`, `property`, `path`,
+`depth` (from the anchored root), `dependency`, `site` (`after_expect`, `end_of_test` or
+`settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
+real failure already), `epoch`, `equal` (the final value equals the baseline) and `change`.
+
+`epoch` says when the write happened: `activation` (synchronously in `withAnchor` /
+`onActivate`, or by a task started there until the first `expect` or `settle` has finished),
+`pre_assert` (after activation, before the first `expect` or `settle`), `test` (after that)
+or `teardown` (the harness tearing the models down at the end).
+
+```bash
+SWIFT_MODEL_EXHAUSTIVITY_LOG=/tmp/audit.jsonl scripts/test
+scripts/exhaustivity-audit-summary /tmp/audit.jsonl
+```
+
+The summary prints the tests with findings, their distribution, the shares by category,
+site, epoch and depth, the equal-value share, the most frequent properties, and how many
+findings remain if each suite's top 1, 3, 5 or 10 properties are ignored.
+
 ### Settling
 
 A model that does async work during activation — loading in `onActivate()`, subscribing to streams — may not be ready when `withAnchor()` returns, and asserting every intermediate activation change is brittle. `settle()` waits for activation to quiesce, then resets the exhaustivity baseline so your test covers only what happens *after*:

@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **Exhaustivity audit.** `SWIFT_MODEL_EXHAUSTIVITY=audit` (or `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>`, which also turns it on) measures what exhaustive testing would report for a test suite without changing any test outcome. Wherever an exhaustion check runs (after a passing `expect`, at the end of a test) and wherever `settle` resets without checking, it logs what `.full` minus `.tasks` would report, whatever exhaustivity the test has, as JSON lines with the category, model, property path, depth, site, whether the configured exhaustivity reports it too, the phase (activation, before the first assertion, test) and whether the value ended where it began. `scripts/exhaustivity-audit-summary` summarises one or more logs. Nothing is recorded or checked with the variable unset.
+
 ### Changed
 
 - **The docs now say which options each "restart on change" API takes.** `Docs/Lifecycle.md` claimed that `task(id:)`, `onChange` and `forEach` share one set of options. They don't: `task(id:)` always restarts on change and has no `cancelPrevious`; `onChange` takes `initial`, `removeDuplicates`, `coalesceUpdates` and `cancelPrevious`; `forEach` takes `cancelPrevious`, with observation options on `Observed(initial:coalesceUpdates:)`. The `onChange` documentation also now explains that `initial` defaults to `true` on purpose, unlike SwiftUI's `onChange`: a model sets up `onChange` in `onActivate` to keep derived state in sync, so it needs the current value too.

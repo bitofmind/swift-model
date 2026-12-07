@@ -573,8 +573,10 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
                 try await _withTestTimeout(seconds: ModelTestingTraitOptions.testWallClockSeconds, testTag: testTag, activityProbe: activityProbe) {
                     try await _TestExecutorBox.$current.withValue(execBox) {
                         _markTestBodyTask(of: execBox)
-                        try await _ModelTestingLocals.$scope.withValue(pending) {
-                            try await escapingFunction()
+                        try await ExhaustivityAudit.$currentTest.withValue(ExhaustivityAudit.TestInfo(test)) {
+                            try await _ModelTestingLocals.$scope.withValue(pending) {
+                                try await escapingFunction()
+                            }
                         }
                         // After the test body completes, run exhaustion check (still inside the
                         // test-local queue scope so any teardown backgroundCall work uses testQueue).
@@ -585,6 +587,17 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
                 }
             }
         }
+    }
+}
+
+extension ExhaustivityAudit.TestInfo {
+    /// Names `test` for the exhaustivity audit log: `Module/Suite.testName()`, and its suite.
+    init(_ test: Test) {
+        let components = test.id.nameComponents
+        self.init(
+            id: "\(test.id.moduleName)/\(components.joined(separator: "."))",
+            suite: components.dropLast().joined(separator: ".")
+        )
     }
 }
 
