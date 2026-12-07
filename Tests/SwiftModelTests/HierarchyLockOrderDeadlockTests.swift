@@ -60,7 +60,10 @@ private extension EnvironmentKeys {
     var written = 0
 
     func onActivate() {
-        for _ in 0 ..< 12 {
+        // Sized for the contention window, not scale: a few reads per leaf across 81
+        // concurrently activating leaves already overlap with the writers; more reads
+        // only make the test slower (especially under TSan).
+        for _ in 0 ..< 3 {
             if node.environment.deadlockFlag { ticks &+= 1 }
         }
         node.onChange(of: ticks, initial: true) { _, _ in
