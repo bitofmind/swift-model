@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **`@ExhaustivityIgnored` marks a stored property of a `@Model` as bookkeeping that exhaustivity never asks a test to assert.** Logs, ledgers, generation counters, a clock's `time` and caches are written by almost every action, so authors turn exhaustivity off for whole suites to cope, which loses all its value. Declare it once on the property instead and every test is protected. The property is tracked as usual (observation, `onChange`, `memoize` and undo are unchanged) and `expect { model.log.count == 2 }` still works; only unasserted writes to it are no longer reported, at any exhaustivity, including under `.transitions`, the same as for a `private` property. The exhaustivity audit still logs these writes, with `"ignored": true`, and `scripts/exhaustivity-audit-summary` reports their share and leaves them out of its headline counts. It is a compile error on a computed or `let` property, outside a `@Model`, or with `@ModelRef` / `@ModelDependency`, and a warning on a `private` property. See [Testing](Docs/Testing.md#ignoring-bookkeeping-properties).
+
 ---
 
 ## [1.8.0] — Exhaustivity audit and cancelPrevious

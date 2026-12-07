@@ -160,6 +160,8 @@ enum ExhaustivityAudit {
             var from: Any?
             var to: Any
             var transactionID: UInt
+            /// Written to an `@ExhaustivityIgnored` property: logged, but never reported.
+            var ignored = false
         }
 
         enum Source { case updates, metadata, preference }
@@ -221,12 +223,12 @@ enum ExhaustivityAudit {
             return ContextInfo(chain: names.reversed().joined(separator: ">"), depth: names.count - 1)
         }
 
-        func recordWrite(path: AnyKeyPath, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, original: @autoclosure () -> Any?, value: Any, transactionID: UInt) {
+        func recordWrite(path: AnyKeyPath, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, ignored: Bool = false, original: @autoclosure () -> Any?, value: Any, transactionID: UInt) {
             lock.withLock {
                 var entry = Entry(
                     category: ExhaustivityAudit.categoryName(area), area: area, model: model, property: property,
                     info: info, isDependency: false, epoch: currentEpoch(),
-                    from: nil, to: value, transactionID: transactionID
+                    from: nil, to: value, transactionID: transactionID, ignored: ignored
                 )
                 guard var queue = updates[path], let last = queue.last else {
                     entry.from = original()
@@ -342,11 +344,11 @@ enum ExhaustivityAudit {
                 category: entry.category, model: entry.model, property: entry.property, chain: entry.info.chain,
                 depth: entry.info.depth, isDependency: entry.isDependency, site: site,
                 configured: site != .settleDiscard && exhaustivity.contains(entry.area),
-                epoch: entry.epoch, equal: equal, change: change
+                epoch: entry.epoch, equal: equal, change: change, ignored: entry.ignored
             )
         }
 
-        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, equal: Bool, change: String) {
+        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, equal: Bool, change: String, ignored: Bool = false) {
             ExhaustivityAudit.write([
                 "test": test.id,
                 "suite": test.suite,
@@ -360,6 +362,7 @@ enum ExhaustivityAudit {
                 "configured": configured,
                 "epoch": epoch.rawValue,
                 "equal": equal,
+                "ignored": ignored,
                 "change": ExhaustivityAudit.summarize(change)
             ], to: configuration)
         }

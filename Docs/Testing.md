@@ -116,6 +116,41 @@ is `.inherited`, so a bare `withModelTesting { }` or `@Test(.modelTesting)` insi
 (`.full`, `.off`, `.state`, …) *override* what they inherit; relative modifiers
 (`.adding`, `.removing`) compose with it. With no enclosing scope the base is `.full`.
 
+#### Ignoring bookkeeping properties
+
+Some properties are bookkeeping: a scenario log, a ledger, a generation counter, a clock's
+`time`, a cache. A test can't or shouldn't predict them, so every action that touches one
+fails exhaustivity, and the usual answer, turning exhaustivity off for the suite, loses all
+of its value. Mark the property once on the model instead, and every test is protected:
+
+```swift
+@Model struct Player {
+    var position = 0
+    @ExhaustivityIgnored var scenarioLog: [String] = []
+    @ExhaustivityIgnored var generation = 0
+}
+```
+
+The property is tracked as usual: observation, `onChange`, `memoize` and undo are
+unchanged, and `expect { model.scenarioLog.count == 2 }` still works. The only difference
+is that an unasserted write to it is never reported by an exhaustion check (after `expect`,
+at the end of the test, under any exhaustivity), the same as for a `private` property. Under
+`.transitions` its writes aren't required to be asserted either. The audit below still logs
+them, with `"ignored": true`.
+
+Use it for values the test can't or shouldn't predict, and that no user-visible behaviour
+depends on: logs, counters, timestamps, caches.
+
+Don't use it to silence a real consequence of an action. If the property is something the
+action is *meant* to change (an `isLoading` flag, an error, a selection), the test should
+assert it; ignoring it would hide exactly the regressions exhaustivity exists to catch. If
+only one test doesn't care, scope that test with `withExhaustivity` instead.
+
+It applies to stored `var` properties of a `@Model`. It is a compile error on a computed or
+`let` property, outside a `@Model`, or combined with `@ModelRef` or `@ModelDependency`, and
+a warning on a `private` property (already exempt). It has no effect on a model- or
+container-typed property: their children are always tracked.
+
 #### Measuring what exhaustive testing would report
 
 To see how much a test suite would report at full exhaustivity (for example before turning
@@ -129,7 +164,8 @@ collected in one place. A finding has the fields `test`, `suite`, `category` (`s
 `event`, `probe`, `local`, `environment` or `preference`), `model`, `property`, `path`,
 `depth` (from the anchored root), `dependency`, `site` (`after_expect`, `end_of_test` or
 `settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
-real failure already), `epoch`, `equal` (the final value equals the baseline) and `change`.
+real failure already), `epoch`, `equal` (the final value equals the baseline), `ignored` (the write is to an
+`@ExhaustivityIgnored` property, which no test reports) and `change`.
 
 `epoch` says when the write happened: `activation` (synchronously in `withAnchor` /
 `onActivate`, or by a task started there until the first `expect` or `settle` has finished),
@@ -143,7 +179,9 @@ scripts/exhaustivity-audit-summary /tmp/audit.jsonl
 
 The summary prints the tests with findings, their distribution, the shares by category,
 site, epoch and depth, the equal-value share, the most frequent properties, and how many
-findings remain if each suite's top 1, 3, 5 or 10 properties are ignored.
+findings remain if each suite's top 1, 3, 5 or 10 properties are ignored. Findings marked
+`ignored` are left out of all of these; the summary reports their count separately, so the
+effect of the marker stays measurable.
 
 ### Settling
 

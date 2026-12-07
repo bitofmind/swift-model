@@ -179,3 +179,29 @@ public macro ModelDependency() = #externalMacro(module: "SwiftModelMacros", type
 /// that has no `DependencyKey` conformance of its own.
 @attached(accessor, names: named(get))
 public macro ModelDependency<V>(_ keyPath: KeyPath<DependencyValues, V>) = #externalMacro(module: "SwiftModelMacros", type: "ModelDependencyMacro")
+
+/// Marks a stored property as bookkeeping: exhaustivity never asks a test to assert it.
+///
+/// ```swift
+/// @Model struct Player {
+///     var position = 0
+///     @ExhaustivityIgnored var scenarioLog: [String] = []
+/// }
+/// ```
+///
+/// The property is tracked as usual (observation, `onChange`, `memoize` and undo are
+/// unchanged), and `expect { model.scenarioLog.count == 2 }` still works. The only
+/// difference is in tests: an unasserted write to it is never reported by an exhaustion
+/// check, under any exhaustivity (including `.transitions`). The exhaustivity audit
+/// (`SWIFT_MODEL_EXHAUSTIVITY=audit`) still logs these writes, marked `"ignored": true`.
+///
+/// Use it for values a test can't or shouldn't predict and that no user-visible behaviour
+/// depends on: logs, counters, timestamps, caches. Don't use it to silence a real
+/// consequence of an action. See the Testing guide.
+///
+/// Only valid on a stored `var` of a `@Model` struct; not with `@ModelRef` or
+/// `@ModelDependency`. It has no effect on a model- or container-typed property (their
+/// children are always tracked). On a `private` property it only warns, as private
+/// properties are already exempt.
+@attached(peer)
+public macro ExhaustivityIgnored() = #externalMacro(module: "SwiftModelMacros", type: "ExhaustivityIgnoredMacro")

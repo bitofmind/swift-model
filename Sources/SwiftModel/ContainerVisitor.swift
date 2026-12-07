@@ -11,6 +11,8 @@ public enum PropertyVisibility: Sendable {
     case accessible
     /// The getter is `private` or `fileprivate` — inaccessible outside the declaring type/file.
     case `private`
+    /// Marked `@ExhaustivityIgnored`: tracked as usual, but exhaustivity never asks a test to assert it.
+    case exhaustivityIgnored
 }
 
 /// Drives `ModelContainer.visit(with:)` implementations, routing each child to the framework's

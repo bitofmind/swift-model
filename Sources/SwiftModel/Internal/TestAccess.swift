@@ -240,6 +240,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // Built lazily on first `didModify` for each model type by traversing one instance;
     // since visibility is type-level, the result is the same for all instances of the type.
     var privatePathsByType: [ObjectIdentifier: Set<AnyKeyPath>] = [:]
+    // Same, for properties marked `@ExhaustivityIgnored`. Filled by the same traversal.
+    var ignoredPathsByType: [ObjectIdentifier: Set<AnyKeyPath>] = [:]
 
     // MARK: - Wait state machine (reactive expect/settle)
     //
@@ -1036,6 +1038,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // models always produce empty fullPaths and are handled by the early return above).
             guard let mStatePath else { return }
             let isPrivate = self.isPrivatePath(mStatePath, in: context._modelSeed)
+            let isIgnored = !isPrivate && self.isExhaustivityIgnoredPath(mStatePath, in: context._modelSeed)
 
             let name = storageName ?? propertyName(from: context._modelSeed, path: mStatePath)
             let prefix: String? = area == .preference ? "preference" : area == .local ? "local" : area == .environment ? "environment" : nil
@@ -1055,7 +1058,17 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     // false failures. We still update lastState so the settlement check
                     // (isEqualIncludingIds) works correctly when a test reads a private
                     // property via @testable import.
-                    if isPrivate {
+                    if isIgnored, area == .state, let audit = self.auditShadow, let auditInfo {
+                        // `@ExhaustivityIgnored`: never reported, but the audit still sees the
+                        // write (flagged `ignored`) so the effect of the marker stays measurable.
+                        audit.recordWrite(
+                            path: fullPath, area: area, model: String(describing: M.self),
+                            property: name ?? "UNKNOWN", info: auditInfo, ignored: true,
+                            original: threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                            value: value as Any, transactionID: capturedTxID
+                        )
+                    }
+                    if isPrivate || isIgnored {
                         // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
                         // write ABI calls the getter first (synthesized _modify). Skip the write —
                         // the value lives in contextStorage, not in the _ModelState snapshot.
@@ -2120,10 +2133,20 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     ///
     /// Must be called OUTSIDE `self.lock` because it acquires `self.lock` internally.
     func isPrivatePath<M: Model, Value>(_ path: WritableKeyPath<M, Value>, in model: M) -> Bool {
+        classifyPaths(of: model).private.contains(path)
+    }
+
+    /// Returns `true` when `path` is marked `@ExhaustivityIgnored` in model type `M`.
+    /// Same caching and locking as `isPrivatePath`.
+    func isExhaustivityIgnoredPath<M: Model, Value>(_ path: WritableKeyPath<M, Value>, in model: M) -> Bool {
+        classifyPaths(of: model).ignored.contains(path)
+    }
+
+    private func classifyPaths<M: Model>(of model: M) -> (private: Set<AnyKeyPath>, ignored: Set<AnyKeyPath>) {
         let typeKey = ObjectIdentifier(M.self)
         return lock {
             if let cached = privatePathsByType[typeKey] {
-                return cached.contains(path)
+                return (cached, ignoredPathsByType[typeKey] ?? [])
             }
             // Build the set of private paths for M by traversing one instance.
             // `visit(with:includeSelf:false)` calls the macro-generated `visit(with:)`
@@ -2131,9 +2154,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // each private property. Our collector intercepts those calls.
             var collector = LocalPrivatePathsCollector<M>()
             model.visit(with: &collector, includeSelf: false)
-            let paths = collector.privatePaths
-            privatePathsByType[typeKey] = paths
-            return paths.contains(path)
+            privatePathsByType[typeKey] = collector.privatePaths
+            ignoredPathsByType[typeKey] = collector.ignoredPaths
+            return (collector.privatePaths, collector.ignoredPaths)
         }
     }
 
@@ -2251,10 +2274,13 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 /// container-typed properties are skipped (their child hierarchies are still tracked).
 private struct LocalPrivatePathsCollector<State: Model>: ModelVisitor {
     var privatePaths: Set<AnyKeyPath> = []
+    var ignoredPaths: Set<AnyKeyPath> = []
 
     mutating func visit<T>(path: WritableKeyPath<State, T>, visibility: PropertyVisibility) {
-        if visibility == .private {
-            privatePaths.insert(path)
+        switch visibility {
+        case .private: privatePaths.insert(path)
+        case .exhaustivityIgnored: ignoredPaths.insert(path)
+        case .accessible: break
         }
     }
 

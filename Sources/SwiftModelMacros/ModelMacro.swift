@@ -196,7 +196,8 @@ extension ModelMacro: MemberMacro {
             if member.isImmutable {
                 return "visitor.visitStatically(at: \\.\(identifier))"
             } else {
-                let visibilityArg = member.isPrivateGetter ? ", visibility: .private" : ""
+                let visibilityArg = member.isPrivateGetter ? ", visibility: .private"
+                    : member.hasMacroApplication("ExhaustivityIgnored") ? ", visibility: .exhaustivityIgnored" : ""
                 if member.hasExistentialType && !member.isModelRef {
                     return "visitor.visitExistential(statePath: \\.\(identifier)\(visibilityArg))"
                 }
