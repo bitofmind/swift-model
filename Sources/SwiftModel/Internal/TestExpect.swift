@@ -89,6 +89,8 @@ extension TestAccess {
     }
 
     func expect(timeoutNanoseconds timeout: UInt64, settleResetting: _ExhaustivityBits? = nil, at fileAndLine: FileAndLine, predicates: [AssertBuilder.Predicate], enableExhaustionTest: Bool = true) async {
+        auditShadow?.noteAsserted()
+        defer { auditShadow?.noteAssertDone() }
         let context = TesterAssertContext(events: { self.lock { self.events } }, fileAndLine: fileAndLine)
         // Mutable across evaluations. Read after `awaitPredicate` returns
         // (success → use passedAccesses + capturedValueUpdates; timeout →
@@ -261,6 +263,7 @@ extension TestAccess {
             expectedState = lastState
 
             for access in snapshot.passedAccesses {
+                auditShadow?.consume(path: access.path, all: false)
                 if valueUpdates[access.path] != nil {
                     valueUpdates[access.path]!.removeFirst()
                     if valueUpdates[access.path]!.isEmpty {
@@ -408,6 +411,7 @@ extension TestAccess {
         expectedState = lastState
         let isTransitions = exhaustivity.contains(.transitions)
         for access in snapshot.passedAccesses {
+            auditShadow?.consume(path: access.path, all: !isTransitions)
             if valueUpdates[access.path] != nil {
                 if isTransitions {
                     valueUpdates[access.path]!.removeFirst()

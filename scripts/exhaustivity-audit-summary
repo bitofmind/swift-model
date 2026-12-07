@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Summarise SwiftModel exhaustivity audit logs.
+
+Usage: scripts/exhaustivity-audit-summary [--top N] LOG [LOG ...]
+
+Reads the JSON lines written under SWIFT_MODEL_EXHAUSTIVITY_LOG=<path> (see
+Docs/Testing.md) and prints how many tests have findings and how the findings
+split by category, site, epoch and depth, plus the properties that account for
+most of them. Standard library only; the output is stable for the same input.
+"""
+import argparse
+import json
+import sys
+from collections import Counter, defaultdict
+
+KS = (1, 3, 5, 10)
+
+
+def load(paths):
+    records = []
+    bad = 0
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    bad += 1
+                    continue
+                if isinstance(record, dict):
+                    records.append(record)
+                else:
+                    bad += 1
+    return records, bad
+
+
+def pct(part, whole):
+    return f"{100.0 * part / whole:5.1f}%" if whole else "  n/a "
+
+
+def share(title, counter, total):
+    print(f"\n{title}")
+    for key, count in sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0]))):
+        print(f"  {str(key):<28}{count:>8}  {pct(count, total)}")
+
+
+def depth_bucket(depth):
+    return str(depth) if depth < 4 else "4+"
+
+
+def distribution(counts):
+    """Per-test distribution of findings among the tests that have any."""
+    values = sorted(counts)
+    if not values:
+        return []
+    def at(q):
+        return values[min(len(values) - 1, int(q * len(values)))]
+    return [("min", values[0]), ("median", at(0.5)), ("p90", at(0.9)),
+            ("p99", at(0.99)), ("max", values[-1]),
+            ("mean", round(sum(values) / len(values), 1))]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("logs", nargs="+", help="JSON-lines audit logs")
+    parser.add_argument("--top", type=int, default=15, help="rows in the top lists (default 15)")
+    args = parser.parse_args()
+
+    everything, bad = load(args.logs)
+    # Lines with a "kind" are markers of tests seen; the others are findings.
+    tests_seen = {r.get("test", "?") for r in everything}
+    records = [r for r in everything if "kind" not in r]
+    total = len(records)
+    per_test = Counter(r.get("test", "?") for r in records)
+
+    print("Exhaustivity audit summary")
+    print(f"  logs: {len(args.logs)}   findings: {total}" + (f"   unreadable lines: {bad}" if bad else ""))
+    print(f"  tests seen: {len(tests_seen)}")
+    if not total:
+        return 0
+    print(f"  tests with findings: {len(per_test)}  {pct(len(per_test), len(tests_seen))}")
+    configured = sum(1 for r in records if r.get("configured"))
+    print(f"  already real failures (configured): {configured}  {pct(configured, total)}")
+
+    print("\nFindings per test (all tests seen)")
+    for name, value in distribution([per_test.get(t, 0) for t in tests_seen]):
+        print(f"  {name:<28}{value:>8}")
+
+    share("By category", Counter(r.get("category", "?") for r in records), total)
+    share("By site", Counter(r.get("site", "?") for r in records), total)
+    share("By epoch", Counter(r.get("epoch", "?") for r in records), total)
+    share("By depth", Counter(depth_bucket(int(r.get("depth", 0))) for r in records), total)
+    dependency = sum(1 for r in records if r.get("dependency"))
+    equal = sum(1 for r in records if r.get("equal"))
+    print(f"\nDependency models: {dependency}  {pct(dependency, total)}")
+    print(f"Equal-value (final value equals baseline): {equal}  {pct(equal, total)}")
+
+    paths = Counter(r.get("path", "?") for r in records)
+    print(f"\nTop {args.top} property paths")
+    for key, count in sorted(paths.items(), key=lambda kv: (-kv[1], kv[0]))[: args.top]:
+        print(f"  {count:>8}  {pct(count, total)}  {key}")
+
+    pairs = Counter((r.get("model", "?"), r.get("property", "?")) for r in records)
+    print(f"\nTop {args.top} (model type, property) pairs")
+    for (model, prop), count in sorted(pairs.items(), key=lambda kv: (-kv[1], kv[0]))[: args.top]:
+        print(f"  {count:>8}  {pct(count, total)}  {model}.{prop}")
+
+    # "Ignore the top-k properties of each suite": how many findings remain if every
+    # suite's k most frequent (model, property) pairs were silenced.
+    by_suite = defaultdict(Counter)
+    for r in records:
+        by_suite[r.get("suite", "?")][(r.get("model", "?"), r.get("property", "?"))] += 1
+    print("\nIgnoring the top-k properties of each suite")
+    print(f"  {'k':<4}{'remaining':>10}{'removed':>10}  {'tests with findings':>20}")
+    for k in (0,) + KS:
+        ignored = {
+            suite: {pair for pair, _ in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[:k]}
+            for suite, c in by_suite.items()
+        }
+        kept = [r for r in records
+                if (r.get("model", "?"), r.get("property", "?")) not in ignored[r.get("suite", "?")]]
+        remaining_tests = len({r.get("test", "?") for r in kept})
+        print(f"  {k:<4}{len(kept):>10}{pct(total - len(kept), total):>10}  {remaining_tests:>20}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
