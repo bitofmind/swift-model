@@ -18,6 +18,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 - **Cheaper environment, preference, `isAlive` and memoize reads when nothing observes.** Each of these reads built several generic key paths with subscript arguments (instantiated through `_swift_getKeyPath`, the dominant cost) before the access hooks decided there was no active access to hand them to. The key paths are now built only when an observer, `TestAccess` or gap shadow actually consumes them, and the typed-path and stored-value work is skipped when no access is active. On a 5-level tree with nothing observing, an environment read at the leaf drops from ~39 μs to ~19 μs, a preference read from ~16 μs to ~10 μs and `node.isAlive` from ~3.2 μs to ~2 μs. Behaviour with an active access is unchanged.
 
+### Fixed
+
+- **Exhaustivity no longer reports writes that changed nothing.** A write of a value equal to the one it replaced (`closedSessions = [:]` on an empty dictionary) was listed under "Modifications not asserted" when the property's type is not `Equatable` (a dictionary or array of non-`Equatable` values): observation skips an `Equatable` property's equal writes, but there was no value to compare for the rest, and the exhaustion check reported every recorded write. It now compares each property's net change since the last assertion (with `customDump`, child identities included, so a child replaced by an equal-looking new instance is still reported) and ignores a property that ended where it started, even through intermediate writes (`[:]` → `[a: 1]` → `[:]`). With `.transitions`, which asserts the sequence, an equal write is not queued as a transition, but a round trip is still two transitions.
+
 ---
 
 ## [1.7.1] — Dependency reads racing a removal

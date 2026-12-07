@@ -429,6 +429,46 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         /// Non-zero means the write occurred inside a `node.transaction { }`. Used to coalesce
         /// multiple writes to the same path within one transaction into a single FIFO entry.
         var transactionID: UInt = 0
+        /// The value this write replaced (the previous entry's `rawValue`, or the `lastState`
+        /// value for the first write since the last assertion). `nil` when unknown (context /
+        /// preference storage). Lets exhaustivity tell a write that changed nothing from one
+        /// that did, for properties whose type is not `Equatable` and so reach here even when
+        /// the value is unchanged.
+        var fromValue: Any?
+    }
+
+    /// Whether two recorded values are the same as far as a test can tell: no visible
+    /// difference once child identities are included. Compared with `customDump`'s diff
+    /// rather than `==` so it also covers non-`Equatable` values, and so a child replaced
+    /// by a new instance with equal fields (same data, new `ModelID`) still counts as a
+    /// change. Same lens the assert loop uses to compare against `lastState`.
+    static func _valuesMatch(_ lhs: Any, _ rhs: Any) -> Bool {
+        threadLocals.withValue(true, at: \.isApplyingSnapshot) {
+            threadLocals.withValue(true, at: \.includeChildrenInMirror) {
+                threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
+                    diff(lhs, rhs) == nil
+                }
+            }
+        }
+    }
+
+    /// The unasserted writes worth reporting. A write that left the value as it was is not
+    /// a modification (the observation side already skips an `Equatable` property's equal
+    /// writes). Without `.transitions` the net effect per path counts, so a property that
+    /// went `[:]` → `[a: 1]` → `[:]` is unchanged; with `.transitions` the sequence is the
+    /// assertion, so a round trip keeps both entries (equal writes were never queued, see
+    /// `didModify`).
+    func _reportableUpdates(_ updates: [PartialKeyPath<Root>: [ValueUpdate]]) -> [ValueUpdate] {
+        let isTransitions = lock { exhaustivity.contains(.transitions) }
+        var result: [ValueUpdate] = []
+        for entries in updates.values {
+            if !isTransitions, let first = entries.first, let last = entries.last,
+               first.area == .state, let from = first.fromValue, Self._valuesMatch(from, last.rawValue) {
+                continue
+            }
+            result += entries
+        }
+        return result
     }
 
     struct Event {
@@ -1013,6 +1053,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                         continue
                     }
 
+                    let isStoragePath = area == .local || area == .environment || area == .preference
+
                     // Transaction coalescing: if the last entry for this path was written
                     // during the same transaction, replace it rather than appending. This
                     // ensures one transaction = one FIFO entry, matching Observed/memoize
@@ -1035,12 +1077,15 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     //   • When appending after an existing entry: chain from its "to".
                     //   • First write to this path: capture current lastState.
                     let capturedFrom: (() -> String)?
+                    var fromValue: Any?
                     if isTransactionReplacement || keepsLatestOnly {
                         capturedFrom = self.valueUpdates[fullPath]!.last!.fromDescription
+                        fromValue = self.valueUpdates[fullPath]!.last!.fromValue
                     } else if let lastEntry = self.valueUpdates[fullPath]?.last,
                               let lastTo = lastEntry.toDescription {
                         // Subsequent write: "from" is the previous entry's "to"
                         capturedFrom = lastTo
+                        fromValue = lastEntry.rawValue
                     } else if area == .local || area == .environment || area == .preference {
                         // Storage/preference paths: values live in AnyContext.contextStorage, not in
                         // the _ModelState struct. The _metadata/_preference getter stubs call fatalError(),
@@ -1061,6 +1106,21 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                                 String(customDumping: capturedOriginal)
                             }
                         }
+                        fromValue = capturedOriginal
+                    }
+
+                    // `.transitions` asserts the sequence of changes, so a write that left the
+                    // value as it was is not a transition: don't queue it (and drop a
+                    // transaction's entry whose net effect is nothing). Without `.transitions`
+                    // the net-effect check at report time covers this, off the write path.
+                    if !isStoragePath, self.exhaustivity.contains(.transitions), let fromValue,
+                       Self._valuesMatch(fromValue, value) {
+                        if isTransactionReplacement {
+                            self.valueUpdates[fullPath]!.removeLast()
+                            if self.valueUpdates[fullPath]!.isEmpty { self.valueUpdates[fullPath] = nil }
+                        }
+                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, value)
+                        continue
                     }
 
                     let toDesc: () -> String = {
@@ -1072,7 +1132,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
                     // write ABI calls the getter first. Use a no-op apply — the value lives in
                     // contextStorage, not in the _ModelState snapshot used by isEqualIncludingIds.
-                    let isStoragePath = area == .local || area == .environment || area == .preference
                     let entry = ValueUpdate(
                         apply: isStoragePath ? { _ in } : { $0[keyPath: fullPath] = value },
                         debugInfo: {
@@ -1088,7 +1147,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                         fromDescription: capturedFrom,
                         toDescription: toDesc,
                         rawValue: value as Any,
-                        transactionID: capturedTxID
+                        transactionID: capturedTxID,
+                        fromValue: fromValue
                     )
                     if isTransactionReplacement || keepsLatestOnly {
                         self.valueUpdates[fullPath]![self.valueUpdates[fullPath]!.count - 1] = entry
@@ -1922,7 +1982,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // With FIFO queues, each remaining entry in each queue is an unasserted transition.
         if !reportedStateFailure {
             // Flatten all queue entries into a single list for reporting.
-            let allUpdates = snapshotUpdates.values.flatMap { $0 }
+            let allUpdates = _reportableUpdates(snapshotUpdates)
             // Partition by area so state, local, environment, and preference storage are each reported
             // independently and respect their respective exhaustivity flags.
             for area: _ExhaustivityBits in [.state, .local, .environment, .preference] {
