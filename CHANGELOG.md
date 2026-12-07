@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.8.0] — Exhaustivity audit and cancelPrevious
+
 ### Added
 
 - **Exhaustivity audit.** `SWIFT_MODEL_EXHAUSTIVITY=audit` (or `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>`, which also turns it on) measures what exhaustive testing would report for a test suite without changing any test outcome. Wherever an exhaustion check runs (after a passing `expect`, at the end of a test) and wherever `settle` resets without checking, it logs what `.full` minus `.tasks` would report, whatever exhaustivity the test has, as JSON lines with the category, model, property path, depth, site, whether the configured exhaustivity reports it too, the phase (activation, before the first assertion, test) and whether the value ended where it began. `scripts/exhaustivity-audit-summary` summarises one or more logs. Nothing is recorded or checked with the variable unset.
