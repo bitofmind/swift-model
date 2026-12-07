@@ -19,8 +19,8 @@ final class Cancellations: @unchecked Sendable {
         unregister(c.id)?.onCancel()
     }
 
-    func cancel<Key: Hashable&Sendable>(_ c: InternalCancellable, for key: Key, cancelInFlight: Bool) {
-        if cancelInFlight {
+    func cancel<Key: Hashable&Sendable>(_ c: InternalCancellable, for key: Key, cancelPrevious: Bool) {
+        if cancelPrevious {
             cancelAll(for: key)
         }
 

@@ -30,7 +30,7 @@ final class AnyCancellable: Cancellable, InternalCancellable, @unchecked Sendabl
 
     @discardableResult
     public func cancel(for key: some Hashable&Sendable, cancelInFlight: Bool) -> Self {
-        cancellations?.cancel(self, for: key, cancelInFlight: cancelInFlight)
+        cancellations?.cancel(self, for: key, cancelPrevious: cancelInFlight)
         return self
     }
 
@@ -140,7 +140,7 @@ final class TaskCancellable: Cancellable, InternalCancellable, @unchecked Sendab
 
     @discardableResult
     public func cancel(for key: some Hashable&Sendable, cancelInFlight: Bool) -> Self {
-        cancellations?.cancel(self, for: key, cancelInFlight: cancelInFlight)
+        cancellations?.cancel(self, for: key, cancelPrevious: cancelInFlight)
         return self
     }
 }

@@ -273,7 +273,7 @@ node.task {
 func search(_ query: String) {
     node.task {
         results = await node.searchClient.search(query)
-    }.cancelInFlight()
+    }.cancelPrevious()
 }
 ```
 

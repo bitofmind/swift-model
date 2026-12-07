@@ -108,11 +108,11 @@ struct CancellationTests {
                 }
                 $count.wrappedValue += 5
             } catch: { _ in }
-            .cancel(for: CancelKey.one, cancelInFlight: true)
+            .cancel(for: CancelKey.one, cancelPrevious: true)
 
             // Block until the task is inside withTaskCancellationHandler with onCancel registered.
             // After this rendezvous the handler is guaranteed to be installed, so the subsequent
-            // cancelInFlight call will fire onCancel { count += 1 } synchronously on this thread.
+            // cancelPrevious call will fire onCancel { count += 1 } synchronously on this thread.
             var it = inHandler.makeAsyncIterator()
             _ = await it.next()
 
@@ -121,9 +121,9 @@ struct CancellationTests {
             model.onCancel {
                 $count.wrappedValue += 3
             }
-            .cancel(for: CancelKey.one, cancelInFlight: true)
+            .cancel(for: CancelKey.one, cancelPrevious: true)
 
-            // onCancel { count += 1 } fires synchronously when cancelInFlight cancels the task
+            // onCancel { count += 1 } fires synchronously when cancelPrevious cancels the task
             try await waitUntil($count.value == 1, timeout: 60_000_000_000)
 
             model.cancelAll(for: CancelKey.one)
@@ -235,6 +235,25 @@ struct CancellationTests {
         #expect(count == 111)
 
         model.cancelAll(for: CancelKey.one)
+    }
+
+    /// The deprecated `cancelInFlight()` and `cancel(for:cancelInFlight:)` spellings still behave like `cancelPrevious`.
+    @available(*, deprecated)
+    @Test func testDeprecatedCancelInFlightSpellings() {
+        @Locked var count = 0
+
+        do {
+            let model = CounterModel(count: 0).withAnchor().testNode
+
+            for _ in 0..<2 {
+                model.onCancel { $count.wrappedValue += 1 }.cancelInFlight()
+            }
+            #expect(count == 1)
+
+            model.onCancel { $count.wrappedValue += 10 }.cancel(for: CancelKey.two, cancelInFlight: true)
+            model.onCancel { $count.wrappedValue += 100 }.cancel(for: CancelKey.two, cancelInFlight: true)
+            #expect(count == 11)
+        }
     }
 }
 

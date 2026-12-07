@@ -126,9 +126,9 @@ extension BenchItem: BenchItemProtocol {}
         }
     }
 
-    /// Registers, keys by call site, and cancels the one before: `cancelInFlight()`.
+    /// Registers, keys by call site, and cancels the one before: `cancelPrevious()`.
     func restartInFlight() {
-        node.onCancel {}.cancelInFlight()
+        node.onCancel {}.cancelPrevious()
     }
 
     func registerAndCancel() {

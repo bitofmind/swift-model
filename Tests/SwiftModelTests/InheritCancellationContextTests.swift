@@ -193,7 +193,7 @@ struct CancelledContextKeyingTests {
         // Keyed in after the cancel (`inheritCancellationContext` / `cancel(for:)`).
         let keyedLate = Recording(id: cancellations.nextId)
         cancellations.register(keyedLate)
-        cancellations.cancel(keyedLate, for: context, cancelInFlight: false)
+        cancellations.cancel(keyedLate, for: context, cancelPrevious: false)
         #expect(keyedLate.cancelled.value)
 
         // Registered inside the cancelled context.
@@ -208,13 +208,13 @@ struct CancelledContextKeyingTests {
         let cancellations = Cancellations()
         let first = Recording(id: cancellations.nextId)
         cancellations.register(first)
-        cancellations.cancel(first, for: "reload", cancelInFlight: false)
+        cancellations.cancel(first, for: "reload", cancelPrevious: false)
         cancellations.cancelAll(for: "reload")
         #expect(first.cancelled.value)
 
         let second = Recording(id: cancellations.nextId)
         cancellations.register(second)
-        cancellations.cancel(second, for: "reload", cancelInFlight: false)
+        cancellations.cancel(second, for: "reload", cancelPrevious: false)
         #expect(!second.cancelled.value)   // a user key is not one-shot
     }
 }
