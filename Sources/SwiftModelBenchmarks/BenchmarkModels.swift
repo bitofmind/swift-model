@@ -159,3 +159,24 @@ extension EnvironmentKeys {
     var rows: [BenchKeyRow]
     var tick = 0
 }
+
+// MARK: - Unobserved synthetic-path reads
+
+extension PreferenceKeys {
+    var benchTotal: PreferenceStorage<Int> { .init(defaultValue: 0, reduce: { $0 += $1 }) }
+}
+
+/// One level of a chain; the leaf reads an environment value (walking every ancestor),
+/// a preference and `isAlive` with nothing observing.
+@Model struct BenchChain {
+    var child: BenchChain?
+    var depth = 0
+
+    func buildDown(_ levels: Int) -> BenchChain {
+        BenchChain(child: levels > 0 ? buildDown(levels - 1) : nil, depth: levels)
+    }
+
+    var env: Int { node.environment.benchMode }
+    var pref: Int { node.preference.benchTotal }
+    var alive: Bool { node.isAlive }
+}

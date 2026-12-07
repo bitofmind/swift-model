@@ -513,6 +513,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     private var modelContext: ModelContext<M> { ModelContext(context: self) }
 
     override func willAccessParents() {
+        // Every key path below is an autoclosure argument: they are generic key paths with
+        // subscript arguments (`_swift_getKeyPath`), expensive to build, and each consumer
+        // bails out before using it when nothing observes.
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             willAccessSyntheticPath(\_StateObserver<M._ModelState>[parentsOf: reference.modelID])
         }
@@ -552,11 +555,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
         // Untyped path — drives Observed {} / SwiftUI / AccessCollector observation.
         // Registrar call uses _StateObserver (no Model Observable conformance needed).
-        let untypedPath: KeyPath<M._ModelState, AnyHashableSendable>&Sendable = \M._ModelState[environmentKey: storage.key]
+        // The key paths are autoclosures: nothing is instantiated unless an observer is active.
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             willAccessSyntheticPath(\_StateObserver<M._ModelState>[environmentKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
         }
-        modelContext.willAccess(at: untypedPath)?()
+        modelContext.willAccess(at: \M._ModelState[environmentKey: storage.key] as KeyPath<M._ModelState, AnyHashableSendable>&Sendable)?()
 
         // Shadow gap-race detector (withObservationTracking path): subscribe on the TYPED
         // `[_metadata:]` path — that is the key `didModifyStorage`'s post-lock callbacks
@@ -575,8 +578,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // The re-entry guard (isAccessingMetadataStorage) is no longer needed since calling the getter
         // is no longer possible from TestAccess, but we keep it for clarity of intent.
         guard !threadLocals.isAccessingMetadataStorage else { return }
-        let typedPath: WritableKeyPath<M._ModelState, V>&Sendable = \M._ModelState[_metadata: storage.key]
+        // No active access: nothing consumes the typed path or the pre-computed value.
         let mc = metadataModelContext()
+        guard let activeAccess = mc.activeAccess else { return }
+        let typedPath: WritableKeyPath<M._ModelState, V>&Sendable = \M._ModelState[_metadata: storage.key]
         let storageArea: _ExhaustivityBits = storage.propagation == .environment ? .environment : .local
         // Pre-compute storage value so any code that needs to read it (TestAccess's
         // `didModify`, the debug initial-value capture in `ViewAccess.willAccess`) can
@@ -589,7 +594,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let closureOpt = threadLocals.withValue(storageArea, at: \.modificationArea) {
             threadLocals.withValue(storage.name, at: \.storageName) {
                 threadLocals.withValue(storageValue as Any, at: \.precomputedStorageValue) {
-                    mc.activeAccess?.willAccess(from: self, at: typedPath)
+                    activeAccess.willAccess(from: self, at: typedPath)
                 }
             }
         }
@@ -687,11 +692,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
         // Untyped path — drives Observed {} / SwiftUI / AccessCollector observation.
         // Registrar call uses _StateObserver (no Model Observable conformance needed).
-        let untypedPath: KeyPath<M._ModelState, AnyHashableSendable>&Sendable = \M._ModelState[preferenceKey: storage.key]
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             willAccessSyntheticPath(\_StateObserver<M._ModelState>[preferenceKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
         }
-        modelContext.willAccess(at: untypedPath)?()
+        modelContext.willAccess(at: \M._ModelState[preferenceKey: storage.key] as KeyPath<M._ModelState, AnyHashableSendable>&Sendable)?()
 
         // Shadow gap-race detector (withObservationTracking path): subscribe on the TYPED
         // `[_preference:]` path — that is the key `didModifyPreference` /
@@ -718,8 +722,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // already in hand. This avoids re-entering preferenceValue (which acquires child
         // locks) while the caller's context lock may still be held.
         guard !threadLocals.isAccessingMetadataStorage else { return }
-        let typedPath: WritableKeyPath<M._ModelState, V>&Sendable = \M._ModelState[_preference: storage.key]
         let mc = metadataModelContext()
+        guard let activeAccess = mc.activeAccess else { return }
+        let typedPath: WritableKeyPath<M._ModelState, V>&Sendable = \M._ModelState[_preference: storage.key]
         // Set `precomputedPreferenceValue` both during the `willAccess` call and around
         // its returned closure — symmetric with the `precomputedStorageValue` pattern in
         // `willAccessStorage`. Required so any callee that needs the aggregated value
@@ -729,7 +734,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let closureOpt = threadLocals.withValue(.preference, at: \.modificationArea) {
             threadLocals.withValue(storage.name, at: \.storageName) {
                 threadLocals.withValue(value as Any, at: \.precomputedPreferenceValue) {
-                    mc.activeAccess?.willAccess(from: self, at: typedPath)
+                    activeAccess.willAccess(from: self, at: typedPath)
                 }
             }
         }
@@ -1426,7 +1431,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// Used by `willAccessStorage`, `willAccessPreference`, and `willAccessParents` to drive
     /// SwiftUI / Observed {} observation without needing Model to conform to Observable.
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
-    func willAccessSyntheticPath<T>(_ kp: KeyPath<_StateObserver<M._ModelState>, T>) {
+    func willAccessSyntheticPath<T>(_ kp: @autoclosure () -> KeyPath<_StateObserver<M._ModelState>, T>) {
         // Skip everything while memoize's dirty-recompute is running `produce()` —
         // its reads must not leak to whatever outer observation is currently active
         // (SwiftUI body's `withObservationTracking`, a `ViewAccess` from
@@ -1438,7 +1443,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         guard useObservationRegistrar,
               !(tl.isInsideAsyncPerformUpdate && ModelAccess.active != nil) else { return }
         let observer = _StateObserver<M._ModelState>()
-        currentThreadObservationRegistrar.access(observer, keyPath: kp)
+        currentThreadObservationRegistrar.access(observer, keyPath: kp())
     }
 
     /// Dispatches the gap-race shadow collector (see the `let shadow = …` doc comment in
