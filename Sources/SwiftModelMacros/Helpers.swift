@@ -137,6 +137,17 @@ extension VariableDeclSyntax {
         return false
     }
 
+    /// The first attribute that applies the macro `name`, if any.
+    func macroApplicationAttribute(_ name: String) -> AttributeSyntax? {
+        for attribute in attributes {
+            if case .attribute(let attr) = attribute,
+               attr.attributeName.tokens(viewMode: .all).map({ $0.tokenKind }) == [.identifier(name)] {
+                return attr
+            }
+        }
+        return nil
+    }
+
     func privatePrefixed(_ prefix: String, addingAttribute attribute: AttributeSyntax) -> VariableDeclSyntax {
         VariableDeclSyntax(
             leadingTrivia: leadingTrivia,

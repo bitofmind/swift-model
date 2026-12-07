@@ -54,6 +54,7 @@ public extension Model {
                 self,
                 exhaustivity: slot.initialExhaustivity,
                 dependencies: mergedDependencies,
+                exclusionLayers: slot.exclusionLayers,
                 fileID: fileID,
                 filePath: filePath,
                 line: line,

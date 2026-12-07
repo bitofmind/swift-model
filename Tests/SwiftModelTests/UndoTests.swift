@@ -564,11 +564,11 @@ private struct DoubleTrackUndoExcludingModel {
     var other = 0
 
     func onActivate() {
-        node.trackUndo(excluding: \.other)
+        node._trackUndo(excluding: \.other)
     }
 
     func trackAgain() {
-        node.trackUndo(excluding: \.other) // second call — should be ignored with an issue
+        node._trackUndo(excluding: \.other) // second call — should be ignored with an issue
     }
 }
 

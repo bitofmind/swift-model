@@ -94,14 +94,24 @@ public extension ModelNode {
 
     /// Registers all tracked properties **except** the listed ones for undo/redo tracking.
     ///
-    /// Equivalent to `trackUndo()` but excludes specific key paths from the undo stack.
+    /// > Deprecated: Mark the property `@ModelExcluded(.undo)` on the model instead and call
+    /// > `trackUndo()`. The exclusion then lives next to the property, applies to every
+    /// > instance and cannot be forgotten.
     ///
     /// ```swift
-    /// func onActivate() {
-    ///     node.trackUndo(excluding: \.draftText)
-    /// }
+    /// @ModelExcluded(.undo) var draftText = ""
+    /// func onActivate() { node.trackUndo() }
     /// ```
+    @available(*, deprecated, message: "Mark the property `@ModelExcluded(.undo)` on the model and call `trackUndo()` instead.")
     func trackUndo<each PathValue: Sendable>(
+        excluding paths: repeat WritableKeyPath<M, each PathValue> & Sendable
+    ) {
+        _trackUndo(excluding: repeat each paths)
+    }
+
+    /// The implementation behind the deprecated `trackUndo(excluding:)`, kept callable without a
+    /// deprecation warning for the framework's own tests of the legacy behaviour.
+    internal func _trackUndo<each PathValue: Sendable>(
         excluding paths: repeat WritableKeyPath<M, each PathValue> & Sendable
     ) {
         guard let context = enforcedContext() else { return }
@@ -184,6 +194,21 @@ private struct InstallUndoVisitor<M: Model>: ModelVisitor {
         // re-anchored by the context assignment path (frozenCopy would be rejected by the setter).
         let useInitialCopy = T.self is any Model.Type || T.self is any ModelContainer.Type
         installPropertyUndoUnchecked(statePath: typedPath, context: context, backend: backend, modelContext: modelContext, useInitialCopy: useInitialCopy)
+    }
+
+    // Properties declared with an access level (`private`) have never been registered for undo
+    // (this method used to fall through to the visitor protocol's no-op default); that is kept.
+    // A property marked `@ModelExcluded(.undo)` is skipped unless `trackUndo(\.x)` names it
+    // explicitly: an explicit "only these" list is the stronger statement.
+    mutating func _visitModelStatePath<N: Model, T>(_ statePath: WritableKeyPath<N._ModelState, T>, forState: N.Type, visibility: PropertyVisibility) {
+        guard !visibility.isPrivate else { return }
+        guard only != nil || !visibility.exclusions.contains(.undo) else { return }
+        _visitModelStatePath(statePath, forState: forState)
+    }
+
+    mutating func _visitModelExistentialStatePath<N: Model, T>(_ statePath: WritableKeyPath<N._ModelState, T>, forState: N.Type, visibility: PropertyVisibility) {
+        guard only != nil || !visibility.exclusions.contains(.undo) else { return }
+        _visitModelExistentialStatePath(statePath, forState: forState)
     }
 
     mutating func _visitModelExistentialStatePath<N: Model, T>(_ statePath: WritableKeyPath<N._ModelState, T>, forState _: N.Type) {

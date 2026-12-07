@@ -59,6 +59,8 @@ public struct PreferenceStorage<Value: Sendable>: Hashable, Sendable {
     /// Optional equality check. When set, a write that doesn't change the stored value is a no-op
     /// and fires no observation notifications. Nil means always notify (non-Equatable types).
     let isEqual: (@Sendable (Value, Value) -> Bool)?
+    /// The systems this key is excluded from. Not part of the key's identity.
+    let excluded: ModelExclusion
 
     /// Creates a preference storage descriptor using the call-site source location as the unique key.
     ///
@@ -66,10 +68,14 @@ public struct PreferenceStorage<Value: Sendable>: Hashable, Sendable {
     ///   - defaultValue: The starting value for aggregation when no contributions exist.
     ///   - includeDependencies: When `true`, dependency model contexts also contribute to the
     ///     aggregate. Defaults to `false`.
+    ///   - excluded: Systems this key is excluded from, e.g. `.exhaustivity` (see
+    ///     ``ModelExclusion``). Exhaustivity and `observeModifications()` honour it; undo does
+    ///     not track storage.
     ///   - reduce: Folds a new contribution into the running aggregate.
     public init(
         defaultValue: Value,
         includeDependencies: Bool = false,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         fileID: StaticString = #fileID,
         line: UInt = #line,
@@ -81,6 +87,7 @@ public struct PreferenceStorage<Value: Sendable>: Hashable, Sendable {
         self.name = "\(function)".sanitizedPropertyName
         self.reduce = reduce
         self.includeDependencies = includeDependencies
+        self.excluded = excluded
         self.isEqual = nil
     }
 
@@ -91,11 +98,15 @@ public struct PreferenceStorage<Value: Sendable>: Hashable, Sendable {
     ///   - key: An explicit stable key. Must be `Hashable` and `Sendable`.
     ///   - includeDependencies: When `true`, dependency model contexts also contribute to the
     ///     aggregate. Defaults to `false`.
+    ///   - excluded: Systems this key is excluded from, e.g. `.exhaustivity` (see
+    ///     ``ModelExclusion``). Exhaustivity and `observeModifications()` honour it; undo does
+    ///     not track storage.
     ///   - reduce: Folds a new contribution into the running aggregate.
     public init<K: Hashable & Sendable>(
         defaultValue: Value,
         key: K,
         includeDependencies: Bool = false,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         reduce: @Sendable @escaping (inout Value, Value) -> Void
     ) {
@@ -104,6 +115,7 @@ public struct PreferenceStorage<Value: Sendable>: Hashable, Sendable {
         self.name = "\(function)".sanitizedPropertyName
         self.reduce = reduce
         self.includeDependencies = includeDependencies
+        self.excluded = excluded
         self.isEqual = nil
     }
 }
@@ -119,10 +131,14 @@ extension PreferenceStorage where Value: Equatable {
     ///   - defaultValue: The starting value for aggregation when no contributions exist.
     ///   - includeDependencies: When `true`, dependency model contexts also contribute to the
     ///     aggregate. Defaults to `false`.
+    ///   - excluded: Systems this key is excluded from, e.g. `.exhaustivity` (see
+    ///     ``ModelExclusion``). Exhaustivity and `observeModifications()` honour it; undo does
+    ///     not track storage.
     ///   - reduce: Folds a new contribution into the running aggregate.
     public init(
         defaultValue: Value,
         includeDependencies: Bool = false,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         fileID: StaticString = #fileID,
         line: UInt = #line,
@@ -134,6 +150,7 @@ extension PreferenceStorage where Value: Equatable {
         self.name = "\(function)".sanitizedPropertyName
         self.reduce = reduce
         self.includeDependencies = includeDependencies
+        self.excluded = excluded
         self.isEqual = { $0 == $1 }
     }
 
@@ -144,11 +161,15 @@ extension PreferenceStorage where Value: Equatable {
     ///   - key: An explicit stable key. Must be `Hashable` and `Sendable`.
     ///   - includeDependencies: When `true`, dependency model contexts also contribute to the
     ///     aggregate. Defaults to `false`.
+    ///   - excluded: Systems this key is excluded from, e.g. `.exhaustivity` (see
+    ///     ``ModelExclusion``). Exhaustivity and `observeModifications()` honour it; undo does
+    ///     not track storage.
     ///   - reduce: Folds a new contribution into the running aggregate.
     public init<K: Hashable & Sendable>(
         defaultValue: Value,
         key: K,
         includeDependencies: Bool = false,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         reduce: @Sendable @escaping (inout Value, Value) -> Void
     ) {
@@ -157,6 +178,7 @@ extension PreferenceStorage where Value: Equatable {
         self.name = "\(function)".sanitizedPropertyName
         self.reduce = reduce
         self.includeDependencies = includeDependencies
+        self.excluded = excluded
         self.isEqual = { $0 == $1 }
     }
 }
@@ -311,4 +333,8 @@ extension AnyContext {
             didModifyPreference(storage)
         }
     }
+}
+
+extension PreferenceStorage: _StorageKeyDescriptor {
+    var _exclusionKey: AnyHashableSendable { key }
 }

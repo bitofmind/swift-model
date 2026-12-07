@@ -67,7 +67,7 @@ private enum Host<T: Sendable & Equatable> {
     var third = 0
 
     func onActivate() {
-        node.excludeFromModifications(\.second)
+        node._excludeFromModifications(\.second)
         node.forEach(observeModifications()) { _ in
             node.testResult.add("hit")
         }

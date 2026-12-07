@@ -3,7 +3,7 @@ import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 
-private enum ExhaustivityIgnoredDiagnostic: DiagnosticMessage {
+private enum ModelExcludedDiagnostic: DiagnosticMessage {
     case notInModel
     case requiresStoredVar
     case conflictsWith(String)
@@ -12,22 +12,22 @@ private enum ExhaustivityIgnoredDiagnostic: DiagnosticMessage {
     var message: String {
         switch self {
         case .notInModel:
-            return "@ExhaustivityIgnored can only be applied to a stored property of a @Model struct"
+            return "@ModelExcluded can only be applied to a stored property of a @Model struct"
         case .requiresStoredVar:
-            return "@ExhaustivityIgnored requires a stored 'var' instance property"
+            return "@ModelExcluded requires a stored 'var' instance property"
         case .conflictsWith(let other):
-            return "@ExhaustivityIgnored cannot be combined with @\(other)"
+            return "@ModelExcluded cannot be combined with @\(other)"
         case .alreadyPrivate:
-            return "@ExhaustivityIgnored has no effect on a private property: exhaustivity already ignores it"
+            return "@ModelExcluded has no effect on a private property: exhaustivity already ignores it (name .undo or .modifications to exclude it from those)"
         }
     }
 
     var diagnosticID: MessageID {
         switch self {
-        case .notInModel: return MessageID(domain: "SwiftModelMacros", id: "ExhaustivityIgnored.notInModel")
-        case .requiresStoredVar: return MessageID(domain: "SwiftModelMacros", id: "ExhaustivityIgnored.requiresStoredVar")
-        case .conflictsWith: return MessageID(domain: "SwiftModelMacros", id: "ExhaustivityIgnored.conflictsWith")
-        case .alreadyPrivate: return MessageID(domain: "SwiftModelMacros", id: "ExhaustivityIgnored.alreadyPrivate")
+        case .notInModel: return MessageID(domain: "SwiftModelMacros", id: "ModelExcluded.notInModel")
+        case .requiresStoredVar: return MessageID(domain: "SwiftModelMacros", id: "ModelExcluded.requiresStoredVar")
+        case .conflictsWith: return MessageID(domain: "SwiftModelMacros", id: "ModelExcluded.conflictsWith")
+        case .alreadyPrivate: return MessageID(domain: "SwiftModelMacros", id: "ModelExcluded.alreadyPrivate")
         }
     }
 
@@ -39,15 +39,16 @@ private enum ExhaustivityIgnoredDiagnostic: DiagnosticMessage {
     }
 }
 
-/// `@ExhaustivityIgnored var x`: a marker with no expansion of its own. `@Model` reads it
-/// when it generates `visit(with:)` and tells the visitor the property is
-/// `.exhaustivityIgnored`, the same per-property metadata path privacy uses. This macro only
-/// validates where the marker is written.
-public struct ExhaustivityIgnoredMacro: PeerMacro {
+/// `@ModelExcluded var x`: a marker with no expansion of its own. `@Model` reads it when it
+/// generates `visit(with:)` and copies the attribute's argument expressions verbatim into the
+/// `visibility:` it hands each visitor (`exclusions: [.undo, .modifications]`, or `.all` for a
+/// bare `@ModelExcluded`), the same per-property metadata path privacy uses. The macro never
+/// interprets the flags; it only validates where the marker is written.
+public struct ModelExcludedMacro: PeerMacro {
     public static func expansion<C: MacroExpansionContext, D: DeclSyntaxProtocol>(
         of node: AttributeSyntax, providingPeersOf declaration: D, in context: C
     ) throws -> [DeclSyntax] {
-        func report(_ message: ExhaustivityIgnoredDiagnostic) {
+        func report(_ message: ModelExcludedDiagnostic) {
             context.diagnose(Diagnostic(node: node, message: message))
         }
 
@@ -65,8 +66,18 @@ public struct ExhaustivityIgnoredMacro: PeerMacro {
             report(.conflictsWith(other))
             return []
         }
+        // A private property is already exempt from exhaustivity only; `.undo` and
+        // `.modifications` on it still mean something, so warn only when exhaustivity is all it covers.
         if property.isPrivateGetter {
-            report(.alreadyPrivate)
+            let flags: [String]
+            if case .argumentList(let list)? = node.arguments {
+                flags = list.map { $0.expression.trimmedDescription }
+            } else {
+                flags = []
+            }
+            if !flags.isEmpty, flags.allSatisfy({ $0 == ".exhaustivity" }) {
+                report(.alreadyPrivate)
+            }
         }
         return []
     }

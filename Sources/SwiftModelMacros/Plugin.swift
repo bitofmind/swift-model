@@ -13,7 +13,7 @@ struct SwiftModelMacroPlugin: CompilerPlugin {
         ModelDependencyMacro.self,
         ModelRefMacro.self,
         MemoizedMacro.self,
-        ExhaustivityIgnoredMacro.self,
+        ModelExcludedMacro.self,
     ]
 }
 

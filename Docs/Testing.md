@@ -116,7 +116,7 @@ is `.inherited`, so a bare `withModelTesting { }` or `@Test(.modelTesting)` insi
 (`.full`, `.off`, `.state`, …) *override* what they inherit; relative modifiers
 (`.adding`, `.removing`) compose with it. With no enclosing scope the base is `.full`.
 
-#### Ignoring bookkeeping properties
+#### Excluding bookkeeping properties
 
 Some properties are bookkeeping: a scenario log, a ledger, a generation counter, a clock's
 `time`, a cache. A test can't or shouldn't predict them, so every action that touches one
@@ -126,30 +126,101 @@ of its value. Mark the property once on the model instead, and every test is pro
 ```swift
 @Model struct Player {
     var position = 0
-    @ExhaustivityIgnored var scenarioLog: [String] = []
-    @ExhaustivityIgnored var generation = 0
+    @ModelExcluded var scenarioLog: [String] = []        // every system
+    @ModelExcluded(.exhaustivity) var generation = 0     // tests only
 }
 ```
 
-The property is tracked as usual: observation, `onChange`, `memoize` and undo are
-unchanged, and `expect { model.scenarioLog.count == 2 }` still works. The only difference
-is that an unasserted write to it is never reported by an exhaustion check (after `expect`,
-at the end of the test, under any exhaustivity), the same as for a `private` property. Under
+The property is tracked as usual: observation, `onChange` and `memoize` are unchanged, and
+`expect { model.scenarioLog.count == 2 }` still works. The only difference is that an
+unasserted write to it is never reported by an exhaustion check (after `expect`, at the end
+of the test, under any exhaustivity), the same as for a `private` property. Under
 `.transitions` its writes aren't required to be asserted either. The audit below still logs
-them, with `"ignored": true`.
+them, with `"excluded": "attribute"`.
+
+**What a bare `@ModelExcluded` means.** It excludes the property from *every* system that
+understands exclusions: exhaustivity, undo (`trackUndo()` does not record it) and
+`observeModifications()` (it does not fire), **including systems added in later releases**.
+That is what you want for a log or a counter. To opt out of only some, name them:
+`@ModelExcluded(.exhaustivity)`, `@ModelExcluded(.undo, .modifications)`. The flags are
+copied verbatim into the generated `visit`, so the compiler checks them against
+`ModelExclusion`.
 
 Use it for values the test can't or shouldn't predict, and that no user-visible behaviour
 depends on: logs, counters, timestamps, caches.
 
 Don't use it to silence a real consequence of an action. If the property is something the
 action is *meant* to change (an `isLoading` flag, an error, a selection), the test should
-assert it; ignoring it would hide exactly the regressions exhaustivity exists to catch. If
-only one test doesn't care, scope that test with `withExhaustivity` instead.
+assert it; excluding it would hide exactly the regressions exhaustivity exists to catch. If
+only one test doesn't care, exclude it from that test instead (below).
 
 It applies to stored `var` properties of a `@Model`. It is a compile error on a computed or
 `let` property, outside a `@Model`, or combined with `@ModelRef` or `@ModelDependency`, and
-a warning on a `private` property (already exempt). It has no effect on a model- or
-container-typed property: their children are always tracked.
+a warning on a `private` property when it only names `.exhaustivity` (already exempt). It has
+no effect on a model- or container-typed property: their children are always tracked.
+
+**Storage keys** take the same flags, at the declaration of the key:
+
+```swift
+extension EnvironmentKeys {
+    var widthPerTime: EnvironmentStorage<Double> { .init(defaultValue: 1, excluded: .exhaustivity) }
+}
+extension LocalKeys {
+    var renderCount: LocalStorage<Int> { .init(defaultValue: 0, excluded: .exhaustivity) }
+}
+extension PreferenceKeys {
+    var total: PreferenceStorage<Int> { .init(defaultValue: 0, excluded: .exhaustivity) { $0 += $1 } }
+}
+```
+
+Exhaustivity and `observeModifications()` honour a key's `excluded:`. Undo does not track
+storage, so `.undo` is a no-op there. `excluded:` is not part of the key's identity.
+
+##### Excluding from a test
+
+A test can make the same decision from the outside, for a property the model has no business
+excluding. `excluding:` and `including:` take key paths, at three levels:
+
+```swift
+@Suite(.modelTesting(excluding: \EditorModel.lastOriginSample, \EnvironmentKeys.widthPerTime))
+struct EditorTests {
+    @Test(.modelTesting(including: \Player.scenarioLog))   // this test does assert the log
+    func logsEachMove() async { ... }
+
+    @Test func scrubbing() async {
+        let model = EditorModel().withAnchor()
+        await withExhaustivity(excluding: \EditorModel.playhead) {   // only inside the block
+            model.scrub(to: 3)
+            await expect(model.position == 3)
+        }
+    }
+}
+```
+
+`\SomeModel.property` names that property on every instance of that model type;
+`\EnvironmentKeys.x`, `\LocalKeys.x` and `\PreferenceKeys.x` name that storage key on every
+model. Key paths of different models can be mixed in one list. These overrides only affect
+exhaustivity; undo and `observeModifications()` are not a test's business.
+
+The innermost scope that names a property wins: a block over the test over the suite.
+`including:` overrides an outer `excluding:` as well as `@ModelExcluded` and a key's
+`excluded:`; within one scope, `including:` beats `excluding:`. Nested traits stack the same
+way exhaustivity does, so a test trait adds to its suite's lists instead of replacing them.
+
+A project can define its standing exclusions once, as a trait:
+
+```swift
+extension Trait where Self == ModelTestingTrait {
+    static var appDefaults: Self {
+        .modelTesting(excluding: \EditorModel.lastOriginSample, \EnvironmentKeys.widthPerTime)
+    }
+}
+
+@Suite(.appDefaults) struct EditorTests { ... }
+```
+
+The key paths must be visible from the test, so excluding an `internal` property needs
+`@testable import`, and a `private` property can't be named (it is already exempt).
 
 #### Measuring what exhaustive testing would report
 
@@ -164,8 +235,9 @@ collected in one place. A finding has the fields `test`, `suite`, `category` (`s
 `event`, `probe`, `local`, `environment` or `preference`), `model`, `property`, `path`,
 `depth` (from the anchored root), `dependency`, `site` (`after_expect`, `end_of_test` or
 `settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
-real failure already), `epoch`, `equal` (the final value equals the baseline), `ignored` (the write is to an
-`@ExhaustivityIgnored` property, which no test reports) and `change`.
+real failure already), `epoch`, `equal` (the final value equals the baseline), `excluded` (what kept the write out of exhaustivity, so no test reports it:
+`attribute` for `@ModelExcluded`, `storage` for a key's `excluded:`, `test` for a test-side
+`excluding:`; `null` for a reportable write) and `change`.
 
 `epoch` says when the write happened: `activation` (synchronously in `withAnchor` /
 `onActivate`, or by a task started there until the first `expect` or `settle` has finished),
@@ -179,9 +251,9 @@ scripts/exhaustivity-audit-summary /tmp/audit.jsonl
 
 The summary prints the tests with findings, their distribution, the shares by category,
 site, epoch and depth, the equal-value share, the most frequent properties, and how many
-findings remain if each suite's top 1, 3, 5 or 10 properties are ignored. Findings marked
-`ignored` are left out of all of these; the summary reports their count separately, so the
-effect of the marker stays measurable.
+findings remain if each suite's top 1, 3, 5 or 10 properties are ignored. Findings with an
+`excluded` mechanism are left out of all of these; the summary reports their count
+separately, by mechanism, so the effect of the exclusions stays measurable.
 
 ### Settling
 

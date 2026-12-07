@@ -62,6 +62,7 @@ public protocol ModelVisitor<State> {
     /// existential, which may hold a child model (see `ContainerVisitor.visitExistential`).
     /// Default forwards to `_visitModelStatePath`.
     mutating func _visitModelExistentialStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type)
+    mutating func _visitModelExistentialStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type, visibility: PropertyVisibility)
 }
 
 public extension ModelVisitor {
@@ -79,6 +80,9 @@ public extension ModelVisitor {
     mutating func _visitModelStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type, visibility: PropertyVisibility) { }
     mutating func _visitModelExistentialStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type) {
         _visitModelStatePath(statePath, forState: forState)
+    }
+    mutating func _visitModelExistentialStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type, visibility: PropertyVisibility) {
+        _visitModelExistentialStatePath(statePath, forState: forState)
     }
 }
 

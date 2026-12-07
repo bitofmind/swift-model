@@ -160,8 +160,9 @@ enum ExhaustivityAudit {
             var from: Any?
             var to: Any
             var transactionID: UInt
-            /// Written to an `@ExhaustivityIgnored` property: logged, but never reported.
-            var ignored = false
+            /// What kept this write out of exhaustivity (`@ModelExcluded` / storage `excluded:` /
+            /// a test-side `excluding:`): logged, but never reported. Nil when it is reportable.
+            var excluded: ExhaustivityExclusionSource? = nil
         }
 
         enum Source { case updates, metadata, preference }
@@ -223,12 +224,12 @@ enum ExhaustivityAudit {
             return ContextInfo(chain: names.reversed().joined(separator: ">"), depth: names.count - 1)
         }
 
-        func recordWrite(path: AnyKeyPath, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, ignored: Bool = false, original: @autoclosure () -> Any?, value: Any, transactionID: UInt) {
+        func recordWrite(path: AnyKeyPath, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, excluded: ExhaustivityExclusionSource? = nil, original: @autoclosure () -> Any?, value: Any, transactionID: UInt) {
             lock.withLock {
                 var entry = Entry(
                     category: ExhaustivityAudit.categoryName(area), area: area, model: model, property: property,
                     info: info, isDependency: false, epoch: currentEpoch(),
-                    from: nil, to: value, transactionID: transactionID, ignored: ignored
+                    from: nil, to: value, transactionID: transactionID, excluded: excluded
                 )
                 guard var queue = updates[path], let last = queue.last else {
                     entry.from = original()
@@ -248,11 +249,11 @@ enum ExhaustivityAudit {
             }
         }
 
-        func recordDependency(key: AnyHashable, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, value: Any) {
+        func recordDependency(key: AnyHashable, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, excluded: ExhaustivityExclusionSource? = nil, value: Any) {
             lock.withLock {
                 let entry = Entry(
                     category: ExhaustivityAudit.categoryName(area), area: area, model: model, property: property,
-                    info: info, isDependency: true, epoch: currentEpoch(), from: nil, to: value, transactionID: 0
+                    info: info, isDependency: true, epoch: currentEpoch(), from: nil, to: value, transactionID: 0, excluded: excluded
                 )
                 if area == .preference {
                     preferenceUpdates[key] = entry
@@ -344,11 +345,11 @@ enum ExhaustivityAudit {
                 category: entry.category, model: entry.model, property: entry.property, chain: entry.info.chain,
                 depth: entry.info.depth, isDependency: entry.isDependency, site: site,
                 configured: site != .settleDiscard && exhaustivity.contains(entry.area),
-                epoch: entry.epoch, equal: equal, change: change, ignored: entry.ignored
+                epoch: entry.epoch, equal: equal, change: change, excluded: entry.excluded
             )
         }
 
-        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, equal: Bool, change: String, ignored: Bool = false) {
+        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, equal: Bool, change: String, excluded: ExhaustivityExclusionSource? = nil) {
             ExhaustivityAudit.write([
                 "test": test.id,
                 "suite": test.suite,
@@ -362,7 +363,7 @@ enum ExhaustivityAudit {
                 "configured": configured,
                 "epoch": epoch.rawValue,
                 "equal": equal,
-                "ignored": ignored,
+                "excluded": excluded?.rawValue ?? NSNull(),
                 "change": ExhaustivityAudit.summarize(change)
             ], to: configuration)
         }

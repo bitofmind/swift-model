@@ -221,7 +221,7 @@ func onActivate() {
 }
 ```
 
-The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; `node.excludeFromModifications(\.cache, …)` keeps volatile properties from triggering it. A single `node.transaction` produces a single emission.
+The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; marking a volatile property `@ModelExcluded(.modifications)` (or a storage key `excluded: .modifications`) keeps it from triggering it (`node.excludeFromModifications` is deprecated in favour of the attribute). A single `node.transaction` produces a single emission.
 
 ### Combine integration
 
