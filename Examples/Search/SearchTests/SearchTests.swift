@@ -19,7 +19,7 @@ struct SearchTests {
     /// but only the later query's result lands because the earlier one is cancelled.
     /// `ImmediateClock` makes the debounce fire instantly so both queries proceed
     /// to the network layer, where the first is cancelled by `cancelPrevious: true`.
-    @Test func cancelInFlight() async {
+    @Test func cancelPrevious() async {
         let model = SearchModel().withAnchor {
             $0.continuousClock = ImmediateClock()
             $0.gitHubClient.search = { query in

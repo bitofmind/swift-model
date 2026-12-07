@@ -17,6 +17,9 @@ public extension ModelNode {
     /// }
     /// ```
     ///
+    /// `initial` defaults to `true` on purpose, unlike SwiftUI's `onChange`: a model typically sets up
+    /// `onChange` in `onActivate` to keep derived state in sync, so it needs the current value too.
+    ///
     /// When `initial` is `true` (the default), `perform` is called immediately on activation
     /// with `oldValue == newValue`. When `initial` is `false`, the first call happens on the
     /// first real change, and `oldValue` reflects the value at activation time.
@@ -371,7 +374,7 @@ public extension ModelNode {
                     )
                 }
                 _ = cancellableWrapper
-                    .cancel(for: cancelPreviousKey, cancelInFlight: true)
+                    .cancel(for: cancelPreviousKey, cancelPrevious: true)
                     .inheritCancellationContext()
                 previousInner = captured
             }
@@ -492,7 +495,7 @@ public extension ModelNode {
                     )
                 }
                 _ = cancellableWrapper
-                    .cancel(for: cancelPreviousKey, cancelInFlight: true)
+                    .cancel(for: cancelPreviousKey, cancelPrevious: true)
                     .inheritCancellationContext()
                 previousInner = captured
             }

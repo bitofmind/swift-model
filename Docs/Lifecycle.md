@@ -59,7 +59,15 @@ node.forEach(Observed { count }) { count in
   }
   ```
 
-All three share the same options (`initial`, `removeDuplicates`, `coalesceUpdates`, `cancelPrevious`, `name`, `priority`); pass `cancelPrevious: true` for "latest wins". `Observed` is also usable directly as an `AsyncSequence` (`for await x in Observed { model.x }`).
+The options differ per API:
+
+- `task(id:)` always restarts on change, so it has no `cancelPrevious`. It takes `initial`, `removeDuplicates`, `coalesceUpdates`, `name` and `priority`.
+- `onChange` takes `initial`, `removeDuplicates`, `coalesceUpdates` and `cancelPrevious` (plus `name` and `priority`); pass `cancelPrevious: true` for "latest wins".
+- `forEach` takes `cancelPrevious` (plus `name` and `priority`). Observation options go on the sequence instead: `Observed(initial:coalesceUpdates:)`, which always removes duplicates.
+
+`initial` defaults to `true` on purpose, unlike SwiftUI's `onChange`: a model typically sets up `onChange` in `onActivate` to keep derived state in sync, so it needs the current value as well as later changes. Pass `initial: false` to react to changes only.
+
+`Observed` is also usable directly as an `AsyncSequence` (`for await x in Observed { model.x }`).
 
 > Writing an `Equatable` property the value it already holds is a silent no-op — observers aren't notified. When a property *depends on* external state that changed invisibly (e.g. a mutated reference-typed backing store), call `node.touch(\.property)` to force its observers to re-evaluate.
 
@@ -122,7 +130,7 @@ node.cancellationContext(for: saveFlowID) {       // group
 node.cancelAll(for: saveFlowID)                   // cancels both
 ```
 
-To **cancel-in-flight** — replace an ongoing operation each time a function is called — use `.cancelInFlight()` (id synthesised from the call site) or `.cancel(for: id, cancelInFlight: true)`. Nested work can join its parent's context with `.inheritCancellationContext()`, and `node.onCancel { … }` runs cleanup on cancellation. For cleanup that has to `await`, see [Signals and work that outlives a model](#signals-and-work-that-outlives-a-model).
+To **cancel the previous run** — replace an ongoing operation each time a function is called — use `.cancelPrevious()` (id synthesised from the call site) or `.cancel(for: id, cancelPrevious: true)`. Nested work can join its parent's context with `.inheritCancellationContext()`, and `node.onCancel { … }` runs cleanup on cancellation. For cleanup that has to `await`, see [Signals and work that outlives a model](#signals-and-work-that-outlives-a-model).
 
 ### Signals and work that outlives a model
 

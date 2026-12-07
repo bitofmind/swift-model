@@ -440,7 +440,7 @@ func benchInModuleProbe() {
 
 // MARK: - Source-location keys
 
-/// `FileAndLine` is the default key of memoize and `cancelInFlight()`, so its hash and
+/// `FileAndLine` is the default key of memoize and `cancelPrevious()`, so its hash and
 /// `==` run on every such use. A 400-segment editor spent most of its main thread in
 /// them, and in `Cancellations.unregister`, which visited every key per cancel.
 func benchSourceLocationKeys() {
@@ -470,7 +470,7 @@ func benchSourceLocationKeys() {
     measure("register + cancel (400 keys filed)", iterations: 20_000) {
         model.registerAndCancel()
     }
-    measure("cancelInFlight restart (400 keys filed)", iterations: 20_000) {
+    measure("cancelPrevious restart (400 keys filed)", iterations: 20_000) {
         model.restartInFlight()
     }
 

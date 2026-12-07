@@ -84,7 +84,7 @@ public extension ModelNode {
     /// Groups activities under an anonymous key and returns a `Cancellable` that cancels all of them.
     ///
     /// Use this when you want to hold the cancellation handle directly rather than using a named key.
-    /// A common pattern is to combine it with `cancelInFlight()` to ensure only one group of tasks
+    /// A common pattern is to combine it with `cancelPrevious()` to ensure only one group of tasks
     /// runs at a time:
     ///
     /// ```swift
@@ -92,7 +92,7 @@ public extension ModelNode {
     ///     node.cancellationContext {
     ///         node.task { await fetchData() }
     ///         node.task { await fetchMetadata() }
-    ///     }.cancelInFlight()
+    ///     }.cancelPrevious()
     /// }
     /// ```
     ///

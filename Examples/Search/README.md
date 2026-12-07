@@ -79,7 +79,7 @@ produces intermediate `isSearching` state transitions that are not the focus of 
 
 | Test | What it checks |
 |---|---|
-| `cancelInFlight` | Only the second (non-cancelled) query's results land |
+| `cancelPrevious` | Only the second (non-cancelled) query's results land |
 | `searchCallsClientWithQuery` | `TestProbe` verifies the client receives the right query |
 | `initialState` | `settle()` drains activation, then model is idle and empty |
 | `filterSortsByName` | Applying sort-by-name reorders `results` alphabetically |

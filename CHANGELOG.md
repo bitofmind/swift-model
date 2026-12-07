@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+
+- **The docs now say which options each "restart on change" API takes.** `Docs/Lifecycle.md` claimed that `task(id:)`, `onChange` and `forEach` share one set of options. They don't: `task(id:)` always restarts on change and has no `cancelPrevious`; `onChange` takes `initial`, `removeDuplicates`, `coalesceUpdates` and `cancelPrevious`; `forEach` takes `cancelPrevious`, with observation options on `Observed(initial:coalesceUpdates:)`. The `onChange` documentation also now explains that `initial` defaults to `true` on purpose, unlike SwiftUI's `onChange`: a model sets up `onChange` in `onActivate` to keep derived state in sync, so it needs the current value too.
+
+### Deprecated
+
+- **`cancelInFlight()` is renamed `cancelPrevious()`, and `cancel(for:cancelInFlight:)` is now `cancel(for:cancelPrevious:)`, so "cancel the previous run" has one name everywhere.** `onChange` and `forEach` already took `cancelPrevious:`. Behaviour is unchanged, and the old `cancelInFlight()` still works but warns, with a fix-it. The `Cancellable` protocol keeps `cancel(for:cancelInFlight:)` as its requirement, so existing conformers compile unchanged. `cancel(for:cancelPrevious:)` is a default implementation that forwards to it. The old requirement can't carry a deprecation attribute, as the forwarding default would then warn itself, so only `cancelInFlight()` is formally deprecated. Prefer `cancel(for:cancelPrevious:)` in new code.
+
 ### Performance
 
 - **Cheaper environment, preference, `isAlive` and memoize reads when nothing observes.** Each of these reads built several generic key paths with subscript arguments (instantiated through `_swift_getKeyPath`, the dominant cost) before the access hooks decided there was no active access to hand them to. The key paths are now built only when an observer, `TestAccess` or gap shadow actually consumes them, and the typed-path and stored-value work is skipped when no access is active. On a 5-level tree with nothing observing, an environment read at the leaf drops from ~39 μs to ~19 μs, a preference read from ~16 μs to ~10 μs and `node.isAlive` from ~3.2 μs to ~2 μs. Behaviour with an active access is unchanged.
