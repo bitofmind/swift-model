@@ -215,6 +215,24 @@ extension ModelMacro: MemberMacro {
             }
         }
 
+        // Diagnostics name a property by its index in visit order, looked up in the custom
+        // mirror's children. The mirror also lists `@_ModelIgnored` stored properties, which
+        // are not visited, so every property after one would get its predecessor's name. When
+        // that can happen, emit the visited names in visit order instead.
+        let hasIgnoredStoredProperty = declaration.definedVariables.contains {
+            !$0.isComputed && $0.isInstance && $0.hasMacroApplication("_ModelIgnored")
+        }
+        if hasIgnoredStoredProperty {
+            let names = declaration.definedVariables.filter {
+                !$0.isComputed && $0.isInstance && $0.isValid
+            }.compactMap { $0.identifier.map { "\"\($0)\"" } }
+            result.append(
+            """
+            public nonisolated static var _visitedPropertyNames: [String]? { [\(raw: names.joined(separator: ", "))] }
+            """
+            )
+        }
+
         result.append(
         """
         public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {

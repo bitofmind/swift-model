@@ -1151,6 +1151,10 @@ struct ModelMacroTests {
                     }
                 }
 
+                public nonisolated static var _visitedPropertyNames: [String]? {
+                    ["id", "count"]
+                }
+
                 public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
                     visitor.visitStatically(at: \.id)
                     visitor.visitStatically(statePath: \.count)
