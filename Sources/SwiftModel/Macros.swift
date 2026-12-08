@@ -215,3 +215,26 @@ public macro ModelDependency<V>(_ keyPath: KeyPath<DependencyValues, V>) = #exte
 /// properties are already exempt from exhaustivity.
 @attached(peer)
 public macro ModelExcluded(_ exclusions: ModelExclusion...) = #externalMacro(module: "SwiftModelMacros", type: "ModelExcludedMacro")
+
+/// Provides the value of a computed environment key from this property, to the model and
+/// all its descendants.
+///
+/// ```swift
+/// extension EnvironmentKeys {
+///     var widthPerTime: ComputedEnvironment<Double> { .init(defaultValue: 1) }
+/// }
+///
+/// @Model struct EditorModel {
+///     @Provides(\.widthPerTime) var widthPerTime = 10.0
+///     @Provides(\.fieldDuration) var fieldDuration: Double { fieldEnd - fieldStart }
+/// }
+/// ```
+///
+/// A descendant's `node.environment.widthPerTime` evaluates the property on the nearest
+/// model that provides the key, so it is never a stale copy, and it depends on the property
+/// like any other read. See ``ComputedEnvironment``.
+///
+/// Works on stored and computed instance properties of a `@Model` struct, including private
+/// ones. The property's type must match the key's value type.
+@attached(peer)
+public macro Provides<V>(_ key: KeyPath<EnvironmentKeys, ComputedEnvironment<V>>) = #externalMacro(module: "SwiftModelMacros", type: "ProvidesMacro")

@@ -176,6 +176,11 @@ extension PreferenceKeys {
 Exhaustivity and `observeModifications()` honour a key's `excluded:`. Undo does not track
 storage, so `.undo` is a no-op there. `excluded:` is not part of the key's identity.
 
+If an environment key only mirrors a model property (an observer copies `widthPerTime` into
+`node.environment.widthPerTime`), make it a `ComputedEnvironment` provided with `@Provides`
+instead of excluding it (see [Hierarchy](Hierarchy.md#sharing-values-across-the-tree)). There is
+then no copy to report: the test asserts the property, and descendants read it directly.
+
 ##### Excluding from a test
 
 A test can make the same decision from the outside, for a property the model has no business
