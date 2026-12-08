@@ -61,6 +61,35 @@ private struct AuditLog {
     }
 }
 
+@Model private struct AuditOriginChild {
+    var fromActivate = 0
+    var fromActivateTask = 0
+    var fromActivateTaskOther = 0
+
+    func onActivate() {
+        fromActivate = 1
+        node.task {
+            fromActivateTask = 1
+            fromActivateTaskOther = 1
+        }
+    }
+}
+
+@Model private struct AuditOriginParent {
+    var fromActivate = 0
+    var tick = 0
+    var fromTest = 0
+    var child: AuditOriginChild?
+    var trigger = 0
+
+    func onActivate() {
+        fromActivate = 1
+        node.forEach(Observed(initial: false) { trigger }) { _ in
+            tick += 1
+        }
+    }
+}
+
 @Model private struct AuditEqualModel {
     var flag = false
     var other = 0
@@ -135,6 +164,62 @@ struct ExhaustivityAuditTests {
         #expect(epoch("beforeFirstAssert") == "pre_assert")
         #expect(epoch("afterFirstAssert") == "test")
         #expect(log.findings("AuditEpochModel", property: "fromActivateTask").isEmpty)
+    }
+
+    @Test func recordsActivationOrigin() async {
+        let log = AuditLog()
+        defer { log.remove() }
+        let model = log.anchor(AuditOriginParent())
+        await settle()
+
+        // An observer started in the root's activation keeps its origin after the first
+        // assertion, though its epoch is then `test`.
+        model.trigger = 1
+        await expect { model.trigger == 1 && model.tick == 1 }
+        model.trigger = 2
+        model.fromTest = 1
+        await expect { model.trigger == 2 && model.fromTest == 1 }
+
+        // A model the test adds is activated in the test's own task; its activation and the
+        // tasks it starts are attributed to it.
+        model.child = AuditOriginChild()
+        await settle { model.child?.fromActivateTask == 1 }
+
+        func line(_ model: String, _ property: String) -> [String: Any] {
+            log.findings(model, property: property).first ?? [:]
+        }
+        let rootActivate = line("AuditOriginParent", "fromActivate")
+        #expect(rootActivate["origin"] as? String == "root_activation")
+        #expect(rootActivate["activated"] as? String == "AuditOriginParent")
+        #expect(rootActivate["epoch"] as? String == "activation")
+
+        let tick = line("AuditOriginParent", "tick")
+        #expect(tick["origin"] as? String == "root_activation")
+        #expect(tick["epoch"] as? String == "test")
+
+        let fromTest = line("AuditOriginParent", "fromTest")
+        #expect(fromTest.isEmpty)
+        let trigger = log.findings("AuditOriginParent", property: "trigger")
+        #expect(trigger.isEmpty)
+
+        let childActivate = line("AuditOriginChild", "fromActivate")
+        #expect(childActivate["origin"] as? String == "added_activation")
+        #expect(childActivate["activated"] as? String == "AuditOriginChild")
+        #expect(childActivate["epoch"] as? String == "test")
+        #expect(line("AuditOriginChild", "fromActivateTaskOther")["origin"] as? String == "added_activation")
+    }
+
+    @Test func testWritesHaveNoOrigin() async {
+        let log = AuditLog()
+        defer { log.remove() }
+        let model = log.anchor(AuditOffModel())
+        model.shown = 1
+        model.hidden = 1
+        await expect { model.shown == 1 }
+
+        let hidden = log.findings("AuditOffModel", property: "hidden").first ?? [:]
+        #expect(hidden["origin"] is NSNull)
+        #expect(hidden["activated"] is NSNull)
     }
 
     @Test func recordsEqualValueAndDepth() async {

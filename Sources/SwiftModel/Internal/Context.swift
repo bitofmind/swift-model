@@ -437,7 +437,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 pendingActivation = nil
                 return p
             }
-            pending?()
+            if let pending {
+                ExhaustivityAudit.activating(typeDescription, pending)
+            }
         }
 
         for child in lock(allChildren) {
