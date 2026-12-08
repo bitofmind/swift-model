@@ -275,6 +275,70 @@ struct ModelExcludedSuiteLevelTests {
     }
 }
 
+extension ModelExcludedSuiteLevelTests {
+    @Test func withModelTestingInheritsSuiteExclusions() async {
+        await withModelTesting {
+            let model = ExclTestSideModel().withAnchor()
+            model.noisy = 3
+            model.shown = 1
+            await expect(model.shown == 1)
+        }
+    }
+
+    @Test func withModelTestingIncludingOverridesSuiteExcluding() async {
+        await withKnownIssue {
+            await withModelTesting(including: [\ExclTestSideModel.noisy]) {
+                let model = ExclTestSideModel().withAnchor()
+                model.noisy = 3
+                model.shown = 1
+                await expect(model.shown == 1)
+            }
+        }
+    }
+}
+
+struct ModelExcludedWithModelTestingTests {
+    @Test func excludingHidesAProperty() async {
+        await withModelTesting(excluding: [\ExclTestSideModel.noisy]) {
+            let model = ExclTestSideModel().withAnchor()
+            model.noisy = 3
+            model.shown = 1
+            await expect(model.shown == 1)
+        }
+    }
+
+    @Test func excludingWithAModifier() async {
+        await withModelTesting(.full, excluding: [\ExclTestSideModel.noisy, \EnvironmentKeys.exclShown]) {
+            let model = ExclTestSideModel().withAnchor()
+            model.noisy = 3
+            model.shown = 1
+            await expect(model.shown == 1)
+        }
+    }
+
+    @Test func includingOverridesTheAttribute() async {
+        await withKnownIssue {
+            await withModelTesting(including: [\ExclTestSideModel.bookkeeping]) {
+                let model = ExclTestSideModel().withAnchor()
+                model.bookkeeping = 1
+                model.shown = 1
+                await expect(model.shown == 1)
+            }
+        }
+    }
+
+    @Test func withoutExclusionsReportsTheWrite() async {
+        await withKnownIssue {
+            await withModelTesting {
+                let model = ExclTestSideModel().withAnchor()
+                model.noisy = 3
+                model.shown = 1
+                await expect(model.shown == 1)
+            }
+        }
+    }
+}
+
 @Suite(.modelTesting)
 struct ModelExcludedTestLevelTests {
     @Test(.modelTesting(excluding: \ExclTestSideModel.noisy))
@@ -443,6 +507,21 @@ struct ModelExcludedAuditTests {
     }
 }
 
+@Model struct PrivateUndoModel {
+    var items: [String] = []
+    private var secret = 0
+    @ModelExcluded(.undo) private var privateDraft = ""
+
+    var secretValue: Int { secret }
+    var privateDraftValue: String { privateDraft }
+    func setSecret(_ value: Int) { secret = value }
+    func setPrivateDraft(_ value: String) { privateDraft = value }
+
+    func onActivate() {
+        node.trackUndo()
+    }
+}
+
 @Suite(.modelTesting(exhaustivity: .off))
 struct ModelExcludedUndoTests {
     @Test func excludedPropertiesAreNotRecorded() async {
@@ -478,6 +557,26 @@ struct ModelExcludedUndoTests {
         model.untracked = 3
         await expect(model.untracked == 3)
         #expect(stack.canUndo)
+    }
+
+    @Test func privatePropertiesAreRecorded() async {
+        let stack = ModelUndoStack()
+        let model = PrivateUndoModel().withAnchor { $0.undoSystem.backend = stack }
+
+        model.setSecret(7)
+        await expect(model.secretValue == 7)
+        #expect(stack.canUndo)
+        stack.undo()
+        await expect(model.secretValue == 0)
+    }
+
+    @Test func privateExcludedPropertiesAreNotRecorded() async {
+        let stack = ModelUndoStack()
+        let model = PrivateUndoModel().withAnchor { $0.undoSystem.backend = stack }
+
+        model.setPrivateDraft("typing")
+        await expect(model.privateDraftValue == "typing")
+        #expect(!stack.canUndo)
     }
 
     @Test func explicitOnlyListWinsOverTheAttribute() async {

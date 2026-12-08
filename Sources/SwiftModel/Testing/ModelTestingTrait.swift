@@ -433,10 +433,18 @@ private func _withExclusions(
 ///     an absolute preset (`.off`, `.full`, `.state`) to override the inherited value, or
 ///     a relative modifier (`.removing(.events)`) to compose with it.
 ///   - dependencies: A closure to override dependencies for all models anchored in this scope.
+///   - excluding: Properties and storage keys whose unasserted writes are not reported in
+///     this scope, as for `.modelTesting(excluding:)`.
+///   - including: Properties and storage keys that are reported in this scope even though
+///     an enclosing scope or `@ModelExcluded` excludes them.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model to the scope.
+///
+/// Exclusions stack like the trait's: the innermost scope that names a property wins.
 public func withModelTesting(
     exhaustivity: Exhaustivity = .inherited,
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
+    excluding: [AnyKeyPath & Sendable] = [],
+    including: [AnyKeyPath & Sendable] = [],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
@@ -446,6 +454,8 @@ public func withModelTesting(
     try await _withModelTestingImpl(
         modifier: exhaustivity,
         dependencies: dependencies,
+        excluding: excluding,
+        including: including,
         fileID: fileID, filePath: filePath, line: line, column: column,
         body
     )
@@ -472,10 +482,16 @@ public func withModelTesting(
 /// - Parameters:
 ///   − modifier: Applied on top of the enclosing scope's exhaustivity.
 ///   - dependencies: A closure to override dependencies for all models anchored in this scope.
+///   - excluding: Properties and storage keys whose unasserted writes are not reported in
+///     this scope.
+///   - including: Properties and storage keys that are reported in this scope even though
+///     an enclosing scope or `@ModelExcluded` excludes them.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model.
 public func withModelTesting(
     _ modifier: Exhaustivity,
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
+    excluding: [AnyKeyPath & Sendable] = [],
+    including: [AnyKeyPath & Sendable] = [],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
@@ -485,6 +501,8 @@ public func withModelTesting(
     try await _withModelTestingImpl(
         modifier: modifier,
         dependencies: dependencies,
+        excluding: excluding,
+        including: including,
         fileID: fileID, filePath: filePath, line: line, column: column,
         body
     )
@@ -493,6 +511,8 @@ public func withModelTesting(
 private func _withModelTestingImpl(
     modifier: Exhaustivity,
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
+    excluding: [AnyKeyPath & Sendable],
+    including: [AnyKeyPath & Sendable],
     fileID: StaticString,
     filePath: StaticString,
     line: UInt,
@@ -527,9 +547,16 @@ private func _withModelTestingImpl(
             Omit the exhaustivity argument to inherit instead.)
             """
     }()
+    // Exclusions stack on the enclosing scope's, as nested traits do: the innermost scope
+    // that names a property wins.
+    var exclusionLayers = _ModelTestingLocals.scope?.exclusionLayers ?? []
+    if !excluding.isEmpty || !including.isEmpty {
+        exclusionLayers.append(ExclusionLayer(excluding: excluding, including: including))
+    }
     let pending = _PendingModelTestScope(
         exhaustivity: resolvedExhaustivity,
         dependencies: mergedDependencies,
+        exclusionLayers: exclusionLayers,
         exhaustionNote: exhaustionNote
     )
     let execBox = _makeTestExecutorBox()

@@ -196,12 +196,11 @@ private struct InstallUndoVisitor<M: Model>: ModelVisitor {
         installPropertyUndoUnchecked(statePath: typedPath, context: context, backend: backend, modelContext: modelContext, useInitialCopy: useInitialCopy)
     }
 
-    // Properties declared with an access level (`private`) have never been registered for undo
-    // (this method used to fall through to the visitor protocol's no-op default); that is kept.
-    // A property marked `@ModelExcluded(.undo)` is skipped unless `trackUndo(\.x)` names it
-    // explicitly: an explicit "only these" list is the stronger statement.
+    // Private properties are recorded like any other: privacy is about what a test asserts on,
+    // not about what the user can undo. A property marked `@ModelExcluded(.undo)` is skipped
+    // unless `trackUndo(\.x)` names it explicitly: an explicit "only these" list is the
+    // stronger statement.
     mutating func _visitModelStatePath<N: Model, T>(_ statePath: WritableKeyPath<N._ModelState, T>, forState: N.Type, visibility: PropertyVisibility) {
-        guard !visibility.isPrivate else { return }
         guard only != nil || !visibility.exclusions.contains(.undo) else { return }
         _visitModelStatePath(statePath, forState: forState)
     }

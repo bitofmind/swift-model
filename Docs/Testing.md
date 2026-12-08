@@ -197,12 +197,16 @@ struct EditorTests {
 }
 ```
 
+An inline `withModelTesting` scope takes them too, as arrays:
+`withModelTesting(excluding: [\EditorModel.playhead]) { ... }`.
+
 `\SomeModel.property` names that property on every instance of that model type;
 `\EnvironmentKeys.x`, `\LocalKeys.x` and `\PreferenceKeys.x` name that storage key on every
 model. Key paths of different models can be mixed in one list. These overrides only affect
 exhaustivity; undo and `observeModifications()` are not a test's business.
 
 The innermost scope that names a property wins: a block over the test over the suite.
+A `withModelTesting` scope counts as a block, and inherits the lists of the scopes around it.
 `including:` overrides an outer `excluding:` as well as `@ModelExcluded` and a key's
 `excluded:`; within one scope, `including:` beats `excluding:`. Nested traits stack the same
 way exhaustivity does, so a test trait adds to its suite's lists instead of replacing them.
