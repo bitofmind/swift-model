@@ -46,6 +46,22 @@ enum ExhaustivityAudit {
         case teardown
     }
 
+    /// Which model's activation caused a write: the model whose `onActivate()` (or a task or
+    /// observer started there) was running when the write happened. Nil for a write the test
+    /// itself made.
+    struct Origin: Sendable {
+        enum Kind: String, Sendable {
+            /// The activation that anchoring the test's root model set off, including the
+            /// models it activated and models activated by tasks it started.
+            case root = "root_activation"
+            /// A model activated later, because the test added it to the hierarchy.
+            case added = "added_activation"
+        }
+        var kind: Kind
+        /// The type of the model being activated.
+        var model: String
+    }
+
     enum Site: String, Sendable {
         case afterExpect = "after_expect"
         case endOfTest = "end_of_test"
@@ -68,6 +84,10 @@ enum ExhaustivityAudit {
     /// starts (a task inherits task-locals), which is how their writes are told apart.
     @TaskLocal static var inActivation = false
 
+    /// The activation running in this task, or in the task that started it (see `Origin`).
+    /// Only set while an audit is on.
+    @TaskLocal static var activationOrigin: Origin?
+
     /// The running test, set by the `.modelTesting` trait.
     @TaskLocal static var currentTest: TestInfo?
 
@@ -77,6 +97,7 @@ enum ExhaustivityAudit {
     /// The shadow recorder for a new `TestAccess`, or nil (the usual case) when the audit is off.
     static func makeShadow() -> Shadow? {
         guard let configuration = testConfiguration ?? environmentConfiguration else { return nil }
+        if testConfiguration != nil { testShadowCreated.setValue(true) }
         return Shadow(configuration: configuration, test: currentTest ?? .unknown)
     }
 
@@ -84,6 +105,22 @@ enum ExhaustivityAudit {
     static func duringActivation<T>(_ shadow: Shadow?, _ body: () -> T) -> T {
         guard shadow != nil else { return body() }
         return $inActivation.withValue(true, operation: body)
+    }
+
+    /// Set once a test turns the audit on with `testConfiguration`; never cleared.
+    private static let testShadowCreated = LockedValue(false)
+
+    /// Whether an audit may be recording in this process. Checked once per model activation:
+    /// a run without the audit pays a lock read and nothing else.
+    static var mayBeActive: Bool { environmentConfiguration != nil || testShadowCreated.value }
+
+    /// Runs a model's own activation (`modelType`'s `onActivate()` and the setup around it),
+    /// marked with its `Origin` when an audit may be on. Tasks and observers started inside
+    /// inherit the mark, so their writes are attributed to this activation too.
+    static func activating<T>(_ modelType: @autoclosure () -> String, _ body: () -> T) -> T {
+        guard mayBeActive else { return body() }
+        let origin = Origin(kind: inActivation ? .root : .added, model: modelType())
+        return $activationOrigin.withValue(origin, operation: body)
     }
 
     static func summarize(_ text: String, limit: Int = 160) -> String {
@@ -156,6 +193,8 @@ enum ExhaustivityAudit {
             var info: ContextInfo
             var isDependency: Bool
             var epoch: Epoch
+            /// The activation that caused this write; nil when the test made it.
+            var origin: Origin? = ExhaustivityAudit.activationOrigin
             /// The value before this write; nil when unknown (storage paths).
             var from: Any?
             var to: Any
@@ -240,6 +279,7 @@ enum ExhaustivityAudit {
                     // A transaction is one write; a full queue keeps its baseline and its latest write.
                     entry.from = last.from
                     entry.epoch = last.epoch
+                    entry.origin = last.origin
                     queue[queue.count - 1] = entry
                 } else {
                     entry.from = last.to
@@ -345,11 +385,11 @@ enum ExhaustivityAudit {
                 category: entry.category, model: entry.model, property: entry.property, chain: entry.info.chain,
                 depth: entry.info.depth, isDependency: entry.isDependency, site: site,
                 configured: site != .settleDiscard && exhaustivity.contains(entry.area),
-                epoch: entry.epoch, equal: equal, change: change, excluded: entry.excluded
+                epoch: entry.epoch, origin: entry.origin, equal: equal, change: change, excluded: entry.excluded
             )
         }
 
-        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, equal: Bool, change: String, excluded: ExhaustivityExclusionSource? = nil) {
+        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, origin: Origin? = nil, equal: Bool, change: String, excluded: ExhaustivityExclusionSource? = nil) {
             ExhaustivityAudit.write([
                 "test": test.id,
                 "suite": test.suite,
@@ -362,6 +402,8 @@ enum ExhaustivityAudit {
                 "site": site.rawValue,
                 "configured": configured,
                 "epoch": epoch.rawValue,
+                "origin": origin?.kind.rawValue ?? NSNull(),
+                "activated": origin?.model ?? NSNull(),
                 "equal": equal,
                 "excluded": excluded?.rawValue ?? NSNull(),
                 "change": ExhaustivityAudit.summarize(change)
@@ -421,7 +463,7 @@ extension TestAccess {
                 category: "event", model: event.context.typeDescription, property: String(describing: type(of: event.event)),
                 chain: info.chain, depth: info.depth, isDependency: false, site: site,
                 configured: site != .settleDiscard && exhaustivity.contains(.events),
-                epoch: event.auditEpoch ?? .test, equal: false, change: ExhaustivityAudit.dump(event.event)
+                epoch: event.auditEpoch ?? .test, origin: event.auditOrigin, equal: false, change: ExhaustivityAudit.dump(event.event)
             )
         }
     }

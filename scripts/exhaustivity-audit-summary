@@ -9,7 +9,7 @@ every count; their share of all logged findings is reported separately, by mecha
 
 Reads the JSON lines written under SWIFT_MODEL_EXHAUSTIVITY_LOG=<path> (see
 Docs/Testing.md) and prints how many tests have findings and how the findings
-split by category, site, epoch and depth, plus the properties that account for
+split by category, site, epoch, origin (which activation caused a write, if any) and depth, plus the properties that account for
 most of them. Standard library only; the output is stable for the same input.
 """
 import argparse
@@ -49,6 +49,19 @@ def share(title, counter, total):
     print(f"\n{title}")
     for key, count in sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0]))):
         print(f"  {str(key):<28}{count:>8}  {pct(count, total)}")
+
+
+def crosstab(title, records, key, total):
+    """Rows by `key`; columns: findings a settle dropped unchecked, and findings that reach a
+    check (after an expect, or at the end of the test), which are what a strict test fails on."""
+    rows = defaultdict(Counter)
+    for r in records:
+        rows[key(r)]["dropped" if r.get("site") == "settle_discard" else "checked"] += 1
+    print(f"\n{title}")
+    print(f"  {'':<22}{'settle dropped':>18}{'reaches a check':>20}")
+    for name, c in sorted(rows.items(), key=lambda kv: (-sum(kv[1].values()), kv[0])):
+        dropped, checked = c["dropped"], c["checked"]
+        print(f"  {name:<22}{dropped:>9} {pct(dropped, total):>7}{checked:>11} {pct(checked, total):>7}")
 
 
 def depth_bucket(depth):
@@ -105,6 +118,17 @@ def main():
     share("By category", Counter(r.get("category", "?") for r in records), total)
     share("By site", Counter(r.get("site", "?") for r in records), total)
     share("By epoch", Counter(r.get("epoch", "?") for r in records), total)
+    # Logs written before origins were recorded have no "origin" key at all ("unknown"); a
+    # null origin means the test itself made the write.
+    origin = lambda r: (r.get("origin") or "test_action") if "origin" in r else "unknown"
+    share("By origin", Counter(origin(r) for r in records), total)
+    crosstab("Origin x site", records, origin, total)
+    crosstab("Epoch x site", records, lambda r: r.get("epoch", "?"), total)
+    added = Counter(r.get("activated", "?") for r in records if r.get("origin") == "added_activation")
+    if added:
+        print(f"\nTop {args.top} models activated mid-test, by findings their activation caused")
+        for key, count in sorted(added.items(), key=lambda kv: (-kv[1], kv[0]))[: args.top]:
+            print(f"  {count:>8}  {pct(count, total)}  {key}")
     share("By depth", Counter(depth_bucket(int(r.get("depth", 0))) for r in records), total)
     dependency = sum(1 for r in records if r.get("dependency"))
     equal = sum(1 for r in records if r.get("equal"))

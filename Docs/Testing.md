@@ -239,7 +239,7 @@ collected in one place. A finding has the fields `test`, `suite`, `category` (`s
 `event`, `probe`, `local`, `environment` or `preference`), `model`, `property`, `path`,
 `depth` (from the anchored root), `dependency`, `site` (`after_expect`, `end_of_test` or
 `settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
-real failure already), `epoch`, `equal` (the final value equals the baseline), `excluded` (what kept the write out of exhaustivity, so no test reports it:
+real failure already), `epoch`, `origin`, `activated`, `equal` (the final value equals the baseline), `excluded` (what kept the write out of exhaustivity, so no test reports it:
 `attribute` for `@ModelExcluded`, `storage` for a key's `excluded:`, `test` for a test-side
 `excluding:`; `null` for a reportable write) and `change`.
 
@@ -248,13 +248,24 @@ real failure already), `epoch`, `equal` (the final value equals the baseline), `
 `pre_assert` (after activation, before the first `expect` or `settle`), `test` (after that)
 or `teardown` (the harness tearing the models down at the end).
 
+`origin` says which activation caused the write, whatever the epoch: `root_activation` (the
+activation that anchoring the test's root set off, including the models it activated and
+anything started from it), `added_activation` (a model the test added later, such as a child
+appended to a collection, with its `onActivate()` and the tasks and observers started there),
+or `null` when the test made the write itself. `activated` names the model whose
+`onActivate()` was running. A task started in activation keeps its origin for as long as it
+runs, so a clock or heartbeat observer started in `onActivate()` shows up as
+`root_activation` in the `test` epoch.
+
 ```bash
 SWIFT_MODEL_EXHAUSTIVITY_LOG=/tmp/audit.jsonl scripts/test
 scripts/exhaustivity-audit-summary /tmp/audit.jsonl
 ```
 
 The summary prints the tests with findings, their distribution, the shares by category,
-site, epoch and depth, the equal-value share, the most frequent properties, and how many
+site, epoch, origin and depth, the split of each origin and epoch into findings a `settle()`
+dropped and findings that reach a check, the models activated mid-test whose activation
+causes the most findings, the equal-value share, the most frequent properties, and how many
 findings remain if each suite's top 1, 3, 5 or 10 properties are ignored. Findings with an
 `excluded` mechanism are left out of all of these; the summary reports their count
 separately, by mechanism, so the effect of the exclusions stays measurable.

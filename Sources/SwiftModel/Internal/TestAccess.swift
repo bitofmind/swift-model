@@ -485,6 +485,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         var context: AnyContext
         /// The phase the event was sent in; only recorded under the exhaustivity audit.
         var auditEpoch: ExhaustivityAudit.Epoch?
+        /// The activation the event was sent from; only recorded under the exhaustivity audit.
+        var auditOrigin: ExhaustivityAudit.Origin?
     }
 
     /// The deadline scheduler backing every `expect` / `settle` wait.
@@ -1233,7 +1235,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     override func didSend<M: Model, Event>(event: Event, from context: Context<M>) {
         lock {
-            events.append(.init(event: event, context: context, auditEpoch: auditShadow?.currentEpochValue()))
+            events.append(.init(event: event, context: context, auditEpoch: auditShadow?.currentEpochValue(), auditOrigin: auditShadow == nil ? nil : ExhaustivityAudit.activationOrigin))
         }
         // Notify any active wait: event arrival counts as activity (a predicate
         // waiting on `model.didSend(...)` can now re-evaluate).
