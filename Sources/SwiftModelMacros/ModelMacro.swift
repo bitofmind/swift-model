@@ -233,6 +233,18 @@ extension ModelMacro: MemberMacro {
             )
         }
 
+        // `@Provides` properties register themselves as providers of computed environment keys.
+        let provideCalls = ProvidesMacro.provideCalls(for: declaration, in: context)
+        if !provideCalls.isEmpty {
+            result.append(
+            """
+            public nonisolated static func _provideValues(to providers: inout _ModelProviders<Self>) {
+                \(raw: provideCalls.joined(separator: "\n"))
+            }
+            """
+            )
+        }
+
         result.append(
         """
         public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {

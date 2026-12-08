@@ -310,6 +310,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         assert(reference.hasState || M._ModelState.self == _EmptyModelState.self,
                "Context<\(M.self)>.init: Reference has no state after withContextAdded")
         referenceGeneration = reference.setContext(self)
+        // Before activation, so a child's first read of a computed environment key (in its
+        // own onActivate at the earliest) already finds this model's providers.
+        installProviders()
 
         // Capture localModel (has correct `let` values) for use during onActivate().
         // Transition to .reference source so node._context is non-nil inside onActivate().

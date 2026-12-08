@@ -14,6 +14,7 @@ struct SwiftModelMacroPlugin: CompilerPlugin {
         ModelRefMacro.self,
         MemoizedMacro.self,
         ModelExcludedMacro.self,
+        ProvidesMacro.self,
     ]
 }
 

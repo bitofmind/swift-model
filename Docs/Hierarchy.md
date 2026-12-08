@@ -89,6 +89,23 @@ let loggedIn = childModel.node.environment.isLoggedIn   // inherited
 node.removeEnvironment(\.isLoggedIn)                    // drop a local override
 ```
 
+**Computed environment — derived from a model's properties.** When a value in the environment is really a property of some ancestor (the editor's zoom, the selection), don't copy it in with an observer. Declare a `ComputedEnvironment` key and mark the property with `@Provides`:
+
+```swift
+extension EnvironmentKeys {
+    var widthPerTime: ComputedEnvironment<Double> { .init(defaultValue: 1) }
+}
+
+@Model struct EditorModel {
+    @Provides(\.widthPerTime) var widthPerTime = 10.0
+    @Provides(\.fieldDuration) var fieldDuration: Double { fieldEnd - fieldStart }  // computed works too
+}
+
+let x = itemModel.node.environment.widthPerTime   // evaluates the editor's widthPerTime
+```
+
+A read evaluates the property on the nearest model (the reader itself, or an ancestor) that provides the key, or returns the default when none does. Nothing is stored, so the value is never stale: it changes in the same write as the property, observers depend on the property directly, and a test asserts only the property, never a copy. A computed key can't be set through `node.environment`; to give a subtree its own value, provide the key again further down, and the nearest provider wins. `@Provides` works on stored and computed instance properties, including `private` ones, and the property's type must match the key's.
+
 **Preferences — bottom-up.** A preference descriptor carries a `reduce` closure that folds each node's contribution together. Any ancestor reads the aggregate of its whole subtree (self + descendants).
 
 ```swift
