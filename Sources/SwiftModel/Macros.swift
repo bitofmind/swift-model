@@ -179,3 +179,39 @@ public macro ModelDependency() = #externalMacro(module: "SwiftModelMacros", type
 /// that has no `DependencyKey` conformance of its own.
 @attached(accessor, names: named(get))
 public macro ModelDependency<V>(_ keyPath: KeyPath<DependencyValues, V>) = #externalMacro(module: "SwiftModelMacros", type: "ModelDependencyMacro")
+
+/// Excludes a stored property of a `@Model` from framework systems that would otherwise
+/// treat every change to it as significant.
+///
+/// ```swift
+/// @Model struct Player {
+///     var position = 0
+///     @ModelExcluded var scenarioLog: [String] = []                  // every system
+///     @ModelExcluded(.exhaustivity) var generation = 0               // tests only
+///     @ModelExcluded(.undo, .modifications) var scrollOffset = 0.0   // these two
+/// }
+/// ```
+///
+/// - A bare `@ModelExcluded` excludes the property from **every** system, **including
+///   systems added in later releases**. Name the systems (`.exhaustivity`, `.undo`,
+///   `.modifications`) to opt out of only those.
+/// - `.exhaustivity`: an unasserted write is never reported by an exhaustion check, at any
+///   exhaustivity, including `.transitions`. `expect { model.scenarioLog.count == 2 }` still
+///   works. The exhaustivity audit (`SWIFT_MODEL_EXHAUSTIVITY=audit`) still logs the write,
+///   marked `"excluded": "attribute"`.
+/// - `.undo`: `trackUndo()` does not record the property.
+/// - `.modifications`: `observeModifications()` does not fire for it.
+///
+/// Observation (SwiftUI, `Observed`, `onChange`) and `memoize` are never affected. A test can
+/// override the exhaustivity decision with `excluding:` / `including:` (see the Testing guide).
+///
+/// Use it for values a test can't or shouldn't predict and that no user-visible behaviour
+/// depends on: logs, counters, timestamps, caches. Don't use it to silence a real
+/// consequence of an action. See the Testing guide.
+///
+/// Only valid on a stored `var` of a `@Model` struct; not with `@ModelRef` or
+/// `@ModelDependency`. It has no effect on a model- or container-typed property (their
+/// children are always tracked). On a `private` property it only warns, as private
+/// properties are already exempt from exhaustivity.
+@attached(peer)
+public macro ModelExcluded(_ exclusions: ModelExclusion...) = #externalMacro(module: "SwiftModelMacros", type: "ModelExcludedMacro")

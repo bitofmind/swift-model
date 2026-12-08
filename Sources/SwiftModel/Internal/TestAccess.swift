@@ -240,6 +240,13 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // Built lazily on first `didModify` for each model type by traversing one instance;
     // since visibility is type-level, the result is the same for all instances of the type.
     var privatePathsByType: [ObjectIdentifier: Set<AnyKeyPath>] = [:]
+    // Same, for properties marked `@ModelExcluded` with `.exhaustivity`. Filled by the same traversal.
+    var excludedPathsByType: [ObjectIdentifier: Set<AnyKeyPath>] = [:]
+
+    /// Test-side `excluding:` / `including:` overrides, outermost scope first. Guarded by `lock`.
+    /// Set before activation (writes during `onActivate` honour them) and changed by
+    /// `withExhaustivity(excluding:including:)` blocks.
+    var exclusionLayers: [ExclusionLayer] = []
 
     // MARK: - Wait state machine (reactive expect/settle)
     //
@@ -488,7 +495,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// polluting — the shared one.
     let tickScheduler: GlobalTickScheduler
 
-    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared) {
+    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = []) {
+        self.exclusionLayers = exclusionLayers
         auditShadow = ExhaustivityAudit.makeShadow()
         expectedState = model.frozenCopy
         lastState = model.frozenCopy
@@ -946,6 +954,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // #function in the LocalKeys/EnvironmentKeys/PreferenceKeys declaration (e.g. "isDarkMode").
         // Fall back to propertyName(from:path:) for regular @Model properties.
         let storageName = threadLocals.storageName
+        // Which storage key this is, and what it declares with `excluded:`.
+        let storageExclusion = threadLocals.storageExclusion
         // Capture the transaction ID so the post-lock closure can coalesce multiple writes
         // to the same path within a single transaction into one valueUpdates entry.
         // Zero means outside any transaction — never coalesce.
@@ -1006,11 +1016,14 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                 } else {
                     value = frozenCopy(context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: path])
                 }
+                let excludedBy = self.storageExclusionSource(storageExclusion)
                 self.lock {
                     guard self.claimWrite(key, seqNum: mySeqNum, context: context) else { return }
                     if let audit = self.auditShadow, let auditInfo {
-                        audit.recordDependency(key: key, area: area, model: String(describing: M.self), property: "\(prefix).\(name ?? "UNKNOWN")", info: auditInfo, value: value as Any)
+                        audit.recordDependency(key: key, area: area, model: String(describing: M.self), property: "\(prefix).\(name ?? "UNKNOWN")", info: auditInfo, excluded: excludedBy, value: value as Any)
                     }
+                    // `excluded:` on the key, or a test-side `excluding:`: never reported.
+                    if excludedBy != nil { return }
                     let update = ValueUpdate(
                         apply: { _ in },  // dependency storage not in Root snapshot
                         debugInfo: { "\(String(describing: M.self)).\(prefix).\(name ?? "UNKNOWN") == \(String(customDumping: value))" },
@@ -1036,6 +1049,16 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // models always produce empty fullPaths and are handled by the early return above).
             guard let mStatePath else { return }
             let isPrivate = self.isPrivatePath(mStatePath, in: context._modelSeed)
+            // `@ModelExcluded(.exhaustivity)`, a storage key's `excluded:` or a test-side
+            // `excluding:` (which an `including:` can undo): never reported, still audited.
+            let excludedBy: ExhaustivityExclusionSource?
+            if isPrivate {
+                excludedBy = nil
+            } else if area == .state {
+                excludedBy = self.stateExclusionSource(statePath: path, mStatePath: mStatePath, context: context)
+            } else {
+                excludedBy = self.storageExclusionSource(storageExclusion)
+            }
 
             let name = storageName ?? propertyName(from: context._modelSeed, path: mStatePath)
             let prefix: String? = area == .preference ? "preference" : area == .local ? "local" : area == .environment ? "environment" : nil
@@ -1055,7 +1078,19 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     // false failures. We still update lastState so the settlement check
                     // (isEqualIncludingIds) works correctly when a test reads a private
                     // property via @testable import.
-                    if isPrivate {
+                    if let excludedBy, let audit = self.auditShadow, let auditInfo {
+                        // Never reported, but the audit still sees the write (flagged with what
+                        // excluded it) so the effect of an exclusion stays measurable.
+                        let isStoragePath = area == .local || area == .environment || area == .preference
+                        audit.recordWrite(
+                            path: fullPath, area: area, model: String(describing: M.self),
+                            property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
+                            info: auditInfo, excluded: excludedBy,
+                            original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                            value: value as Any, transactionID: capturedTxID
+                        )
+                    }
+                    if isPrivate || excludedBy != nil {
                         // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
                         // write ABI calls the getter first (synthesized _modify). Skip the write —
                         // the value lives in contextStorage, not in the _ModelState snapshot.
@@ -2120,10 +2155,42 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     ///
     /// Must be called OUTSIDE `self.lock` because it acquires `self.lock` internally.
     func isPrivatePath<M: Model, Value>(_ path: WritableKeyPath<M, Value>, in model: M) -> Bool {
+        classifyPaths(of: model).private.contains(path)
+    }
+
+    /// Why a write to the `@Model` property at `statePath` is kept out of exhaustivity, or `nil`
+    /// when it is reportable. A test-side layer (innermost first) that names the property
+    /// decides; otherwise `@ModelExcluded(.exhaustivity)` does.
+    ///
+    /// Must be called OUTSIDE `self.lock`: it takes it, and may read the live model once per
+    /// model type to map a test-side key path to its backing path.
+    func stateExclusionSource<M: Model, Value>(statePath: WritableKeyPath<M._ModelState, Value>, mStatePath: WritableKeyPath<M, Value>, context: Context<M>) -> ExhaustivityExclusionSource? {
+        let layers = lock { exclusionLayers }
+        for layer in layers.reversed() {
+            if let verdict = layer.verdict(forStatePath: statePath, in: context) {
+                return verdict ? .test : nil
+            }
+        }
+        return classifyPaths(of: context._modelSeed).excluded.contains(mStatePath) ? .attribute : nil
+    }
+
+    /// Same as `stateExclusionSource`, for a context/preference storage key.
+    func storageExclusionSource(_ storage: StorageExclusion?) -> ExhaustivityExclusionSource? {
+        guard let storage else { return nil }
+        let layers = lock { exclusionLayers }
+        for layer in layers.reversed() {
+            if let verdict = layer.verdict(forStorage: storage.key) {
+                return verdict ? .test : nil
+            }
+        }
+        return storage.excluded.contains(.exhaustivity) ? .storage : nil
+    }
+
+    private func classifyPaths<M: Model>(of model: M) -> (private: Set<AnyKeyPath>, excluded: Set<AnyKeyPath>) {
         let typeKey = ObjectIdentifier(M.self)
         return lock {
             if let cached = privatePathsByType[typeKey] {
-                return cached.contains(path)
+                return (cached, excludedPathsByType[typeKey] ?? [])
             }
             // Build the set of private paths for M by traversing one instance.
             // `visit(with:includeSelf:false)` calls the macro-generated `visit(with:)`
@@ -2131,9 +2198,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // each private property. Our collector intercepts those calls.
             var collector = LocalPrivatePathsCollector<M>()
             model.visit(with: &collector, includeSelf: false)
-            let paths = collector.privatePaths
-            privatePathsByType[typeKey] = paths
-            return paths.contains(path)
+            privatePathsByType[typeKey] = collector.privatePaths
+            excludedPathsByType[typeKey] = collector.excludedPaths
+            return (collector.privatePaths, collector.excludedPaths)
         }
     }
 
@@ -2251,10 +2318,13 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 /// container-typed properties are skipped (their child hierarchies are still tracked).
 private struct LocalPrivatePathsCollector<State: Model>: ModelVisitor {
     var privatePaths: Set<AnyKeyPath> = []
+    var excludedPaths: Set<AnyKeyPath> = []
 
     mutating func visit<T>(path: WritableKeyPath<State, T>, visibility: PropertyVisibility) {
-        if visibility == .private {
+        if visibility.isPrivate {
             privatePaths.insert(path)
+        } else if visibility.exclusions.contains(.exhaustivity) {
+            excludedPaths.insert(path)
         }
     }
 

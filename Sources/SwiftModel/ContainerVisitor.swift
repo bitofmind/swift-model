@@ -1,16 +1,30 @@
 import IssueReporting
 
-/// Whether a `@Model` property's getter is accessible from outside its declaring type.
+/// What the `@Model` macro knows about a stored property beyond its type: whether its getter
+/// is accessible from outside the declaring type, and which framework systems it is
+/// `@ModelExcluded` from.
 ///
-/// The `@Model` macro emits `visitor.visitStatically(at: \._property, visibility: .private)`
-/// for properties declared `private` or `fileprivate`. Visitors can use this information
-/// to apply different behaviour for inaccessible state — for example, `TestAccess` excludes
-/// private properties from exhaustivity tracking because tests cannot observe them.
-public enum PropertyVisibility: Sendable {
-    /// The getter is accessible outside the declaring type (no access restriction, or `private(set)`).
-    case accessible
+/// The `@Model` macro emits `visitor.visitStatically(statePath: \.property, visibility: .private)`
+/// for properties declared `private` or `fileprivate`, and
+/// `visibility: PropertyVisibility(isPrivate: false, exclusions: [.undo])` for a property
+/// marked `@ModelExcluded(.undo)`. Visitors use this to apply different behaviour — for
+/// example `TestAccess` excludes private properties from exhaustivity tracking because tests
+/// cannot observe them.
+public struct PropertyVisibility: Sendable, Hashable {
     /// The getter is `private` or `fileprivate` — inaccessible outside the declaring type/file.
-    case `private`
+    public var isPrivate: Bool
+    /// The systems this property is excluded from with `@ModelExcluded`.
+    public var exclusions: ModelExclusion
+
+    public init(isPrivate: Bool = false, exclusions: ModelExclusion = []) {
+        self.isPrivate = isPrivate
+        self.exclusions = exclusions
+    }
+
+    /// The getter is accessible outside the declaring type (no access restriction, or `private(set)`).
+    public static let accessible = PropertyVisibility()
+    /// The getter is `private` or `fileprivate` — inaccessible outside the declaring type/file.
+    public static let `private` = PropertyVisibility(isPrivate: true)
 }
 
 /// Drives `ModelContainer.visit(with:)` implementations, routing each child to the framework's
@@ -513,7 +527,7 @@ public extension ContainerVisitor where V.State: Model {
 
     mutating func visitExistential<T>(statePath: WritableKeyPath<V.State._ModelState, T>, visibility: PropertyVisibility) {
         if modelVisitor._isModelStateVisitor {
-            modelVisitor._visitModelExistentialStatePath(statePath, forState: V.State.self)
+            modelVisitor._visitModelExistentialStatePath(statePath, forState: V.State.self, visibility: visibility)
         } else {
             modelVisitor.visit(path: V.State._existentialChildPath(statePath))
         }

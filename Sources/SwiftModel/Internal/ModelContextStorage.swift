@@ -77,6 +77,9 @@ public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
     /// Optional equality check. When set, a write that doesn't change the stored value is a no-op
     /// and fires no observation notifications. Nil means always notify (non-Equatable types).
     let isEqual: (@Sendable (Value, Value) -> Bool)?
+    /// The systems this key is excluded from (`excluded:` on ``LocalStorage`` / ``EnvironmentStorage``).
+    /// Not part of the key's identity: it is not hashed or compared.
+    var excluded: ModelExclusion = []
 
     /// Creates a context storage descriptor using the call-site source location as the unique key.
     ///
@@ -276,14 +279,20 @@ public struct LocalStorage<Value: Sendable>: Hashable, Sendable {
     let storage: ContextStorage<Value>
 
     /// Creates a local storage descriptor using the call-site source location as the unique key.
+    ///
+    /// - Parameter excluded: Systems this key is excluded from, e.g. `.exhaustivity` for a
+    ///   counter or log that tests should not have to assert (see ``ModelExclusion``). Every
+    ///   system that observes storage writes honours it: exhaustivity and `observeModifications()`.
+    ///   Undo does not track storage, so `.undo` has no effect here.
     public init(
         defaultValue: Value,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         fileID: StaticString = #fileID,
         line: UInt = #line,
         column: UInt = #column
     ) {
-        storage = ContextStorage(
+        var storage = ContextStorage(
             defaultValue: defaultValue,
             propagation: .local,
             function: function,
@@ -291,6 +300,8 @@ public struct LocalStorage<Value: Sendable>: Hashable, Sendable {
             line: line,
             column: column
         )
+        storage.excluded = excluded
+        self.storage = storage
     }
 }
 
@@ -300,12 +311,13 @@ extension LocalStorage where Value: Equatable {
     /// Writes that do not change the stored value are suppressed — no observation notifications fired.
     public init(
         defaultValue: Value,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         fileID: StaticString = #fileID,
         line: UInt = #line,
         column: UInt = #column
     ) {
-        storage = ContextStorage(
+        var storage = ContextStorage(
             defaultValue: defaultValue,
             propagation: .local,
             function: function,
@@ -313,6 +325,8 @@ extension LocalStorage where Value: Equatable {
             line: line,
             column: column
         )
+        storage.excluded = excluded
+        self.storage = storage
     }
 }
 
@@ -345,14 +359,20 @@ public struct EnvironmentStorage<Value: Sendable>: Hashable, Sendable {
     let storage: ContextStorage<Value>
 
     /// Creates an environment storage descriptor using the call-site source location as the unique key.
+    ///
+    /// - Parameter excluded: Systems this key is excluded from, e.g. `.exhaustivity` for a
+    ///   value tests should not have to assert (see ``ModelExclusion``). Every system that
+    ///   observes storage writes honours it: exhaustivity and `observeModifications()`. Undo
+    ///   does not track storage, so `.undo` has no effect here.
     public init(
         defaultValue: Value,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         fileID: StaticString = #fileID,
         line: UInt = #line,
         column: UInt = #column
     ) {
-        storage = ContextStorage(
+        var storage = ContextStorage(
             defaultValue: defaultValue,
             propagation: .environment,
             function: function,
@@ -360,6 +380,8 @@ public struct EnvironmentStorage<Value: Sendable>: Hashable, Sendable {
             line: line,
             column: column
         )
+        storage.excluded = excluded
+        self.storage = storage
     }
 }
 
@@ -369,12 +391,13 @@ extension EnvironmentStorage where Value: Equatable {
     /// Writes that do not change the stored value are suppressed — no observation notifications fired.
     public init(
         defaultValue: Value,
+        excluded: ModelExclusion = [],
         function: StaticString = #function,
         fileID: StaticString = #fileID,
         line: UInt = #line,
         column: UInt = #column
     ) {
-        storage = ContextStorage(
+        var storage = ContextStorage(
             defaultValue: defaultValue,
             propagation: .environment,
             function: function,
@@ -382,6 +405,8 @@ extension EnvironmentStorage where Value: Equatable {
             line: line,
             column: column
         )
+        storage.excluded = excluded
+        self.storage = storage
     }
 }
 
@@ -454,4 +479,20 @@ extension AnyContext {
             didModifyStorage(storage)
         }
     }
+}
+
+// MARK: - Test-side key-path overrides
+
+/// Lets a test-side `\EnvironmentKeys.x` / `\LocalKeys.x` / `\PreferenceKeys.x` key path name
+/// the storage key it declares, without knowing its value type.
+protocol _StorageKeyDescriptor {
+    var _exclusionKey: AnyHashableSendable { get }
+}
+
+extension LocalStorage: _StorageKeyDescriptor {
+    var _exclusionKey: AnyHashableSendable { storage.key }
+}
+
+extension EnvironmentStorage: _StorageKeyDescriptor {
+    var _exclusionKey: AnyHashableSendable { storage.key }
 }

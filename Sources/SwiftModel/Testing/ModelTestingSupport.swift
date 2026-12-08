@@ -45,6 +45,8 @@ package protocol _AnyModelTestScope: AnyObject, Sendable {
     func cancelAndCleanup()
     func waitForTeardown() async
     var exhaustivity: _ExhaustivityBits { get set }
+    /// Test-side `excluding:` / `including:` overrides in effect, outermost scope first.
+    var exclusionLayers: [ExclusionLayer] { get set }
     /// Monotonic-ns of this test's most recent non-executor progress (model
     /// activity, main/background observation drains — `TestAccess._progressNs`).
     /// Feeds the trait cap's inactivity watchdog; `0` when unknown.
@@ -86,11 +88,25 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
     /// policy or where it came from, which reads as "the enclosing trait didn't apply".
     package let exhaustionNote: String?
 
-    package init(
+    /// Test-side exclusion layers from the enclosing traits, plus this scope's own.
+    package let initialExclusionLayers: [ExclusionLayer]
+
+    package convenience init(
         exhaustivity: _ExhaustivityBits,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
         exhaustionNote: String? = nil
     ) {
+        self.init(exhaustivity: exhaustivity, dependencies: dependencies, exclusionLayers: [], exhaustionNote: exhaustionNote)
+    }
+
+    package init(
+        exhaustivity: _ExhaustivityBits,
+        dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
+        exclusionLayers: [ExclusionLayer],
+        exhaustionNote: String? = nil
+    ) {
+        self.initialExclusionLayers = exclusionLayers
+        self._exclusionLayers = exclusionLayers
         self.initialExhaustivity = exhaustivity
         self._exhaustivity = exhaustivity
         self.dependencies = dependencies
@@ -249,6 +265,15 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
         }}
     }
     private var _exhaustivity: _ExhaustivityBits = .full
+
+    package var exclusionLayers: [ExclusionLayer] {
+        get { lock.withLock { _concrete?.exclusionLayers ?? _exclusionLayers } }
+        set { lock.withLock {
+            _exclusionLayers = newValue
+            _concrete?.exclusionLayers = newValue
+        }}
+    }
+    private var _exclusionLayers: [ExclusionLayer] = []
 }
 
 // MARK: - Concrete type-erased scope
@@ -374,5 +399,10 @@ package final class _ConcreteModelTestScope<M: Model>: _AnyModelTestScope, @unch
     package var exhaustivity: _ExhaustivityBits {
         get { tester.access.lock { tester.access.exhaustivity } }
         set { tester.access.lock { tester.access.exhaustivity = newValue } }
+    }
+
+    package var exclusionLayers: [ExclusionLayer] {
+        get { tester.access.lock { tester.access.exclusionLayers } }
+        set { tester.access.lock { tester.access.exclusionLayers = newValue } }
     }
 }

@@ -24,7 +24,7 @@ stack.undo()
 stack.redo()
 ```
 
-Track a subset by listing paths (`node.trackUndo(\.items)`) or excluding them (`node.trackUndo(excluding: \.searchQuery)`) — useful for keeping ephemeral fields like a search box out of the history. Each model owns its own properties: a child that should be undoable calls `trackUndo` in its *own* `onActivate()`.
+Track a subset by listing paths (`node.trackUndo(\.items)`), or keep ephemeral fields like a search box out of the history by marking them `@ModelExcluded(.undo)` on the model (`trackUndo()` then skips them; a bare `@ModelExcluded` excludes the property from every system, undo included). `trackUndo(excluding:)` is deprecated in favour of the attribute; a property named in an explicit `trackUndo(\.x)` list is tracked even if it is `@ModelExcluded(.undo)`. Each model owns its own properties: a child that should be undoable calls `trackUndo` in its *own* `onActivate()`.
 
 ### Wiring to the UI
 

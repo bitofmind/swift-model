@@ -3,6 +3,10 @@
 
 Usage: scripts/exhaustivity-audit-summary [--top N] LOG [LOG ...]
 
+Findings with an "excluded" mechanism ("attribute": @ModelExcluded, "storage": a storage key's
+excluded:, "test": a test-side excluding:) are never reported by a test, so they are left out of
+every count; their share of all logged findings is reported separately, by mechanism.
+
 Reads the JSON lines written under SWIFT_MODEL_EXHAUSTIVITY_LOG=<path> (see
 Docs/Testing.md) and prints how many tests have findings and how the findings
 split by category, site, epoch and depth, plus the properties that account for
@@ -72,13 +76,22 @@ def main():
     everything, bad = load(args.logs)
     # Lines with a "kind" are markers of tests seen; the others are findings.
     tests_seen = {r.get("test", "?") for r in everything}
-    records = [r for r in everything if "kind" not in r]
+    findings = [r for r in everything if "kind" not in r]
+    # Findings the model or the test excluded from exhaustivity are never reported by a test,
+    # so they stay out of every count below; they are only shown as a share, to keep the
+    # exclusions measurable.
+    records = [r for r in findings if not r.get("excluded")]
+    ignored = len(findings) - len(records)
+    by_mechanism = Counter(r["excluded"] for r in findings if r.get("excluded"))
     total = len(records)
     per_test = Counter(r.get("test", "?") for r in records)
 
     print("Exhaustivity audit summary")
     print(f"  logs: {len(args.logs)}   findings: {total}" + (f"   unreadable lines: {bad}" if bad else ""))
     print(f"  tests seen: {len(tests_seen)}")
+    if ignored:
+        detail = ", ".join(f"{name} {count}" for name, count in sorted(by_mechanism.items()))
+        print(f"  excluded findings (left out below): {ignored}  {pct(ignored, len(findings))} of all logged  ({detail})")
     if not total:
         return 0
     print(f"  tests with findings: {len(per_test)}  {pct(len(per_test), len(tests_seen))}")

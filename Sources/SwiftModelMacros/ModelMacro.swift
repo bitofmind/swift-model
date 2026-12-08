@@ -196,7 +196,18 @@ extension ModelMacro: MemberMacro {
             if member.isImmutable {
                 return "visitor.visitStatically(at: \\.\(identifier))"
             } else {
-                let visibilityArg = member.isPrivateGetter ? ", visibility: .private" : ""
+                var visibilityArg = member.isPrivateGetter ? ", visibility: .private" : ""
+                if let excluded = member.macroApplicationAttribute("ModelExcluded") {
+                    // The attribute's arguments are copied verbatim, so the flags (`.undo`, …)
+                    // are type-checked by the compiler against `ModelExclusion`, not parsed here.
+                    let arguments: String
+                    if case .argumentList(let list)? = excluded.arguments, !list.isEmpty {
+                        arguments = list.map { $0.expression.trimmedDescription }.joined(separator: ", ")
+                    } else {
+                        arguments = ".all"
+                    }
+                    visibilityArg = ", visibility: PropertyVisibility(isPrivate: \(member.isPrivateGetter), exclusions: [\(arguments)])"
+                }
                 if member.hasExistentialType && !member.isModelRef {
                     return "visitor.visitExistential(statePath: \\.\(identifier)\(visibilityArg))"
                 }

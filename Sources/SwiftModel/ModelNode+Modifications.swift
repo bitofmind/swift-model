@@ -21,7 +21,18 @@ public extension ModelNode {
     /// > Note: Exclusions only affect ``observeModifications()``. Other observation mechanisms
     /// > (SwiftUI `@Observable`, ``Observed``, ``ModelNode/memoize(for:produce:)``,
     /// > ``ModelNode/trackUndo(_:)``) are unaffected.
+    ///
+    /// > Deprecated: Mark the property `@ModelExcluded(.modifications)` on the model instead.
+    @available(*, deprecated, message: "Mark the property `@ModelExcluded(.modifications)` on the model instead.")
     func excludeFromModifications<each PathValue: Sendable>(
+        _ paths: repeat WritableKeyPath<M, each PathValue> & Sendable
+    ) {
+        _excludeFromModifications(repeat each paths)
+    }
+
+    /// The implementation behind the deprecated `excludeFromModifications`, kept callable
+    /// without a deprecation warning for the framework's own tests of the legacy behaviour.
+    internal func _excludeFromModifications<each PathValue: Sendable>(
         _ paths: repeat WritableKeyPath<M, each PathValue> & Sendable
     ) {
         guard let context = enforcedContext() else { return }

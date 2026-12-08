@@ -113,6 +113,23 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         return paths
     }
 
+    /// The tracked-property indices this model type excludes from `observeModifications()` with
+    /// `@ModelExcluded(.modifications)`; resolved on first use, then kept. See `ModelExclusions`.
+    private var _typeModificationExcluded: Set<Int>?
+
+    /// Whether a change to the tracked property at `index` is kept out of `observeModifications()`:
+    /// marked `@ModelExcluded(.modifications)` on the model, or (deprecated) registered on this
+    /// instance with `excludeFromModifications`.
+    func isModificationExcluded(_ index: Int) -> Bool {
+        if modificationExcludedIndices?.contains(index) == true { return true }
+        return lock {
+            if let excluded = _typeModificationExcluded { return excluded.contains(index) }
+            let excluded = ModelExclusions.modificationExcludedIndices(of: self)
+            _typeModificationExcluded = excluded
+            return excluded.contains(index)
+        }
+    }
+
     /// The key path of the tracked property at `index`. Must be called with `lock` held.
     func trackedPath(_ index: Int) -> PartialKeyPath<M._ModelState> {
         trackedPaths[index]
@@ -643,8 +660,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 threadLocals.withValue(true, at: \.isAccessingMetadataStorage) {
                     threadLocals.withValue(storageArea, at: \.modificationArea) {
                         threadLocals.withValue(storage.name, at: \.storageName) {
-                            threadLocals.withValue(newValue as Any, at: \.precomputedStorageValue) {
-                                mc.activeAccess?.didModify(from: self, at: typedPath)?()
+                            threadLocals.withValue(StorageExclusion(key: storage.key, excluded: storage.excluded), at: \.storageExclusion) {
+                                threadLocals.withValue(newValue as Any, at: \.precomputedStorageValue) {
+                                    mc.activeAccess?.didModify(from: self, at: typedPath)?()
+                                }
                             }
                         }
                     }
@@ -660,11 +679,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             let storagePropName = storage.name
             let envPropDesc: (@Sendable () -> String?)? = { "\(storagePropArea).\(storagePropName)" }
             let postLockCallbacks = threadLocals.withValue(newValue as Any, at: \.precomputedStorageValue) {
-                lock { buildPostLockCallbacks(for: typedPath, kind: .environment, propertyDescription: envPropDesc) }
+                lock { buildPostLockCallbacks(for: typedPath, kind: .environment, propertyDescription: envPropDesc, skipModification: storage.excluded.contains(.modifications)) }
             }
             #else
             let postLockCallbacks = threadLocals.withValue(newValue as Any, at: \.precomputedStorageValue) {
-                lock { buildPostLockCallbacks(for: typedPath, kind: .environment) }
+                lock { buildPostLockCallbacks(for: typedPath, kind: .environment, skipModification: storage.excluded.contains(.modifications)) }
             }
             #endif
             // The post-lock callbacks themselves need the same context-storage thread-locals
@@ -779,8 +798,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 threadLocals.withValue(true, at: \.isAccessingMetadataStorage) {
                     threadLocals.withValue(.preference, at: \.modificationArea) {
                         threadLocals.withValue(storage.name, at: \.storageName) {
-                            threadLocals.withValue(newValue as Any, at: \.precomputedPreferenceValue) {
-                                mc.activeAccess?.didModify(from: self, at: typedPath)?()
+                            threadLocals.withValue(StorageExclusion(key: storage.key, excluded: storage.excluded), at: \.storageExclusion) {
+                                threadLocals.withValue(newValue as Any, at: \.precomputedPreferenceValue) {
+                                    mc.activeAccess?.didModify(from: self, at: typedPath)?()
+                                }
                             }
                         }
                     }
@@ -795,11 +816,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             let prefName = storage.name
             let prefPropDesc: (@Sendable () -> String?)? = { "preference.\(prefName)" }
             let postLockCallbacks = threadLocals.withValue(newValue as Any, at: \.precomputedPreferenceValue) {
-                lock { buildPostLockCallbacks(for: typedPath, kind: .preferences, propertyDescription: prefPropDesc) }
+                lock { buildPostLockCallbacks(for: typedPath, kind: .preferences, propertyDescription: prefPropDesc, skipModification: storage.excluded.contains(.modifications)) }
             }
             #else
             let postLockCallbacks = threadLocals.withValue(newValue as Any, at: \.precomputedPreferenceValue) {
-                lock { buildPostLockCallbacks(for: typedPath, kind: .preferences) }
+                lock { buildPostLockCallbacks(for: typedPath, kind: .preferences, skipModification: storage.excluded.contains(.modifications)) }
             }
             #endif
             // The post-lock callbacks themselves need the same preference thread-locals
@@ -848,9 +869,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         #if DEBUG
         let prefName = storage.name
         let prefPropDesc: (@Sendable () -> String?)? = { "preference.\(prefName)" }
-        let postLockCallbacks = lock { buildPostLockCallbacks(for: typedPath, kind: .preferences, propertyDescription: prefPropDesc) }
+        let postLockCallbacks = lock { buildPostLockCallbacks(for: typedPath, kind: .preferences, propertyDescription: prefPropDesc, skipModification: storage.excluded.contains(.modifications)) }
         #else
-        let postLockCallbacks = lock { buildPostLockCallbacks(for: typedPath, kind: .preferences) }
+        let postLockCallbacks = lock { buildPostLockCallbacks(for: typedPath, kind: .preferences, skipModification: storage.excluded.contains(.modifications)) }
         #endif
         runPostLockCallbacks(postLockCallbacks)
 
@@ -2009,8 +2030,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     }
                 }
             }
-            // Respect per-property exclusions registered via excludeFromModifications().
-            if self.modificationExcludedIndices?.contains(index) != true {
+            // Respect per-property exclusions: `@ModelExcluded(.modifications)` and the
+            // deprecated `excludeFromModifications()`.
+            if !self.isModificationExcluded(index) {
                 self.didModify(callbacks: &postCallbacks, kind: .properties, depth: 0, origin: self, propertyDescription: propertyDescription)
             }
         }
@@ -2021,7 +2043,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// preference storage). Tracked properties use `buildPostLockCallbacks(forProperty:…)`.
     /// Returns nil when there is nothing to do, avoiding the array allocation entirely.
     /// Must be called while the context lock is held.
-    private func buildPostLockCallbacks(for path: PartialKeyPath<M._ModelState>, kind: ModificationKind, propertyDescription: (@Sendable () -> String?)? = nil, tl: ThreadLocals = threadLocals) -> [() -> Void]? {
+    private func buildPostLockCallbacks(for path: PartialKeyPath<M._ModelState>, kind: ModificationKind, propertyDescription: (@Sendable () -> String?)? = nil, skipModification: Bool = false, tl: ThreadLocals = threadLocals) -> [() -> Void]? {
         // Fast path: nothing to build when no observer of any kind is registered and we're
         // not inside a batched transaction. Checked in cost order — two plain loads first,
         // and the key-path hash (`modifyCallbacksStore[path]`) only once this context is
@@ -2040,9 +2062,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     }
                 }
             }
-            // Synthetic kinds (environment, preferences, …) are always forwarded — only
-            // tracked properties can be excluded via excludeFromModifications().
-            self.didModify(callbacks: &postCallbacks, kind: kind, depth: 0, origin: self, propertyDescription: propertyDescription)
+            // Synthetic kinds (environment, preferences, …) are forwarded unless the storage key
+            // was declared with `excluded: .modifications`.
+            if !skipModification {
+                self.didModify(callbacks: &postCallbacks, kind: kind, depth: 0, origin: self, propertyDescription: propertyDescription)
+            }
         }
         return postLockCallbacks
     }
@@ -2093,7 +2117,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                             if let c = callback(false, true) { postCallbacks.append(c) }
                         }
                     }
-                    if self.modificationExcludedIndices?.contains(index) != true {
+                    if !self.isModificationExcluded(index) {
                         self.didModify(callbacks: &postCallbacks, kind: .properties, depth: 0, origin: self)
                     }
                 }

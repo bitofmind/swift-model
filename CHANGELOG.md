@@ -6,6 +6,21 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **`@ModelExcluded` excludes a stored property of a `@Model` from the framework systems that would otherwise treat every change to it as significant.** Logs, ledgers, generation counters, a clock's `time` and caches are written by almost every action, so authors turn exhaustivity off for whole suites to cope, which loses all its value. Declare it once on the property instead. A bare `@ModelExcluded` excludes it from **every** system that understands exclusions, **including ones added in later releases**; name the systems to opt out of only those: `@ModelExcluded(.exhaustivity)`, `@ModelExcluded(.undo, .modifications)` (`ModelExclusion`). `.exhaustivity`: an unasserted write is never reported, at any exhaustivity, including under `.transitions`, the same as for a `private` property; the property is tracked as usual and `expect { model.log.count == 2 }` still works. `.undo`: `trackUndo()` does not record it (an explicit `trackUndo(\.x)` still does). `.modifications`: `observeModifications()` does not fire for it. `@Model` copies the attribute's arguments into the generated `visit`, so the flags are type-checked rather than parsed. It is a compile error on a computed or `let` property, outside a `@Model`, or with `@ModelRef` / `@ModelDependency`, and a warning on a `private` property that names only `.exhaustivity`. See [Testing](Docs/Testing.md#excluding-bookkeeping-properties).
+- **Storage keys take `excluded:`**: `LocalStorage`, `EnvironmentStorage` and `PreferenceStorage` accept `excluded: ModelExclusion` (`.init(defaultValue: 1, excluded: .exhaustivity)`). Exhaustivity and `observeModifications()` honour it; undo does not track storage, so `.undo` is a no-op there. It is not part of the key's identity.
+- **Test-side `excluding:` / `including:` for exhaustivity**, at three levels: `@Suite(.modelTesting(excluding: \EditorModel.lastOriginSample, \EnvironmentKeys.widthPerTime))`, `@Test(.modelTesting(including: \Player.scenarioLog))` and `withExhaustivity(excluding:including:) { }`; an inline `withModelTesting(excluding: [...], including: [...]) { }` scope takes them as arrays and inherits the enclosing scope's lists. `\SomeModel.property` names the property on every instance of that model type, `\EnvironmentKeys.x` / `\LocalKeys.x` / `\PreferenceKeys.x` a storage key on every model; key paths of different models mix freely. The innermost scope that names a property wins, `including:` overrides an outer `excluding:` as well as `@ModelExcluded` and a key's `excluded:`, and nested traits stack. A project can define its standing exclusions once as a trait (`extension Trait where Self == ModelTestingTrait { static var appDefaults: Self { .modelTesting(excluding: …) } }`).
+- **The exhaustivity audit records what excluded a write.** Findings carry `"excluded": "attribute" | "storage" | "test"` (`null` when reportable), and `scripts/exhaustivity-audit-summary` leaves excluded findings out of its counts and reports their share by mechanism.
+
+### Fixed
+
+- **`trackUndo()` records `private` properties again.** Since the 1.0 `@Model` storage redesign, a property with a `private` getter was silently left out of undo, so undo restored the rest of the model around a stale private value. Privacy only hides a property from exhaustivity; it is undoable like any other unless marked `@ModelExcluded(.undo)`.
+
+### Deprecated
+
+- **`node.trackUndo(excluding:)` and `node.excludeFromModifications(...)`** are deprecated in favour of `@ModelExcluded(.undo)` / `@ModelExcluded(.modifications)` on the property. `trackUndo()` and `trackUndo(\.a, \.b)` ("only these") are not deprecated.
+
 ---
 
 ## [1.8.0] — Exhaustivity audit and cancelPrevious

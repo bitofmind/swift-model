@@ -386,7 +386,7 @@ struct ObserveAnyModificationLifetimeTests {
     var volatile: Int = 0
 
     func onActivate() {
-        node.excludeFromModifications(\.volatile)
+        node._excludeFromModifications(\.volatile)
         node.forEach(observeModifications()) { _ in
             node.testResult.add("exclude-hit")
         }
