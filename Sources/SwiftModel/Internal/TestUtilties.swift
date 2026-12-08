@@ -101,21 +101,27 @@ func propertyName<M: Model, State>(from model: M, path: WritableKeyPath<M, State
     // Slow path (first call per (M, path)): enumerate Mirror children and find the index
     // via visitIndex. includeChildrenInMirror makes @Model expose its stored properties
     // to Mirror, which is suppressed by default. Without it, children is always empty.
-    let names = threadLocals.withValue(true, at: \.includeChildrenInMirror) {
-        Mirror(reflecting: model.withAccess(nil)).children.map(\.label)
-    }
+    let names = visitedPropertyNames(of: model)
     guard let index = model.visitIndex(of: path), names.count > index,
           let name = names[index] else { return nil }
     _propertyNameCacheLock.withLock { _propertyNameCache[key] = name }
     return name
 }
 
+/// The names of `model`'s visited properties, indexed like `visit(with:)` visits them. The
+/// custom mirror's children line up with the visit order unless the model has `@_ModelIgnored`
+/// stored properties (listed by the mirror, not visited); then the macro supplies the names.
+private func visitedPropertyNames<M: Model>(of model: M) -> [String?] {
+    if let names = M._visitedPropertyNames { return names }
+    return threadLocals.withValue(true, at: \.includeChildrenInMirror) {
+        Mirror(reflecting: model.withAccess(nil)).children.map(\.label)
+    }
+}
+
 /// `propertyName(from:path:)` for a type-erased path. Uncached: only used by
 /// diagnostics that run once per finding.
 func propertyName<M: Model>(from model: M, anyPath path: AnyKeyPath) -> String? {
-    let names = threadLocals.withValue(true, at: \.includeChildrenInMirror) {
-        Mirror(reflecting: model.withAccess(nil)).children.map(\.label)
-    }
+    let names = visitedPropertyNames(of: model)
     var visitor = AnyIndexVisitor<M>(path: path)
     model.visit(with: &visitor, includeSelf: false)
     guard let index = visitor.foundIndex, names.count > index else { return nil }

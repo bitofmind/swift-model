@@ -16,6 +16,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
+- **Exhaustivity failures name the right property in a model with `@_ModelIgnored` stored properties.** Every property declared after one was reported under its predecessor's name (`box: 0 → 7` for a write to `second`), because the custom mirror lists ignored properties while `visit` skips them and the name was looked up by visit index. `@Model` now also emits the visited names, in visit order, for such models. The exhaustivity audit's property names had the same error.
 - **`trackUndo()` records `private` properties again.** Since the 1.0 `@Model` storage redesign, a property with a `private` getter was silently left out of undo, so undo restored the rest of the model around a stale private value. Privacy only hides a property from exhaustivity; it is undoable like any other unless marked `@ModelExcluded(.undo)`.
 
 ### Deprecated
