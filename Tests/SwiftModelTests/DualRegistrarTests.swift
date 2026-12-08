@@ -243,8 +243,11 @@ struct DualRegistrarTests {
         // Change underlying value
         model.value = 5
 
-        // Background observer should detect change synchronously - no polling!
-        #expect(changeDetected.value, "Background observer should have detected change synchronously")
+        // The observer depends on the memoize only, so it hears of the change once the memoize
+        // has re-evaluated (asynchronously, and only because the value changed). It used to see
+        // it synchronously because the memoize's cold read leaked `value` into its tracking.
+        await expect(changeDetected.value)
+        #expect(changeDetected.value, "Background observer should have detected change")
         // Note: accessCount and computeCount may have increased due to change notification
         #expect(model.accessCount.value >= 1, "Should have accessed at least once")
         #expect(model.computeCount.value >= 1, "Should have computed at least once")
