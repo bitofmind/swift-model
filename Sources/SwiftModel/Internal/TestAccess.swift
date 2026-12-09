@@ -158,7 +158,15 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     var expectedState: Root
 
     var exhaustivity: _ExhaustivityBits = .full
-    var showSkippedAssertions = false
+    /// The diagnostics the test turned on (`.modelTesting(diagnostics:)`). Guarded by `lock`.
+    var diagnostics: ModelTestingDiagnostics = []
+    var showSkippedAssertions: Bool {
+        get { diagnostics.contains(.skippedAssertions) }
+        set { if newValue { diagnostics.insert(.skippedAssertions) } else { diagnostics.remove(.skippedAssertions) } }
+    }
+    /// While a settle reports what it is about to discard (`.settleDiscards`): the categories
+    /// it resets. Every report then becomes a known issue. Guarded by `lock`.
+    var settleDiscardReport: _ExhaustivityBits?
 
     // Provenance appended to exhaustion failures when the enclosing scope overrode the
     // exhaustivity it inherited. Without it the failure lands on the `withAnchor()` line
@@ -1852,7 +1860,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// skipped assertion. Describing an unasserted write `customDump`s its values, so the
     /// exhaustion check skips that work for an area nobody will see.
     func _reportsExhaustion(of area: _ExhaustivityBits) -> Bool {
-        lock { exhaustivity.contains(area) || showSkippedAssertions }
+        lock {
+            if let reset = settleDiscardReport { return reset.contains(area) }
+            return exhaustivity.contains(area) || showSkippedAssertions
+        }
     }
 
     /// Most unasserted writes an exhaustion failure lists one by one.
@@ -1874,24 +1885,41 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // Every exhaustion failure routes through here, so this is the one place the
         // scope provenance needs to be attached.
         let annotated = lock { exhaustionNote }.map { "\(message)\n\n\($0)" } ?? message
-        if lock({ exhaustivity.contains(area) }) {
+        if let reset = lock({ settleDiscardReport }) {
+            guard reset.contains(area) else { return }
+            _reportKnownIssue("settle() discarded this; it did not fail the test (diagnostics: .settleDiscards):\n\n\(annotated)", at: fileAndLine)
+        } else if lock({ exhaustivity.contains(area) }) {
             fail(annotated, at: fileAndLine)
         } else if lock({ showSkippedAssertions }) {
-            // A soft (known-issue) failure: shown, not failing. The spelling follows the
-            // `IssueReporting` identity the manifest selects per toolchain (see `Package.swift`):
-            // swift-issue-reporting 2.x (Swift 6.4+) deprecates `withExpectedIssue` in favour of
-            // `_withKnownIssue` for exactly this use; xctest-dynamic-overlay 1.x (< 6.4) has only
-            // `withExpectedIssue`.
-            #if compiler(>=6.4)
-            _withKnownIssue {
-                fail(annotated, at: fileAndLine)
-            }
-            #else
-            withExpectedIssue {
-                fail(annotated, at: fileAndLine)
-            }
-            #endif
+            _reportKnownIssue(annotated, at: fileAndLine)
         }
+    }
+
+    /// Records a soft (known-issue) failure: shown, not failing.
+    private func _reportKnownIssue(_ message: String, at fileAndLine: FileAndLine) {
+        _KnownIssueObserver.current?(message)
+        // The spelling follows the `IssueReporting` identity the manifest selects per
+        // toolchain (see `Package.swift`): swift-issue-reporting 2.x (Swift 6.4+) deprecates
+        // `withExpectedIssue` in favour of `_withKnownIssue` for exactly this use;
+        // xctest-dynamic-overlay 1.x (< 6.4) has only `withExpectedIssue`.
+        #if compiler(>=6.4)
+        _withKnownIssue {
+            fail(message, at: fileAndLine)
+        }
+        #else
+        withExpectedIssue {
+            fail(message, at: fileAndLine)
+        }
+        #endif
+    }
+
+    /// With `.settleDiscards` on, reports what resetting `bits` is about to discard, as known
+    /// issues at the settle's call site. Call right before `_applyResetting`.
+    func _reportSettleDiscards(_ bits: _ExhaustivityBits, at fileAndLine: FileAndLine) {
+        guard lock({ diagnostics.contains(.settleDiscards) }) else { return }
+        lock { settleDiscardReport = bits }
+        defer { lock { settleDiscardReport = nil } }
+        checkExhaustion(at: fileAndLine, includeUpdates: true, audits: false)
     }
 
     /// Resets exhaustivity categories within the lock. Called from settle(resetting:) settle paths in expect().
@@ -1919,8 +1947,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         }
     }
 
-    func checkExhaustion(at fileAndLine: FileAndLine, includeUpdates: Bool, checkTasks: Bool = false, capturedUpdates: [PartialKeyPath<Root>: [ValueUpdate]]? = nil) {
-        auditCheck(site: checkTasks ? .endOfTest : .afterExpect)
+    func checkExhaustion(at fileAndLine: FileAndLine, includeUpdates: Bool, checkTasks: Bool = false, capturedUpdates: [PartialKeyPath<Root>: [ValueUpdate]]? = nil, audits: Bool = true) {
+        if audits { auditCheck(site: checkTasks ? .endOfTest : .afterExpect) }
         if checkTasks {
             for info in context.activeTasks + signalWork.activeTasks {
                 let taskWord = info.tasks.count == 1 ? "task" : "tasks"
@@ -2343,4 +2371,11 @@ class TesterAssertContextBase: @unchecked Sendable {
     func probe(_ probe: TestProbe, wasCalledWith value: Any) -> Void { fatalError() }
 
     @TaskLocal static var assertContext: TesterAssertContextBase?
+}
+
+/// Lets the framework's own tests see the diagnostics a test records as known issues.
+/// Swift Testing keeps known issues to itself, and replacing the issue reporters breaks the
+/// pairing `withKnownIssue` relies on.
+enum _KnownIssueObserver {
+    @TaskLocal static var current: (@Sendable (String) -> Void)?
 }

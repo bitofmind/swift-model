@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **Test diagnostics: `.modelTesting(diagnostics:)` and `withModelTesting(diagnostics:)`.** `ModelTestingDiagnostics` is an option set of extra reports that never fail a test: each is recorded as a known issue. `.skippedAssertions` reports what the categories the test's exhaustivity leaves out would have reported, so a suite at `exhaustivity: .off` can see what it misses. `.settleDiscards` reports what each `settle()` discards when it resets the exhaustivity baseline, at the `settle()` call, whatever the exhaustivity. `.all` turns on both. A nested scope adds its diagnostics to the enclosing scope's. See [Testing](Docs/Testing.md#seeing-what-exhaustivity-skips).
+
 ---
 
 ## [1.9.0] — Excluded properties, computed environment and memoize isolation
