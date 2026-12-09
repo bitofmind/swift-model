@@ -472,7 +472,7 @@ extension TestAccess {
             // passed at least once during awaitPredicate so it should
             // still pass here; if it doesn't (unusual race where state
             // briefly toggled), we fall through to defensive failure.
-            guard let value = expression() else {
+            guard let value = _RacyReads.$inAssertion.withValue(true, operation: { expression() }) else {
                 fail("require: predicate passed during await but value is now nil", at: fileAndLine)
                 throw UnwrapError()
             }

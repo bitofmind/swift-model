@@ -15,8 +15,14 @@ import Foundation
 /// Only reads on the test body's own task count, and of those only reads whose calling
 /// frame is outside the model's own module, so a model method the test calls
 /// synchronously (which reads its own state on the test's task) is not mistaken for the
-/// test reading. Needs the per-test executor (macOS 15+, current Linux); elsewhere nothing
-/// is reported.
+/// test reading. Needs the per-test executor (macOS 15+) and symbol lookup (Darwin);
+/// elsewhere nothing is reported.
+/// Reads that are part of an assertion but run outside a predicate context (`require`
+/// re-evaluating its expression to return the value) are not the test's own reads.
+enum _RacyReads {
+    @TaskLocal static var inAssertion = false
+}
+
 struct RacyReadKey: Hashable {
     let context: ObjectIdentifier
     let path: AnyKeyPath
@@ -42,7 +48,7 @@ struct RacyReadState {
 extension TestAccess {
     /// Called from `willAccess` for a read outside any predicate, when `.racyReads` is on.
     func _noteRacyCandidateRead<M: Model, Value>(context: Context<M>, path: WritableKeyPath<M._ModelState, Value>) {
-        guard let exec = _racyExecutorState(), exec.isTestBody else { return }
+        guard !_RacyReads.inAssertion, let exec = _racyExecutorState(), exec.isTestBody else { return }
         let settleSite = lock { racyReadState.settleSite }
         let inFlight = settleSite == nil && !(exec.isIdle() && backgroundCall.isIdle && self.context.mainCallQueue.isIdle)
         guard settleSite != nil || inFlight else { return }
@@ -223,6 +229,8 @@ private enum _RacyFrameCache {
     static func frame(at address: UInt) -> Frame? {
         if let cached = lock.withLock({ frames[address] }) { return cached }
         var frame: Frame?
+        #if canImport(Darwin)
+        // Darwin only for now: elsewhere frames don't resolve, so nothing is reported.
         var info = Dl_info()
         if address != 0, dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let name = info.dli_sname {
             var symbol = String(cString: name)
@@ -231,6 +239,7 @@ private enum _RacyFrameCache {
                 frame = Frame(module: _mangledModule(of: symbol), symbol: symbol, isAccessor: _isAccessor(symbol))
             }
         }
+        #endif
         lock.withLock { frames[address] = .some(frame) }
         return frame
     }

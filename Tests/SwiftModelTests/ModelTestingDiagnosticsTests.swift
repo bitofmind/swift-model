@@ -46,6 +46,14 @@ private final class DiagnosticsReporter: @unchecked Sendable {
     func describe() -> String { "value: \(value)" }
 }
 
+/// `.racyReads` needs the per-test executor and symbol lookup: macOS 15+ (Darwin) only.
+private var racyReadsSupported: Bool {
+    #if canImport(Darwin)
+    if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) { return true }
+    #endif
+    return false
+}
+
 /// Blocks a model task until the test opens it.
 private final class Gate: Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
@@ -177,7 +185,7 @@ struct ModelTestingDiagnosticsTests {
             await settle()
             #expect(model.value == 1)
         }
-        guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
+        guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value was read outside expect right after this settle()") })
     }
 
@@ -188,7 +196,7 @@ struct ModelTestingDiagnosticsTests {
             await settle()
             #expect(readValue(model) == 1)
         }
-        guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
+        guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value") && $0.contains("readValue") })
     }
 
@@ -199,7 +207,7 @@ struct ModelTestingDiagnosticsTests {
             await settle()
             #expect(model.isLoaded)
         }
-        guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
+        guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value") })
     }
 
@@ -212,7 +220,7 @@ struct ModelTestingDiagnosticsTests {
             gate.open()
             await expect { model.value == 1 }
         }
-        guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
+        guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value was read outside expect") && $0.contains("still had work running") })
     }
 
@@ -254,6 +262,16 @@ struct ModelTestingDiagnosticsTests {
             model.loadSlowly()
             await expect { model.value == 1 }
             await settle { model.value == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func racyReadsIgnoresRequire() async throws {
+        let reporter = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            model.loadSlowly()
+            let value = try? await require(model.value == 1 ? model.value : nil)
+            #expect(value == 1)
         }
         #expect(reporter.known.isEmpty)
     }
