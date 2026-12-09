@@ -31,11 +31,26 @@ private final class DiagnosticsReporter: @unchecked Sendable {
         }
     }
 
+    /// Loads once the test opens `gate`: the task's job is running (blocked) meanwhile.
+    func load(after gate: Gate) {
+        node.task {
+            gate.wait()
+            value = 1
+        }
+    }
+
     func increment() { value += 1 }
 
     var isLoaded: Bool { value == 1 }
 
     func describe() -> String { "value: \(value)" }
+}
+
+/// Blocks a model task until the test opens it.
+private final class Gate: Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    func wait() { semaphore.wait() }
+    func open() { semaphore.signal() }
 }
 
 private func readValue(_ model: RacyModel) -> Int { model.value }
@@ -191,8 +206,10 @@ struct ModelTestingDiagnosticsTests {
     @Test func racyReadsFlagsReadThatTheModelChangedAfterwards() async {
         let reporter = await report(diagnostics: .racyReads) {
             let model = RacyModel().withAnchor()
-            model.loadSlowly()
+            let gate = Gate()
+            model.load(after: gate)
             _ = model.value
+            gate.open()
             await expect { model.value == 1 }
         }
         guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
@@ -252,6 +269,8 @@ struct ModelTestingDiagnosticsTests {
     }
 
     @Test func racyReadsOffReportsNothing() async {
+        // `SWIFT_MODEL_DIAGNOSTICS` adds to every scope's diagnostics.
+        guard !ModelTestingDiagnostics.environment.contains(.racyReads) else { return }
         let reporter = await report(diagnostics: []) {
             let model = RacyModel().withAnchor()
             model.load()

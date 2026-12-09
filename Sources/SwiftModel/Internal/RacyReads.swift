@@ -47,23 +47,25 @@ extension TestAccess {
         let inFlight = settleSite == nil && !(exec.isIdle() && backgroundCall.isIdle && self.context.mainCallQueue.isIdle)
         guard settleSite != nil || inFlight else { return }
 
+        // Note an in-flight read first, before naming it and resolving who made it, so a
+        // write by the model's work in the meantime is still seen as coming after.
+        let key = RacyReadKey(context: ObjectIdentifier(context), path: path)
+        if inFlight {
+            let isNew: Bool = lock {
+                guard racyReadState.inFlightReads[key] == nil, racyReadState.changed[key] == nil else { return false }
+                racyReadState.inFlightReads[key] = .init(model: "", property: "", caller: nil)
+                return true
+            }
+            guard isNew else { return }
+        }
+
         let model = context.typeDescription
         let property: String = {
             if M._ModelState.self == _EmptyModelState.self { return "?" }
             return propertyName(from: context._modelSeed, path: M._modelStateKeyPath.appending(path: path)) ?? "?"
         }()
-
-        // Note an in-flight read before resolving who made it: symbolicating the stack is
-        // slow enough for the model's work to write meanwhile.
-        let key = RacyReadKey(context: ObjectIdentifier(context), path: path)
-        if inFlight {
-            let isNew: Bool = lock {
-                guard racyReadState.inFlightReads[key] == nil, racyReadState.changed[key] == nil else { return false }
-                racyReadState.inFlightReads[key] = .init(model: model, property: property, caller: nil)
-                return true
-            }
-            guard isNew else { return }
-        }
+        let dedupe = settleSite.map { "settle|\($0)|\(model).\(property)" }
+        if let dedupe, lock({ racyReadState.reported.contains(dedupe) }) { return }
 
         // Who is reading: the test, or model code the test called?
         let modelModule = String(reflecting: M.self).split(separator: ".").first.map(String.init) ?? ""
@@ -73,8 +75,9 @@ extension TestAccess {
         if inFlight {
             lock {
                 if let caller {
-                    racyReadState.inFlightReads[key]?.caller = caller
-                    racyReadState.changed[key]?.caller = caller
+                    let resolved = RacyReadState.Candidate(model: model, property: property, caller: caller)
+                    if racyReadState.inFlightReads[key] != nil { racyReadState.inFlightReads[key] = resolved }
+                    if racyReadState.changed[key] != nil { racyReadState.changed[key] = resolved }
                 } else {
                     racyReadState.inFlightReads.removeValue(forKey: key)
                     racyReadState.changed.removeValue(forKey: key)
@@ -83,8 +86,7 @@ extension TestAccess {
             return
         }
 
-        guard let caller, let settleSite else { return }
-        let dedupe = "settle|\(settleSite)|\(model).\(property)"
+        guard let settleSite, let dedupe, let caller else { return }
         let isNew = lock { racyReadState.reported.insert(dedupe).inserted }
         guard isNew else { return }
         _reportRacyRead(
@@ -187,12 +189,11 @@ extension TestAccess {
 private func _racyReadCaller(modelModule: String, property: String, testModule: String?) -> String? {
     let propertyMangling = "\(property.utf8.count)\(property)"
     var modelTypePrefix: Substring?
-    for line in Thread.callStackSymbols.dropFirst(2) {
-        guard let module = _mangledModule(of: line) else { continue }
+    for address in Thread.callStackReturnAddresses.dropFirst(2) {
+        guard let frame = _RacyFrameCache.frame(at: address.uintValue), let module = frame.module else { continue }
         if module == "SwiftModel" || module == "Swift" || module == "Foundation" { continue }
-        let symbol = _symbolName(line)
-        let accessor = _isAccessor(symbol)
-        if module == modelModule && accessor {
+        let symbol = frame.symbol
+        if module == modelModule && frame.isAccessor {
             // The first one is the property's own accessor: `$s<model type><property>…`.
             // Its prefix is the model type as it mangles at the start of a symbol.
             if modelTypePrefix == nil, let range = symbol.range(of: propertyMangling) {
@@ -206,6 +207,33 @@ private func _racyReadCaller(modelModule: String, property: String, testModule: 
         return _demangle(symbol)
     }
     return nil
+}
+
+/// Symbol lookups for return addresses, cached: `dladdr` per frame is cheap next to
+/// `Thread.callStackSymbols`, and a test reads from the same few call sites over and over.
+private enum _RacyFrameCache {
+    struct Frame {
+        var module: String?
+        var symbol: String
+        var isAccessor: Bool
+    }
+    nonisolated(unsafe) private static var frames: [UInt: Frame?] = [:]
+    private static let lock = NSLock()
+
+    static func frame(at address: UInt) -> Frame? {
+        if let cached = lock.withLock({ frames[address] }) { return cached }
+        var frame: Frame?
+        var info = Dl_info()
+        if address != 0, dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let name = info.dli_sname {
+            var symbol = String(cString: name)
+            if symbol.hasPrefix("_$s") { symbol.removeFirst() }
+            if symbol.hasPrefix("$s") {
+                frame = Frame(module: _mangledModule(of: symbol), symbol: symbol, isAccessor: _isAccessor(symbol))
+            }
+        }
+        lock.withLock { frames[address] = .some(frame) }
+        return frame
+    }
 }
 
 @_silgen_name("swift_demangle")
@@ -246,10 +274,4 @@ private func _mangledModule(of line: String) -> String? {
     guard let count = Int(digits), count > 0,
           let end = line.index(index, offsetBy: count, limitedBy: line.endIndex) else { return nil }
     return String(line[index..<end])
-}
-
-private func _symbolName(_ line: String) -> String {
-    guard let range = line.range(of: "$s") else { return line }
-    let tail = line[range.lowerBound...]
-    return String(tail.split(separator: " ").first ?? Substring(tail))
 }
