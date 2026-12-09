@@ -1,3 +1,5 @@
+import Foundation
+
 /// Extra reports a model test can turn on, to see what the test's exhaustivity settings hide.
 ///
 /// Diagnostics never fail a test. Each report is recorded as a known issue: Xcode shows it
@@ -31,6 +33,32 @@ public struct ModelTestingDiagnostics: OptionSet, Sendable, Hashable {
     /// The report is made whatever the test's exhaustivity, for the categories the settle resets.
     public static let settleDiscards = Self(rawValue: 1 << 1)
 
+    /// Reports reads of model state, made by the test outside an `expect` predicate, that
+    /// can't be relied on: a read right after a `settle()` (`settle()` is not a flush for a
+    /// following `#expect`), and a read made while the model still had work running that then
+    /// changed the value. Needs the per-test executor (macOS 15+, current Linux).
+    public static let racyReads = Self(rawValue: 1 << 2)
+
     /// Every diagnostic.
-    public static let all: Self = [.skippedAssertions, .settleDiscards]
+    public static let all: Self = [.skippedAssertions, .settleDiscards, .racyReads]
+
+    /// Diagnostics turned on for every test in the process with
+    /// `SWIFT_MODEL_DIAGNOSTICS=skippedAssertions,settleDiscards,racyReads` (or `all`).
+    static let environment: Self = {
+        guard let value = ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS"] else { return [] }
+        var result: Self = []
+        for name in value.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            switch name {
+            case "skippedAssertions": result.insert(.skippedAssertions)
+            case "settleDiscards": result.insert(.settleDiscards)
+            case "racyReads": result.insert(.racyReads)
+            case "all": result.formUnion(.all)
+            default: break
+            }
+        }
+        return result
+    }()
+
+    /// `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>`: also append each diagnostic as a JSON line.
+    static let logPath: String? = ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS_LOG"]
 }

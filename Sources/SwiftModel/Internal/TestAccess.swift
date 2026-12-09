@@ -159,7 +159,14 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     var exhaustivity: _ExhaustivityBits = .full
     /// The diagnostics the test turned on (`.modelTesting(diagnostics:)`). Guarded by `lock`.
-    var diagnostics: ModelTestingDiagnostics = []
+    var diagnostics: ModelTestingDiagnostics = [] {
+        didSet { _racyReadsEnabled = diagnostics.contains(.racyReads) }
+    }
+    /// Mirrors `diagnostics.contains(.racyReads)` for the read path, without the lock. Set
+    /// before the model is handed to the test.
+    nonisolated(unsafe) var _racyReadsEnabled = false
+    /// `.racyReads` bookkeeping. Guarded by `lock`.
+    var racyReadState = RacyReadState()
     var showSkippedAssertions: Bool {
         get { diagnostics.contains(.skippedAssertions) }
         set { if newValue { diagnostics.insert(.skippedAssertions) } else { diagnostics.remove(.skippedAssertions) } }
@@ -767,7 +774,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
         let modelName = context.typeDescription
 
-        guard let assertContext else { return nil }
+        guard let assertContext else {
+            if _racyReadsEnabled { _noteRacyCandidateRead(context: context, path: path) }
+            return nil
+        }
 
         // The audit's scope measurement: this predicate asserts on `context`, unless the read
         // only navigates to a child model or a container of models.
@@ -962,6 +972,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     override func didModify<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? {
         let path = path()
         guard let path = path as? WritableKeyPath<M._ModelState, Value> else { return nil }
+        if _racyReadsEnabled { _noteRacyWrite(context: context, path: path) }
 
         // Capture thread-locals here (at call time, while still inside the model lock scope).
         // They may change on other threads by the time the returned closure is invoked.
@@ -1902,7 +1913,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     /// Records a soft (known-issue) failure: shown, not failing.
-    private func _reportKnownIssue(_ message: String, at fileAndLine: FileAndLine) {
+    func _reportKnownIssue(_ message: String, at fileAndLine: FileAndLine) {
         _KnownIssueObserver.current?(message)
         // The spelling follows the `IssueReporting` identity the manifest selects per
         // toolchain (see `Package.swift`): swift-issue-reporting 2.x (Swift 6.4+) deprecates
@@ -1954,6 +1965,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     func checkExhaustion(at fileAndLine: FileAndLine, includeUpdates: Bool, checkTasks: Bool = false, capturedUpdates: [PartialKeyPath<Root>: [ValueUpdate]]? = nil, audits: Bool = true) {
+        if checkTasks, _racyReadsEnabled { _racyCheckpoint(at: fileAndLine, quiet: true) }
         if audits { auditCheck(site: checkTasks ? .endOfTest : .afterExpect) }
         if checkTasks {
             for info in context.activeTasks + signalWork.activeTasks {

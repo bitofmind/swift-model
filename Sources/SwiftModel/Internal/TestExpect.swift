@@ -91,6 +91,8 @@ extension TestAccess {
     func expect(timeoutNanoseconds timeout: UInt64, settleResetting: _ExhaustivityBits? = nil, at fileAndLine: FileAndLine, predicates: [AssertBuilder.Predicate], enableExhaustionTest: Bool = true) async {
         auditShadow?.noteAsserted()
         defer { auditShadow?.noteAssertDone() }
+        if _racyReadsEnabled { _racyCheckpoint(at: fileAndLine) }
+        defer { if _racyReadsEnabled { _racyCheckpoint(at: fileAndLine, endsSettle: false) } }
         let context = TesterAssertContext(events: { self.lock { self.events } }, fileAndLine: fileAndLine)
         // Mutable across evaluations. Read after `awaitPredicate` returns
         // (success → use passedAccesses + capturedValueUpdates; timeout →
@@ -146,6 +148,7 @@ extension TestAccess {
                 if !settled { return }
                 _reportSettleDiscards(resetting, at: fileAndLine)
                 _applyResetting(resetting)
+                if _racyReadsEnabled { _racyNoteSettled(at: fileAndLine) }
                 return
             }
 
