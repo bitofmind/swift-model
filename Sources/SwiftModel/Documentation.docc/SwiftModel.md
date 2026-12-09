@@ -134,6 +134,7 @@ import Testing
 - ``ModelTester``
 - ``TestProbe``
 - ``Exhaustivity``
+- ``ModelTestingDiagnostics``
 
 ### Undo and Redo
 

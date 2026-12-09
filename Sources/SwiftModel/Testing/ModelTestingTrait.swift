@@ -437,6 +437,8 @@ private func _withExclusions(
 ///     this scope, as for `.modelTesting(excluding:)`.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
+///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model to the scope.
 ///
 /// Exclusions stack like the trait's: the innermost scope that names a property wins.
@@ -445,6 +447,7 @@ public func withModelTesting(
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
     excluding: [AnyKeyPath & Sendable] = [],
     including: [AnyKeyPath & Sendable] = [],
+    diagnostics: ModelTestingDiagnostics = [],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
@@ -456,6 +459,7 @@ public func withModelTesting(
         dependencies: dependencies,
         excluding: excluding,
         including: including,
+        diagnostics: diagnostics,
         fileID: fileID, filePath: filePath, line: line, column: column,
         body
     )
@@ -486,12 +490,15 @@ public func withModelTesting(
 ///     this scope.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
+///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model.
 public func withModelTesting(
     _ modifier: Exhaustivity,
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
     excluding: [AnyKeyPath & Sendable] = [],
     including: [AnyKeyPath & Sendable] = [],
+    diagnostics: ModelTestingDiagnostics = [],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
@@ -503,6 +510,7 @@ public func withModelTesting(
         dependencies: dependencies,
         excluding: excluding,
         including: including,
+        diagnostics: diagnostics,
         fileID: fileID, filePath: filePath, line: line, column: column,
         body
     )
@@ -513,6 +521,7 @@ private func _withModelTestingImpl(
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
     excluding: [AnyKeyPath & Sendable],
     including: [AnyKeyPath & Sendable],
+    diagnostics: ModelTestingDiagnostics,
     fileID: StaticString,
     filePath: StaticString,
     line: UInt,
@@ -553,10 +562,12 @@ private func _withModelTestingImpl(
     if !excluding.isEmpty || !including.isEmpty {
         exclusionLayers.append(ExclusionLayer(excluding: excluding, including: including))
     }
+    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? []
     let pending = _PendingModelTestScope(
         exhaustivity: resolvedExhaustivity,
         dependencies: mergedDependencies,
         exclusionLayers: exclusionLayers,
+        diagnostics: parentDiagnostics.union(diagnostics),
         exhaustionNote: exhaustionNote
     )
     let execBox = _makeTestExecutorBox()
@@ -593,15 +604,19 @@ public struct ModelTestingTrait: Sendable {
     let dependencies: @Sendable (inout ModelDependencies) -> Void
     /// This trait's `excluding:` / `including:` key paths; nil when it has none.
     let exclusions: ExclusionLayer?
+    /// This trait's diagnostics, added to the enclosing scope's.
+    let diagnostics: ModelTestingDiagnostics
 
     init(
         modifier: Exhaustivity,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
         excluding: [AnyKeyPath & Sendable] = [],
-        including: [AnyKeyPath & Sendable] = []
+        including: [AnyKeyPath & Sendable] = [],
+        diagnostics: ModelTestingDiagnostics = []
     ) {
         self.modifier = modifier
         self.dependencies = dependencies
+        self.diagnostics = diagnostics
         self.exclusions = excluding.isEmpty && including.isEmpty ? nil : ExclusionLayer(excluding: excluding, including: including)
     }
 }
@@ -624,7 +639,14 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         // top of the enclosing scopes', so the innermost scope that names a property wins.
         var exclusionLayers = _ModelTestingLocals.scope?.exclusionLayers ?? []
         if let exclusions { exclusionLayers.append(exclusions) }
-        let pending = _PendingModelTestScope(exhaustivity: resolvedExhaustivity, dependencies: dependencies, exclusionLayers: exclusionLayers)
+        // Diagnostics add up: a nested trait turns more on, never fewer.
+        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? []
+        let pending = _PendingModelTestScope(
+            exhaustivity: resolvedExhaustivity,
+            dependencies: dependencies,
+            exclusionLayers: exclusionLayers,
+            diagnostics: parentDiagnostics.union(diagnostics)
+        )
         // Give each test its own BackgroundCallQueue so parallel tests cannot observe
         // each other's in-flight Observed pipeline updates.
         let testTag = test.name
@@ -1077,13 +1099,16 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
+    ///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+    ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
     public static func modelTesting(
         _ modifier: Exhaustivity,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
         excluding: (AnyKeyPath & Sendable)...,
-        including: (AnyKeyPath & Sendable)...
+        including: (AnyKeyPath & Sendable)...,
+        diagnostics: ModelTestingDiagnostics = []
     ) -> Self {
-        Self(modifier: modifier, dependencies: dependencies, excluding: excluding, including: including)
+        Self(modifier: modifier, dependencies: dependencies, excluding: excluding, including: including, diagnostics: diagnostics)
     }
 
     /// Activates model testing infrastructure for the test function or suite.
@@ -1123,13 +1148,16 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
+    ///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+    ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
     public static func modelTesting(
         exhaustivity: Exhaustivity = .inherited,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
         excluding: (AnyKeyPath & Sendable)...,
-        including: (AnyKeyPath & Sendable)...
+        including: (AnyKeyPath & Sendable)...,
+        diagnostics: ModelTestingDiagnostics = []
     ) -> Self {
-        Self(modifier: exhaustivity, dependencies: dependencies, excluding: excluding, including: including)
+        Self(modifier: exhaustivity, dependencies: dependencies, excluding: excluding, including: including, diagnostics: diagnostics)
     }
 
     /// Activates model testing infrastructure with default settings.

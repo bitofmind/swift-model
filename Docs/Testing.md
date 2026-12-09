@@ -151,7 +151,8 @@ struct EditorIntegrationTests {
 ```
 
 `expect` still waits for the predicate and still fails if it never holds; only the check
-for unasserted changes is gone. Prefer `await expect` over a plain `#expect` for tracked
+for unasserted changes is gone. To see what such a suite no longer checks, add
+`diagnostics: .skippedAssertions` (see [Seeing what exhaustivity skips](#seeing-what-exhaustivity-skips)). Prefer `await expect` over a plain `#expect` for tracked
 values even at `.off`, because a `#expect` doesn't wait for the model's async work.
 
 Between the two, narrow exhaustivity to what an integration test can reasonably own: drop
@@ -278,6 +279,30 @@ extension Trait where Self == ModelTestingTrait {
 
 The key paths must be visible from the test, so excluding an `internal` property needs
 `@testable import`, and a `private` property can't be named (it is already exempt).
+
+#### Seeing what exhaustivity skips
+
+Turn on diagnostics to see what a test's settings hide without making the test stricter.
+Each diagnostic is recorded as a known issue: Xcode shows it as an expected failure and
+`swift test` counts it among the known issues, but the test still passes.
+
+```swift
+@Suite(.modelTesting(exhaustivity: .off, diagnostics: .skippedAssertions))
+struct EditorIntegrationTests { ... }
+
+@Test(.modelTesting(diagnostics: .settleDiscards)) func refresh() async { ... }
+```
+
+| Diagnostic | Reports |
+|---|---|
+| `.skippedAssertions` | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
+| `.settleDiscards` | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
+| `.all` | both |
+
+Use them when deciding how strict a suite can be, or when a `settle()` might be hiding a
+change a test should assert. Properties excluded with `@ModelExcluded`, a storage key's
+`excluded:` or a test-side `excluding:` are not reported. `withModelTesting(diagnostics:)`
+takes them too, and a nested scope adds its diagnostics to the enclosing scope's.
 
 #### Measuring what exhaustive testing would report
 

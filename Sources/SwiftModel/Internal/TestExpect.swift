@@ -144,6 +144,7 @@ extension TestAccess {
                 // to quiet down before resetting exhaustivity.
                 let settled = await waitUntilSettled(at: fileAndLine)
                 if !settled { return }
+                _reportSettleDiscards(resetting, at: fileAndLine)
                 _applyResetting(resetting)
                 return
             }

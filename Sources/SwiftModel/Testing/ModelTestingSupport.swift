@@ -91,20 +91,25 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
     /// Test-side exclusion layers from the enclosing traits, plus this scope's own.
     package let initialExclusionLayers: [ExclusionLayer]
 
+    /// The diagnostics turned on by this scope and the scopes enclosing it.
+    package let diagnostics: ModelTestingDiagnostics
+
     package convenience init(
         exhaustivity: _ExhaustivityBits,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
         exhaustionNote: String? = nil
     ) {
-        self.init(exhaustivity: exhaustivity, dependencies: dependencies, exclusionLayers: [], exhaustionNote: exhaustionNote)
+        self.init(exhaustivity: exhaustivity, dependencies: dependencies, exclusionLayers: [], diagnostics: [], exhaustionNote: exhaustionNote)
     }
 
     package init(
         exhaustivity: _ExhaustivityBits,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
         exclusionLayers: [ExclusionLayer],
+        diagnostics: ModelTestingDiagnostics = [],
         exhaustionNote: String? = nil
     ) {
+        self.diagnostics = diagnostics
         self.initialExclusionLayers = exclusionLayers
         self._exclusionLayers = exclusionLayers
         self.initialExhaustivity = exhaustivity
