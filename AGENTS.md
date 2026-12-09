@@ -134,6 +134,10 @@ struct MyTests {
   `Examples/Onboarding/OnboardingTests/OnboardingTests.swift:sendsEventOnValidUsername`.
   Also use `settle()` after `withAnchor()` to get past activation side effects,
   and before `TestClock.advance` so the consumer's `clock.sleep` is registered first.
+- **`#expect`** is for return values, locals and off-model state (mocks, `LockIsolated`).
+  Assert model state that changes asynchronously with `expect`, never `settle()` then
+  `#expect`. To check that something did *not* happen, advance the clock and then
+  `await settle { !condition }`, because `expect { !condition }` passes on the initial value.
 - **`.modelTesting(.adding(.transitions))`** (per suite) makes `expect` match the
   recorded sequence of writes instead of the live value. Use it when the
   initial state already satisfies the predicate and you want the real transition.
