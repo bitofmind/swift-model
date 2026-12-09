@@ -10,7 +10,8 @@ every count; their share of all logged findings is reported separately, by mecha
 Reads the JSON lines written under SWIFT_MODEL_EXHAUSTIVITY_LOG=<path> (see
 Docs/Testing.md) and prints how many tests have findings and how the findings
 split by category, site, epoch, origin (which activation caused a write, if any) and depth, plus the properties that account for
-most of them. Standard library only; the output is stable for the same input.
+most of them. Logs that carry "scope" also get a section on scoping the check to the models a test
+asserted on: how many tests would still fail if only those models (or their subtrees) were checked. Standard library only; the output is stable for the same input.
 """
 import argparse
 import json
@@ -161,7 +162,45 @@ def main():
                 if (r.get("model", "?"), r.get("property", "?")) not in ignored[r.get("suite", "?")]]
         remaining_tests = len({r.get("test", "?") for r in kept})
         print(f"  {k:<4}{len(kept):>10}{pct(total - len(kept), total):>10}  {remaining_tests:>20}")
+
+    scope_section(everything, records)
     return 0
+
+
+def scope_section(everything, records):
+    """Scoping the check to the models a test asserted on (logs with "scope" only).
+
+    A test "would fail" if it has a finding that reaches a check (not dropped by a settle)
+    and whose final value differs from its baseline. "So far" uses what the test had asserted
+    on at the check; "whole test" uses every model it asserted on, from the end-of-test line.
+    """
+    if not any("scope" in r for r in records):
+        return
+    asserted = {r.get("test", "?"): set(r.get("contexts", [])) for r in everything if r.get("kind") == "asserted"}
+    failing = [r for r in records if r.get("site") != "settle_discard" and not r.get("equal")]
+    print("\nScope: findings that reach a check, by where they sit relative to asserted models")
+    share_total = len(failing)
+    for key, count in sorted(Counter(r.get("scope", "?") for r in failing).items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  {key:<28}{count:>8}  {pct(count, share_total)}")
+
+    def whole(r, subtree):
+        lineage = r.get("lineage") or []
+        contexts = asserted.get(r.get("test", "?"))
+        if contexts is None or not lineage:
+            return False
+        return any(c in contexts for c in (lineage if subtree else lineage[:1]))
+
+    rules = [
+        ("check everything (today)", lambda r: True),
+        ("so far: asserted models", lambda r: r.get("scope") == "asserted"),
+        ("so far: asserted subtrees", lambda r: r.get("scope") in ("asserted", "below_asserted")),
+        ("whole test: asserted models", lambda r: whole(r, False)),
+        ("whole test: asserted subtrees", lambda r: whole(r, True)),
+    ]
+    print("\nTests that would fail if the check covered only")
+    for name, keep in rules:
+        tests = {r.get("test", "?") for r in failing if keep(r)}
+        print(f"  {name:<32}{len(tests):>8}")
 
 
 if __name__ == "__main__":
