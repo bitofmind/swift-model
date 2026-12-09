@@ -148,7 +148,12 @@ enum ExhaustivityAudit {
     struct ContextInfo: Sendable {
         var chain: String
         var depth: Int
+        /// The context itself, then its ancestors up to the root, as opaque ids. Used to tell
+        /// whether a finding sits on, or below, a model the test asserted on.
+        var lineage: [Int] = []
     }
+
+    static func id(_ context: AnyContext) -> Int { ObjectIdentifier(context).hashValue }
 
     /// Most writes the audit keeps per path between two checks.
     static let queueCap = 200
@@ -160,8 +165,10 @@ enum ExhaustivityAudit {
     /// first seen).
     static func write(_ record: [String: Any], to configuration: Configuration) {
         var keyed = record
+        // A finding is the same finding wherever it is seen: these describe the check, not the write.
         keyed["site"] = nil
         keyed["configured"] = nil
+        keyed["scope"] = nil
         guard let key = try? JSONSerialization.data(withJSONObject: keyed, options: [.sortedKeys]),
               let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) else { return }
         let dedupeKey = (configuration.logPath ?? "") + "\0" + String(decoding: key, as: UTF8.self)
@@ -217,6 +224,10 @@ enum ExhaustivityAudit {
         private var metadataUpdates: [AnyHashable: Entry] = [:]
         private var preferenceUpdates: [AnyHashable: Entry] = [:]
         private var probeCallEpochs: [ObjectIdentifier: [Epoch]] = [:]
+        /// Contexts the test has asserted on so far: a predicate of `expect` / `require` /
+        /// `settle` read one of their data properties (reading a child model or a container
+        /// of models only navigates, so it does not count).
+        private var assertedContexts: Set<Int> = []
 
         init(configuration: Configuration, test: TestInfo) {
             self.configuration = configuration
@@ -251,16 +262,45 @@ enum ExhaustivityAudit {
 
         func currentEpochValue() -> Epoch { lock.withLock { currentEpoch() } }
 
+        // MARK: Scope
+
+        /// A predicate read a data property of `context`.
+        func noteAssertedRead(_ context: AnyContext) {
+            let id = ExhaustivityAudit.id(context)
+            lock.withLock { _ = assertedContexts.insert(id) }
+        }
+
+        /// Where a finding sits relative to the models asserted on so far: `asserted` (on one),
+        /// `below_asserted` (on a descendant of one), `outside`, or `none_asserted` when the
+        /// test has not asserted on any model yet.
+        private func scope(of lineage: [Int]) -> String {
+            lock.withLock {
+                if assertedContexts.isEmpty { return "none_asserted" }
+                guard let first = lineage.first else { return "outside" }
+                if assertedContexts.contains(first) { return "asserted" }
+                return lineage.dropFirst().contains(where: assertedContexts.contains) ? "below_asserted" : "outside"
+            }
+        }
+
+        /// Logs the contexts the test asserted on, once, at the end of the test, so a summary can
+        /// also scope by what the whole test asserted rather than what it had asserted so far.
+        func emitAssertedContexts() {
+            let ids = lock.withLock { assertedContexts.sorted() }
+            ExhaustivityAudit.write(["kind": "asserted", "test": test.id, "suite": test.suite, "contexts": ids], to: configuration)
+        }
+
         // MARK: Recording
 
         func describe(_ context: AnyContext) -> ContextInfo {
             var names: [String] = []
+            var lineage: [Int] = []
             var current: AnyContext? = context
             while let c = current, names.count < 64 {
                 names.append(c.typeDescription)
+                lineage.append(ExhaustivityAudit.id(c))
                 current = c.parents.first
             }
-            return ContextInfo(chain: names.reversed().joined(separator: ">"), depth: names.count - 1)
+            return ContextInfo(chain: names.reversed().joined(separator: ">"), depth: names.count - 1, lineage: lineage)
         }
 
         func recordWrite(path: AnyKeyPath, area: _ExhaustivityBits, model: String, property: String, info: ContextInfo, excluded: ExhaustivityExclusionSource? = nil, original: @autoclosure () -> Any?, value: Any, transactionID: UInt) {
@@ -383,13 +423,13 @@ enum ExhaustivityAudit {
         private func log(_ entry: Entry, change: String, equal: Bool, site: Site, exhaustivity: _ExhaustivityBits) {
             emit(
                 category: entry.category, model: entry.model, property: entry.property, chain: entry.info.chain,
-                depth: entry.info.depth, isDependency: entry.isDependency, site: site,
+                depth: entry.info.depth, lineage: entry.info.lineage, isDependency: entry.isDependency, site: site,
                 configured: site != .settleDiscard && exhaustivity.contains(entry.area),
                 epoch: entry.epoch, origin: entry.origin, equal: equal, change: change, excluded: entry.excluded
             )
         }
 
-        func emit(category: String, model: String, property: String, chain: String, depth: Int, isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, origin: Origin? = nil, equal: Bool, change: String, excluded: ExhaustivityExclusionSource? = nil) {
+        func emit(category: String, model: String, property: String, chain: String, depth: Int, lineage: [Int] = [], isDependency: Bool, site: Site, configured: Bool, epoch: Epoch, origin: Origin? = nil, equal: Bool, change: String, excluded: ExhaustivityExclusionSource? = nil) {
             ExhaustivityAudit.write([
                 "test": test.id,
                 "suite": test.suite,
@@ -406,6 +446,8 @@ enum ExhaustivityAudit {
                 "activated": origin?.model ?? NSNull(),
                 "equal": equal,
                 "excluded": excluded?.rawValue ?? NSNull(),
+                "scope": scope(of: lineage),
+                "lineage": lineage,
                 "change": ExhaustivityAudit.summarize(change)
             ], to: configuration)
         }
@@ -423,6 +465,7 @@ extension TestAccess {
         let loggedState = audit.drain([.updates, .metadata, .preference], site: site, exhaustivity: exhaustivity)
         // A state difference no recorded write explains (the configured check's structural
         // diff finds it) is only looked for at the end, because the diff is costly.
+        if site == .endOfTest { audit.emitAssertedContexts() }
         if site == .endOfTest, !loggedState {
             let snapshots = lock { (frozenCopy(expectedState), frozenCopy(lastState)) }
             let diff = threadLocals.withValue(true, at: \.includeChildrenInMirror) {
@@ -461,7 +504,7 @@ extension TestAccess {
             let info = audit.describe(event.context)
             audit.emit(
                 category: "event", model: event.context.typeDescription, property: String(describing: type(of: event.event)),
-                chain: info.chain, depth: info.depth, isDependency: false, site: site,
+                chain: info.chain, depth: info.depth, lineage: info.lineage, isDependency: false, site: site,
                 configured: site != .settleDiscard && exhaustivity.contains(.events),
                 epoch: event.auditEpoch ?? .test, origin: event.auditOrigin, equal: false, change: ExhaustivityAudit.dump(event.event)
             )

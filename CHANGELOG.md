@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **The exhaustivity audit records where a write sits relative to the models the test asserted on.** Findings carry `"scope": "asserted" | "below_asserted" | "outside" | "none_asserted"` and `"lineage"` (ids of the written model and its ancestors), and each test ends with an `"asserted"` line listing the models it asserted on. A model counts as asserted when an `expect`, `require` or `settle` predicate reads one of its data properties; reading a child model only to reach into it doesn't count. `scripts/exhaustivity-audit-summary` shows how many tests would still fail if the check covered only the asserted models or their subtrees. This measures whether scoping exhaustivity to what a test is about would make it usable for integration tests.
+
+### Changed
+
+- **The Testing guide now says when to use full exhaustivity.** Keep it for tests of one model or a small feature. For integration tests that anchor a large root, turn it off at the suite level and assert what the test is about, or narrow it. See [Unit tests and integration tests](Docs/Testing.md#unit-tests-and-integration-tests).
+
 ---
 
 ## [1.9.0] — Excluded properties, computed environment and memoize isolation

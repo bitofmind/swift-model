@@ -29,6 +29,23 @@ private struct AuditLog {
     func remove() { try? FileManager.default.removeItem(atPath: path) }
 }
 
+@Model private struct AuditScopeLeaf {
+    var y = 0
+}
+
+@Model private struct AuditScopeChild {
+    var x = 0
+    var z = 0
+    var leaf = AuditScopeLeaf()
+}
+
+@Model private struct AuditScopeRoot {
+    var a = 0
+    var b = 0
+    var left = AuditScopeChild()
+    var right = AuditScopeChild()
+}
+
 @Model private struct AuditOffModel {
     var shown = 0
     var hidden = 0
@@ -207,6 +224,57 @@ struct ExhaustivityAuditTests {
         #expect(childActivate["activated"] as? String == "AuditOriginChild")
         #expect(childActivate["epoch"] as? String == "test")
         #expect(line("AuditOriginChild", "fromActivateTaskOther")["origin"] as? String == "added_activation")
+    }
+
+    @Test func recordsScopeRelativeToAssertedModels() async {
+        let log = AuditLog()
+        defer { log.remove() }
+        let model = log.anchor(AuditScopeRoot())
+        model.b = 1
+        await settle()
+
+        model.left.x = 1
+        model.left.z = 1
+        model.left.leaf.y = 1
+        model.right.x = 1
+        model.a = 1
+        // Reads `model.left` only to navigate: the root is not asserted on, `left` is.
+        await expect { model.left.x == 1 }
+
+        func scope(_ model: String, _ property: String) -> String? {
+            log.findings(model, property: property).first?["scope"] as? String
+        }
+        #expect(scope("AuditScopeRoot", "b") == "none_asserted")
+        #expect(scope("AuditScopeChild", "z") == "asserted")
+        #expect(scope("AuditScopeLeaf", "y") == "below_asserted")
+        #expect(scope("AuditScopeRoot", "a") == "outside")
+        #expect(log.findings("AuditScopeChild", property: "x").map { $0["scope"] as? String } == ["outside"])
+
+        // The finding's own context comes first in its lineage, the root last.
+        let leafLineage = log.findings("AuditScopeLeaf", property: "y").first?["lineage"] as? [Int] ?? []
+        #expect(leafLineage.count == 3)
+    }
+
+    @Test func recordsAssertedContextsAtEndOfTest() async {
+        let log = AuditLog()
+        defer { log.remove() }
+        let tester = ExhaustivityAudit.$testConfiguration.withValue(.init(logPath: log.path)) {
+            ModelTester(AuditScopeRoot(), exhaustivity: .off)
+        }
+        let model = tester.model
+        model.left.x = 1
+        model.right.leaf.y = 1
+        let here = FileAndLine(fileID: #fileID, filePath: #filePath, line: #line, column: #column)
+        await tester.access.expect(
+            settleResetting: nil, at: here,
+            predicates: [.init(predicate: { model.left.x == 1 && model.right.leaf.y == 1 }, fileAndLine: here)]
+        )
+        tester.access.checkExhaustion(at: tester.fileAndLine, includeUpdates: false, checkTasks: true)
+        tester.cleanupHandledExternally = true
+
+        let asserted = log.lines.filter { $0["kind"] as? String == "asserted" }
+        #expect(asserted.count == 1)
+        #expect((asserted.first?["contexts"] as? [Int])?.count == 2)
     }
 
     @Test func testWritesHaveNoOrigin() async {
