@@ -761,6 +761,12 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
         guard let assertContext else { return nil }
 
+        // The audit's scope measurement: this predicate asserts on `context`, unless the read
+        // only navigates to a child model or a container of models.
+        if let auditShadow, !(Value.self is any ModelContainer.Type) {
+            auditShadow.noteAssertedRead(context)
+        }
+
         // Compose Root→M path with M._modelState→Value path to get Root→Value path.
         // Guard: _EmptyModelState models (no tracked vars) have _modelStateKeyPath defaulting to
         // fatalError() — the macro only generates it when tracked vars exist. Calling it on an

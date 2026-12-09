@@ -116,6 +116,54 @@ is `.inherited`, so a bare `withModelTesting { }` or `@Test(.modelTesting)` insi
 (`.full`, `.off`, `.state`, …) *override* what they inherit; relative modifiers
 (`.adding`, `.removing`) compose with it. With no enclosing scope the base is `.full`.
 
+#### Unit tests and integration tests
+
+Exhaustivity checks everything the anchored model tree did, not just the model a test is
+about. How useful that is depends on what the test anchors.
+
+**A test of one model, or a small feature, is where exhaustivity pays off.** The action is
+small, its effects are part of what the model promises, and "nothing else changed" is
+worth asserting. It catches a property written as a side effect, a stray event, a
+fire-and-forget write that returned to its original value, and an observer that keeps
+firing. Keep these tests at `.full`.
+
+**A test that anchors a large root is an integration test.** An app, document or session
+model composes many children, and its children start observers in `onActivate()`. One
+action then ripples into dozens of properties across the tree, most of them owned by
+other models and incidental to what the test checks. At `.full`, such a test has to
+assert the implementation details of every model it touches. It breaks when any of them
+changes, and in practice the failure gets "fixed" by copying the reported values into the
+test, which defeats the point of the check. For these suites, turn exhaustivity off and
+assert what the test is about:
+
+```swift
+@Suite(.modelTesting(exhaustivity: .off))
+struct EditorIntegrationTests {
+    @Test func dropsClipOnTimeline() async {
+        let editor = EditorModel().withAnchor()
+        editor.drop(clip, at: .seconds(4))
+        await expect { editor.timeline.clips.map(\.start) == [.seconds(4)] }
+    }
+
+    // Opt a test back in where the whole effect matters.
+    @Test(.modelTesting(exhaustivity: .full)) func undoRestoresEverything() async { ... }
+}
+```
+
+`expect` still waits for the predicate and still fails if it never holds; only the check
+for unasserted changes is gone. Prefer `await expect` over a plain `#expect` for tracked
+values even at `.off`, because a `#expect` doesn't wait for the model's async work.
+
+Between the two, narrow exhaustivity to what an integration test can reasonably own: drop
+events (`.removing(.events)`) or check `.state` only, exclude bookkeeping with
+`@ModelExcluded` (below), use `settle()` after setting up the test so the setup writes are
+not reported, and wrap noisy steps in `withExhaustivity(.off) { }`.
+
+The Composable Architecture landed on the same split for its `TestStore`: exhaustive by
+default, with non-exhaustive stores recommended for testing the integration of many
+features. To see where a suite stands before choosing, run it with the audit (see
+[Measuring what exhaustive testing would report](#measuring-what-exhaustive-testing-would-report)).
+
 #### Excluding bookkeeping properties
 
 Some properties are bookkeeping: a scenario log, a ledger, a generation counter, a clock's
@@ -246,7 +294,7 @@ collected in one place. A finding has the fields `test`, `suite`, `category` (`s
 `settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
 real failure already), `epoch`, `origin`, `activated`, `equal` (the final value equals the baseline), `excluded` (what kept the write out of exhaustivity, so no test reports it:
 `attribute` for `@ModelExcluded`, `storage` for a key's `excluded:`, `test` for a test-side
-`excluding:`; `null` for a reportable write) and `change`.
+`excluding:`; `null` for a reportable write), `scope`, `lineage` and `change`.
 
 `epoch` says when the write happened: `activation` (synchronously in `withAnchor` /
 `onActivate`, or by a task started there until the first `expect` or `settle` has finished),
@@ -262,6 +310,15 @@ or `null` when the test made the write itself. `activated` names the model whose
 runs, so a clock or heartbeat observer started in `onActivate()` shows up as
 `root_activation` in the `test` epoch.
 
+`scope` says where the write sits relative to the models the test had asserted on when the
+check ran, meaning the models whose data properties an `expect`, `require` or `settle`
+predicate read (reading a child model or a collection of models only to reach into it
+doesn't count): `asserted` (on one of them), `below_asserted` (on a descendant of one),
+`outside`, or `none_asserted` before the test has asserted on any model. `lineage` lists
+opaque ids of the written model and its ancestors, the model first. At the end of each test
+the audit also writes one `"kind": "asserted"` line with the ids of every model the test
+asserted on, so a summary can scope by the whole test as well.
+
 ```bash
 SWIFT_MODEL_EXHAUSTIVITY_LOG=/tmp/audit.jsonl scripts/test
 scripts/exhaustivity-audit-summary /tmp/audit.jsonl
@@ -273,7 +330,10 @@ dropped and findings that reach a check, the models activated mid-test whose act
 causes the most findings, the equal-value share, the most frequent properties, and how many
 findings remain if each suite's top 1, 3, 5 or 10 properties are ignored. Findings with an
 `excluded` mechanism are left out of all of these; the summary reports their count
-separately, by mechanism, so the effect of the exclusions stays measurable.
+separately, by mechanism, so the effect of the exclusions stays measurable. For logs with
+`scope`, it also shows how many tests would still fail if the check covered only the
+models the test asserted on, or their subtrees, both as asserted so far and over the
+whole test.
 
 ### Settling
 
