@@ -31,6 +31,7 @@ private final class DiagnosticsReporter: @unchecked Sendable {
         }
     }
 
+#if canImport(Dispatch)
     /// Loads once the test opens `gate`: the task's job is running (blocked) meanwhile.
     func load(after gate: Gate) {
         node.task {
@@ -38,6 +39,7 @@ private final class DiagnosticsReporter: @unchecked Sendable {
             value = 1
         }
     }
+#endif
 
     func increment() { value += 1 }
 
@@ -54,12 +56,14 @@ private var racyReadsSupported: Bool {
     return false
 }
 
+#if canImport(Dispatch)
 /// Blocks a model task until the test opens it.
 private final class Gate: Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     func wait() { semaphore.wait() }
     func open() { semaphore.signal() }
 }
+#endif
 
 private func readValue(_ model: RacyModel) -> Int { model.value }
 
@@ -211,6 +215,7 @@ struct ModelTestingDiagnosticsTests {
         #expect(reporter.known.contains { $0.contains("RacyModel.value") })
     }
 
+#if canImport(Dispatch)
     @Test func racyReadsFlagsReadThatTheModelChangedAfterwards() async {
         let reporter = await report(diagnostics: .racyReads) {
             let model = RacyModel().withAnchor()
@@ -223,6 +228,7 @@ struct ModelTestingDiagnosticsTests {
         guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value was read outside expect") && $0.contains("still had work running") })
     }
+#endif
 
     @Test func racyReadsIgnoresReadAfterSynchronousWrite() async {
         let reporter = await report(diagnostics: .racyReads) {
