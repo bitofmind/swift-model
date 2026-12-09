@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.9.0] — Excluded properties, computed environment and memoize isolation
+
 ### Added
 
 - **`@ModelExcluded` excludes a stored property of a `@Model` from the framework systems that would otherwise treat every change to it as significant.** Logs, ledgers, generation counters, a clock's `time` and caches are written by almost every action, so authors turn exhaustivity off for whole suites to cope, which loses all its value. Declare it once on the property instead. A bare `@ModelExcluded` excludes it from **every** system that understands exclusions, **including ones added in later releases**; name the systems to opt out of only those: `@ModelExcluded(.exhaustivity)`, `@ModelExcluded(.undo, .modifications)` (`ModelExclusion`). `.exhaustivity`: an unasserted write is never reported, at any exhaustivity, including under `.transitions`, the same as for a `private` property; the property is tracked as usual and `expect { model.log.count == 2 }` still works. `.undo`: `trackUndo()` does not record it (an explicit `trackUndo(\.x)` still does). `.modifications`: `observeModifications()` does not fire for it. `@Model` copies the attribute's arguments into the generated `visit`, so the flags are type-checked rather than parsed. It is a compile error on a computed or `let` property, outside a `@Model`, or with `@ModelRef` / `@ModelDependency`, and a warning on a `private` property that names only `.exhaustivity`. See [Testing](Docs/Testing.md#excluding-bookkeeping-properties).
