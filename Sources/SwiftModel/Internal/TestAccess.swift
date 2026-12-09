@@ -159,12 +159,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     var exhaustivity: _ExhaustivityBits = .full
     /// The diagnostics the test turned on (`.modelTesting(diagnostics:)`). Guarded by `lock`.
-    var diagnostics: ModelTestingDiagnostics = [] {
-        didSet { _racyReadsEnabled = diagnostics.contains(.racyReads) }
-    }
-    /// Mirrors `diagnostics.contains(.racyReads)` for the read path, without the lock. Set
-    /// before the model is handed to the test.
-    nonisolated(unsafe) var _racyReadsEnabled = false
+    var diagnostics: ModelTestingDiagnostics = []
+    /// Whether `.racyReads` is on, for the read path without the lock. Fixed at init,
+    /// before the model activates and its tasks start reading.
+    let _racyReadsEnabled: Bool
     /// `.racyReads` bookkeeping. Guarded by `lock`.
     var racyReadState = RacyReadState()
     var showSkippedAssertions: Bool {
@@ -512,8 +510,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// polluting — the shared one.
     let tickScheduler: GlobalTickScheduler
 
-    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = []) {
+    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = [], diagnostics: ModelTestingDiagnostics = []) {
         self.exclusionLayers = exclusionLayers
+        self.diagnostics = diagnostics
+        _racyReadsEnabled = diagnostics.contains(.racyReads)
         auditShadow = ExhaustivityAudit.makeShadow()
         expectedState = model.frozenCopy
         lastState = model.frozenCopy
