@@ -167,6 +167,21 @@ final class ThreadLocals: @unchecked Sendable {
     /// is supposed to prevent.
     @exclusivity(unchecked) var isInsideMemoizeObserve = false
 
+    /// Set while an observer's *first* `observe()` runs (`ObservationTracking.update`'s
+    /// `withObservationTracking` branch). Model reads then skip Apple's `registrar.access(...)`
+    /// and are tracked by the observer's gap shadow alone.
+    ///
+    /// The first `observe()` runs inline on the reading thread, so it can be nested in the
+    /// reader's own `withObservationTracking` (a SwiftUI body, an outer `Observed` or memoize).
+    /// Observation merges a nested tracking's accesses into the enclosing one, so every model
+    /// property a memoize reads on its cold read would also become a dependency of the reader,
+    /// once: the first change to any of them notified the reader even when the memoized value
+    /// stayed the same. The shadow subscribes to the same reads synchronously, so the first
+    /// change still schedules the re-evaluation, which runs on the background queue with no
+    /// enclosing tracking and re-tracks through Apple as usual. Reads of plain `@Observable`
+    /// objects are not model reads and still go through the inner `withObservationTracking`.
+    @exclusivity(unchecked) var tracksModelReadsByShadowOnly = false
+
     /// While `isLockHeldBackgroundCallsScopeOpen` is set, `ObservationTracking.onObservedChange`
     /// defers its `backgroundCallQueue(performUpdate)` enqueue into this array
     /// (materialised on first use) instead of enqueuing inline. Used by all write paths (`Context.subscript._modify`,

@@ -154,11 +154,8 @@ struct ComputedEnvironmentObservationTests {
         let editor = CWHoverEditor().withAnchor()
         let row = editor.rows[0]
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            // Warm the memoize first. A memoize's first evaluation sets up its tracking with a
-            // nested withObservationTracking, whose accesses Observation merges into an
-            // enclosing one, so a cold read inside an observer also registers the memoize's
-            // inputs, once. That is memoize behaviour, independent of the environment.
-            _ = row.node.environment.cwHoveredRow
+            // Cold on purpose: the memoize's first evaluation must not leak its inputs to
+            // this outer tracking either (see MemoizeIsolationTests).
             let changed = LockedValue(false)
             withObservationTracking {
                 _ = row.node.environment.cwHoveredRow

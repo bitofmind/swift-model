@@ -426,7 +426,10 @@ internal func update<T: Sendable>(
             }
         }
 
-        @Sendable func observe() -> T {
+        /// `initial`: the first evaluation, run inline on the reading thread. Its model reads
+        /// are tracked by the shadow only, so they can't leak into an enclosing
+        /// `withObservationTracking` (see `ThreadLocals.tracksModelReadsByShadowOnly`).
+        @Sendable func observe(initial: Bool = false) -> T {
             // Two-pronged isolation for the memoize body against outer observers:
             //
             //   1. `usingActiveAccess(nil)` clears swift-model's `ModelAccess.$active`
@@ -445,12 +448,14 @@ internal func update<T: Sendable>(
             //      either of the above), so memoize's own dependency tracking is intact.
             //
             // Together these close the swift-model side of the memoize observation
-            // barrier. The Apple side (nested `withObservationTracking` frames seeing
-            // each other's reads) cannot be suppressed from outside the public API —
-            // a parent SwiftUI body's `withObservationTracking` will still register the
-            // same reads via `registrar.access(...)` — so memoize on iOS 17+ guarantees
-            // *freshness dedup* but not full *observation isolation* against the
-            // SwiftUI re-render layer.
+            // barrier. The Apple side is nesting: Observation merges a nested
+            // `withObservationTracking`'s accesses into the enclosing one. Only the
+            // first observe() can be nested in a reader's tracking (a SwiftUI body,
+            // an outer Observed or memoize): later ones run from performUpdate on the
+            // background queue. So the first one leaves model reads to the shadow
+            // (`tracksModelReadsByShadowOnly`) and nothing reaches the reader. Reads
+            // of plain `@Observable` objects inside `access()` still register with
+            // Apple and so still merge outward on that first call.
             //
             // Shadow gap-race detector: see the long doc-comment above the
             // `let shadow = …` declaration at the top of this branch. The
@@ -466,7 +471,9 @@ internal func update<T: Sendable>(
                     withObservationTracking {
                         usingActiveAccess(nil) {
                             threadLocals.withValue(true, at: \.isInsideMemoizeObserve) {
-                                access()
+                                threadLocals.withValue(initial, at: \.tracksModelReadsByShadowOnly) {
+                                    access()
+                                }
                             }
                         }
                     } onChange: {
@@ -524,7 +531,7 @@ internal func update<T: Sendable>(
         }
         performUpdateBox.setValue(performUpdate)
 
-        updateInitial(with: observe())
+        updateInitial(with: observe(initial: true))
 
         // node.touch() support for the withObservationTracking path:
         // withObservationTracking's onChange fires only on actual value changes and is

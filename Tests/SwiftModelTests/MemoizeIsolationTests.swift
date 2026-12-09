@@ -33,6 +33,80 @@ import ConcurrencyExtras
 @Suite(.modelTesting(exhaustivity: .off))
 struct MemoizeIsolationTests {
 
+    // MARK: Apple-level isolation (a SwiftUI body, an outer Observed or memoize)
+
+    /// A cold memoize read inside an outer `withObservationTracking` must leave the outer
+    /// depending on the memoize only. Observation merges a nested tracking's accesses into
+    /// the enclosing one, and the memoize's first evaluation used to run its own tracking
+    /// nested in the reader's, so a change to an input that left the memoized value the same
+    /// still notified the reader, once.
+    @Test func coldReadDoesNotLeakInputsToOuterTracking() async {
+        guard #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) else { return }
+        let model = BucketModel().withAnchor()
+        let changed = LockIsolated(false)
+        withObservationTracking {
+            _ = model.bucket            // cold: the first read sets the memoize up
+        } onChange: {
+            changed.setValue(true)
+        }
+        model.value = 3                 // bucket stays 0
+        await settle()
+        #expect(!changed.value, "the outer tracking was notified for an input of the memoize")
+        model.value = 12                // bucket 0 → 1
+        await settle()
+        #expect(changed.value)
+        #expect(model.bucket == 1)
+    }
+
+    /// The same, one level down: a cold memoize read inside another memoize's first
+    /// evaluation. The outer memoize must not take the inner one's inputs as its own, so an
+    /// input change that leaves the inner value the same schedules no re-evaluation of the
+    /// outer one. (A later *read* of the outer memoize recomputes it regardless: an inner
+    /// memoize going dirty marks its readers dirty, see `MemoizeChainFreshnessTests`.)
+    @Test func coldNestedMemoizeDoesNotLeakIntoOuterMemoize() async {
+        guard #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) else { return }
+        let model = BucketModel().withAnchor()
+        #expect(model.label == "bucket 0")  // both cold
+        await settle()
+        let before = model.labelComputes.value
+        model.value = 3                     // bucket stays 0
+        await settle()
+        #expect(model.labelComputes.value == before, "the outer memoize re-ran for an input of the inner one")
+        #expect(model.label == "bucket 0")
+    }
+
+    /// The first evaluation is tracked by the shadow alone: a change right after it must
+    /// still reach the memoize, on both the first and the following changes.
+    @Test(arguments: UpdatePath.allCases)
+    func coldMemoizeStillTracksItsInputs(updatePath: UpdatePath) async {
+        let model = updatePath.withOptions { BucketModel().withAnchor() }
+        #expect(model.bucket == 0)
+        model.value = 25
+        await settle()
+        #expect(model.bucket == 2)
+        model.value = 5
+        await settle()
+        #expect(model.bucket == 0)
+    }
+
+    /// An outer observer created after the cold read still follows the memoize.
+    @Test func observedOfColdMemoizeFollowsChanges() async {
+        let model = BucketModel().withAnchor()
+        let values = LockIsolated<[Int]>([])
+        let task = Task {
+            for await bucket in Observed({ model.bucket }) {
+                values.withValue { $0.append(bucket) }
+            }
+        }
+        defer { task.cancel() }
+        try? await waitUntil(values.value == [0])
+        model.value = 3
+        model.value = 15
+        try? await waitUntil(values.value == [0, 1])
+        await settle()
+        #expect(values.value == [0, 1])
+    }
+
     @Test(arguments: UpdatePath.allCases)
     func produceReadsAreShieldedFromOuterAccess(updatePath: UpdatePath) async {
         let model = updatePath.withOptions { IsolationModel().withAnchor() }
@@ -189,6 +263,22 @@ private final class RecordingAccess: ModelAccess, @unchecked Sendable {
             recordedWritablePaths.withValue { $0.append("\(M.self).<\(Value.self)>") }
         }
         return nil
+    }
+}
+
+@Model private struct BucketModel {
+    var value: Int = 0
+    let labelComputes = LockIsolated(0)
+
+    var bucket: Int {
+        node.memoize(for: "bucket") { value / 10 }
+    }
+
+    var label: String {
+        node.memoize(for: "label") {
+            labelComputes.withValue { $0 += 1 }
+            return "bucket \(bucket)"
+        }
     }
 }
 

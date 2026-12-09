@@ -1400,6 +1400,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             // 1. Register the access — BEFORE the read (see the invariant above). `token` is
             // nil exactly when `useObservationRegistrar` is false.
             if let token, !(tl.isInsideAsyncPerformUpdate && cachedActive != nil),
+               !tl.tracksModelReadsByShadowOnly,
                #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
                 currentThreadObservationRegistrar.access(
                     _StateObserver<M._ModelState>(),
@@ -1467,6 +1468,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let tl = threadLocals
         if tl.isInsideMemoizeProduce || tl.untrackedReads { return }
         guard useObservationRegistrar,
+              !tl.tracksModelReadsByShadowOnly,
               !(tl.isInsideAsyncPerformUpdate && ModelAccess.active != nil) else { return }
         let observer = _StateObserver<M._ModelState>()
         currentThreadObservationRegistrar.access(observer, keyPath: kp())
