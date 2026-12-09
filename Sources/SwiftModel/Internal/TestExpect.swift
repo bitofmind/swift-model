@@ -452,7 +452,10 @@ extension TestAccess {
     /// `.passed`, we re-evaluate `expression` on the caller's task to
     /// obtain the value. Costs one extra evaluation but keeps the
     /// public API T-agnostic.
-    func require<T>(_ expression: @escaping @Sendable () -> T?, at fileAndLine: FileAndLine) async throws -> T {
+    func require<T>(_ unguardedExpression: @escaping @Sendable () -> T?, at fileAndLine: FileAndLine) async throws -> T {
+        // Every evaluation is part of the assertion, also those outside a predicate
+        // context (the value read that `require` returns): not the test's own reads.
+        let expression: @Sendable () -> T? = { _RacyReads.$inAssertion.withValue(true, operation: unguardedExpression) }
         let startNs = nowMonotonicNs()
         // Same verdict as `expect`: with the executor drive active, the fixpoint
         // decides pass/fail and the wall clock is only a far-out hang catcher.
@@ -472,7 +475,7 @@ extension TestAccess {
             // passed at least once during awaitPredicate so it should
             // still pass here; if it doesn't (unusual race where state
             // briefly toggled), we fall through to defensive failure.
-            guard let value = _RacyReads.$inAssertion.withValue(true, operation: { expression() }) else {
+            guard let value = expression() else {
                 fail("require: predicate passed during await but value is now nil", at: fileAndLine)
                 throw UnwrapError()
             }
