@@ -80,6 +80,30 @@ await expect {
 }
 ```
 
+#### `expect` or `#expect`?
+
+Use `await expect { }` (or `try await require(_:)`) for model state that changes
+asynchronously: anything set by a task, a clock, a stream, an observer or a child's
+activation. It waits for the value, so the test can't race the model, and it counts the
+read for exhaustivity. Swift Testing's `#expect` reads once, immediately:
+
+- `#expect` is right for return values, locals, pure functions and state outside the
+  model: mocks, recorders, `LockIsolated` values, files.
+- `#expect` on model state is fine only when the line before set it synchronously
+  (`model.increment(); #expect(model.count == 1)`). The read is still invisible to
+  exhaustivity, so at `.full` that change is reported as unasserted.
+- Never wait with `settle()` and then `#expect` on model state. Write the check as the
+  `expect` predicate instead; `settle()` is not a flush for a following read.
+
+```swift
+model.refresh()
+await settle()                             // ✗ flush, then read
+#expect(model.items.count == 3)
+
+model.refresh()
+await expect { model.items.count == 3 }    // ✓ waits for it, and counts the read
+```
+
 ### Exhaustivity
 
 By default the trait enforces exhaustivity across these categories — anything unasserted fails the test at the end:
@@ -350,6 +374,15 @@ A model that does async work during activation — loading in `onActivate()`, su
 ```
 
 Pass a predicate (`settle { model.isReady }`) to also wait on a condition, or `resetting:` to keep some categories visible — e.g. `settle(resetting: .full.removing(.events))` lets events sent during activation still be asserted afterward.
+
+A predicate is also how to check that something did *not* happen. `await expect { !model.timedOut }`
+passes at once on the unchanged initial value, so it proves nothing. Advance the clock, then
+wait for the model to go quiet with the predicate holding:
+
+```swift
+await clock.advance(by: .seconds(1))
+await settle { !model.timedOut }   // quiet, and still not timed out
+```
 
 `settle()` and `expect` wait for all work the test starts: model tasks, and also a plain `Task {}` started from the test or from model code. That includes the tasks that third-party async operators start internally, such as AsyncAlgorithms' `combineLatest`, `merge` and `zip`. They can't see work woken from outside the test: a real-time `Task.sleep`, a GCD or delegate callback, or a network reply. Inject controlled dependencies for those.
 
