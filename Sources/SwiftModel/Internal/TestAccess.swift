@@ -467,10 +467,14 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// went `[:]` → `[a: 1]` → `[:]` is unchanged; with `.transitions` the sequence is the
     /// assertion, so a round trip keeps both entries (equal writes were never queued, see
     /// `didModify`).
-    func _reportableUpdates(_ updates: [PartialKeyPath<Root>: [ValueUpdate]]) -> [ValueUpdate] {
+    ///
+    /// Only paths in `areas` are considered: the comparison `customDump`s both values, so it
+    /// is skipped for an area whose findings nobody will see.
+    func _reportableUpdates(_ updates: [PartialKeyPath<Root>: [ValueUpdate]], in areas: _ExhaustivityBits) -> [ValueUpdate] {
         let isTransitions = lock { exhaustivity.contains(.transitions) }
         var result: [ValueUpdate] = []
         for entries in updates.values {
+            guard let area = entries.first?.area, areas.contains(area) else { continue }
             if !isTransitions, let first = entries.first, let last = entries.last,
                first.area == .state, let from = first.fromValue, Self._valuesMatch(from, last.rawValue) {
                 continue
@@ -1972,6 +1976,19 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // identity-only diff is unaffected. Cost is one deep copy per exhaustion check
         // (i.e. per `expect`), against `didModify`'s existing per-write copy of just the
         // changed value — the cheaper side of the trade, since writes outnumber expects.
+        // The state, storage and preference checks below deep-copy the model tree and diff
+        // it, and compare every written value. When none of those areas would be shown
+        // (exhaustivity `.off` without `.skippedAssertions`) that is all wasted work, paid
+        // on every passing `expect`, so go straight to the baseline reset.
+        var reportedAreas: _ExhaustivityBits = []
+        for area: _ExhaustivityBits in [.state, .local, .environment, .preference] where _reportsExhaustion(of: area) {
+            reportedAreas.insert(area)
+        }
+        guard !reportedAreas.isEmpty else {
+            _resetExhaustionBaseline()
+            return
+        }
+
         let snap = lock { (frozenCopy(expectedState), frozenCopy(lastState), valueUpdates) }
         let lastAsserted = snap.0
         let actual = snap.1
@@ -2044,7 +2061,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // With FIFO queues, each remaining entry in each queue is an unasserted transition.
         if !reportedStateFailure {
             // Flatten all queue entries into a single list for reporting.
-            let allUpdates = _reportableUpdates(snapshotUpdates)
+            let allUpdates = _reportableUpdates(snapshotUpdates, in: reportedAreas)
             // Partition by area so state, local, environment, and preference storage are each reported
             // independently and respect their respective exhaustivity flags.
             for area: _ExhaustivityBits in [.state, .local, .environment, .preference] {
@@ -2099,14 +2116,17 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             }
         }
 
-        // Reset the baseline so the next assert call starts from the current live state.
+        _resetExhaustionBaseline()
+    }
+
+    /// Resets the baseline so the next assert call starts from the current live state.
+    private func _resetExhaustionBaseline() {
         lock {
             self.expectedState = self.lastState
             self.valueUpdates.removeAll()
             self.dependencyMetadataUpdates.removeAll()
             self.dependencyPreferenceUpdates.removeAll()
         }
-
     }
 
     /// Registers a `context.onModify` subscription for a read-only synthetic path
