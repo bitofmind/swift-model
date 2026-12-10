@@ -15,7 +15,6 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 - **The Testing guide now says when to use full exhaustivity.** Keep it for tests of one model or a small feature. For integration tests that anchor a large root, turn it off at the suite level and assert what the test is about, or narrow it. See [Unit tests and integration tests](Docs/Testing.md#unit-tests-and-integration-tests).
 
-
 ---
 
 ## [1.9.1] — Exhaustivity .off performance fix
