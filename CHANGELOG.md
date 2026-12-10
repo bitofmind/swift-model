@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.9.1] — Exhaustivity .off performance fix
+
 ### Fixed
 
 - **A passing `expect` no longer does exhaustion work that `exhaustivity: .off` throws away.** Every passing `expect` ran the exhaustion check, which deep-copies the model tree, diffs it, and (since 1.8.0) compares each written value with `customDump`, before the result was dropped because nothing was reported. In large `.off` integration tests with big written values, this made tests slow enough to hit their time limits after updating to 1.8.0. With `.off` the check now only resets its baseline, and the written-value comparison only runs for the areas that are reported.
