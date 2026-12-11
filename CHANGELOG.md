@@ -13,6 +13,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- **"Modifying a removed model" names the writer.** The issue is recorded inside SwiftModel, so its location said nothing about who wrote. It now names the property written, the model work the write ran in (the `node.task` or `forEach` that issued it, its model and call site), and on Apple platforms the calling stack with SwiftModel's own frames dropped. It also points at `node.ifAlive` for writes that may come after the removal.
 - **The Testing guide now says when to use full exhaustivity.** Keep it for tests of one model or a small feature. For integration tests that anchor a large root, turn it off at the suite level and assert what the test is about, or narrow it. See [Unit tests and integration tests](Docs/Testing.md#unit-tests-and-integration-tests).
 
 ---

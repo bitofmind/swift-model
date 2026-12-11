@@ -562,13 +562,13 @@ extension _ModelSourceBox {
     /// Returns nil (with `reportIssue` for snapshots and removed models) when writes should
     /// be direct or no-ops. A removed model's write is a no-op; pass `reportRemoved: false`
     /// when the caller reports it itself, once it knows the write changes the value.
-    func _modifyContext(accessBox: _ModelAccessBox, reportRemoved: Bool = true) -> Context<M>? {
+    func _modifyContext(accessBox: _ModelAccessBox, reportRemoved: Bool = true, path: @autoclosure () -> AnyKeyPath? = nil) -> Context<M>? {
         if _isLive {
             return nil  // internal direct-access copy — bypass context
         }
         let (liveContext, isRemoved) = reference.writeTarget
         if isRemoved {
-            if reportRemoved { _reportRemovedWrite() }
+            if reportRemoved { _reportRemovedWrite(path: path()) }
             return nil
         }
         if let context = liveContext { return context }
@@ -594,9 +594,22 @@ extension _ModelSourceBox {
     /// `ModelAccess.isRemovedModelWork`).
     /// What is left is work that outlived the model and most likely meant to write to
     /// the model that replaced it.
-    func _reportRemovedWrite() {
+    ///
+    /// The report names the writer, since the issue's own location is this file: the
+    /// property written, the model work (`node.task`, `forEach`, …) the write ran in, and
+    /// on Apple platforms the caller's stack with SwiftModel's own frames dropped.
+    func _reportRemovedWrite(path: AnyKeyPath?) {
         guard !threadLocals.isBindingWrite, !threadLocals.isApplyingSnapshot, !ModelAccess.isRemovedModelWork else { return }
-        reportIssue("Modifying a removed \(modelTypeName(M.self)) model is not allowed and has no effect: it was already removed from its tree. Work that outlives a model (a Task, a callback, another model's work) should write to the model that replaced it.")
+        let property = path.flatMap(propertyName(of:)).map { " (`\($0)`)" } ?? ""
+        var message = "Modifying a removed \(modelTypeName(M.self)) model\(property) is not allowed and has no effect: it was already removed from its tree. Work that outlives a model (a Task, a callback, another model's work) should write to the model that replaced it, or use `node.ifAlive` when the write may come after the removal."
+        if let site = ModelAccess.taskOwner?.siteDescription {
+            message += "\n\nWritten from \(site)."
+        }
+        let stack = removedWriteCallStack()
+        if !stack.isEmpty {
+            message += "\n\nCall stack:\n" + stack.joined(separator: "\n")
+        }
+        reportIssue(message)
     }
 
     // MARK: Read subscripts
@@ -755,7 +768,7 @@ extension _ModelSourceBox {
     public subscript<T>(write index: Int, access accessBox: _ModelAccessBox, get get: (M._ModelState) -> T, set set: (inout M._ModelState, T) -> Void, path path: @autoclosure () -> WritableKeyPath<M._ModelState, T>) -> T {
         _read { fatalError("Use read subscript for reads") }
         nonmutating _modify {
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     // Live (internal direct-access): storage is fully initialised.
                     // Local-copy + write-back keeps the user's mutation expression
@@ -802,7 +815,7 @@ extension _ModelSourceBox {
             // Whole-value assignment. Distinct from `_modify` so that assigning a property
             // that has no default value in a user-written init never has to *read* it
             // first — there is nothing to read until it has been assigned.
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     set(&reference.state, newValue)
                     reference._stateVersion &+= 1
@@ -841,7 +854,7 @@ extension _ModelSourceBox {
                     var value = _directRead(get, path: path)
                     let oldValue = value
                     yield &value
-                    if value != oldValue, reference.isRemoved { _reportRemovedWrite() }
+                    if value != oldValue, reference.isRemoved { _reportRemovedWrite(path: path()) }
                 }
                 return
             }
@@ -865,7 +878,7 @@ extension _ModelSourceBox {
                     reference._writeDirect(path(), newValue)
                     reference._stateVersion &+= 1
                 } else if reference.isRemoved, _directRead(get, path: path) != newValue {
-                    _reportRemovedWrite()
+                    _reportRemovedWrite(path: path())
                 }
                 return
             }
@@ -888,7 +901,7 @@ extension _ModelSourceBox {
         get { fatalError("Use read subscript for reads") }
         nonmutating _modify {
             let statePath = path()
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     // See disfavoured generic overload for rationale.
                     var value = reference.state[keyPath: statePath]
@@ -915,7 +928,7 @@ extension _ModelSourceBox {
         nonmutating set {
             // See disfavoured generic overload.
             let statePath = path()
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     reference.state[keyPath: statePath] = newValue
                     reference._stateVersion &+= 1
@@ -932,7 +945,7 @@ extension _ModelSourceBox {
     public subscript<T: Model>(write index: Int, access accessBox: _ModelAccessBox, get get: (M._ModelState) -> T, set set: (inout M._ModelState, T) -> Void, path path: @autoclosure () -> WritableKeyPath<M._ModelState, T>) -> T {
         get { self[read: index, access: accessBox, get: get, path: path()] }
         nonmutating _modify {
-            guard _modifyContext(accessBox: accessBox) != nil else {
+            guard _modifyContext(accessBox: accessBox, path: path()) != nil else {
                 // Pre-anchor or live: yield directly into storage, bypassing the getter.
                 // Inside a user-written init body the `_State` value may not exist yet
                 // (a required property is still unassigned); the construction frame then
@@ -969,7 +982,7 @@ extension _ModelSourceBox {
                 reference._writeDirect(path(), newValue)
                 return
             }
-            guard let context = _modifyContext(accessBox: accessBox) else { return }
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else { return }
 
             // Project the stored child under the hierarchy lock — a raw read here
             // is a memory-safety bug, not just a staleness one. See `_snapshotUnderLock`.
@@ -1061,7 +1074,7 @@ extension _ModelSourceBox {
             reference._writeDirect(path(), newValue)
             return
         }
-        guard let context = _modifyContext(accessBox: accessBox) else { return }
+        guard let context = _modifyContext(accessBox: accessBox, path: path()) else { return }
 
 #if DEBUG
         _warnOnDuplicateModelIDs(newValue)
@@ -1164,7 +1177,7 @@ extension _ModelSourceBox {
             }
             context = ctx
         } else {
-            guard let ctx = _modifyContext(accessBox: accessBox) else { return }
+            guard let ctx = _modifyContext(accessBox: accessBox, path: path()) else { return }
             context = ctx
         }
 
@@ -1223,7 +1236,7 @@ extension _ModelSourceBox {
                 guard let ctx = reference.context else { return }
                 context = ctx
             } else {
-                guard let ctx = _modifyContext(accessBox: accessBox) else { return }
+                guard let ctx = _modifyContext(accessBox: accessBox, path: path()) else { return }
                 context = ctx
             }
 
@@ -1326,7 +1339,7 @@ extension _ModelSourceBox {
                 guard let ctx = reference.context else { return }
                 context = ctx
             } else {
-                guard let ctx = _modifyContext(accessBox: accessBox) else { return }
+                guard let ctx = _modifyContext(accessBox: accessBox, path: path()) else { return }
                 context = ctx
             }
 

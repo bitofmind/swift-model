@@ -163,7 +163,7 @@ extension TaskCancellable {
 
         self.init(modelName: modelName, taskName: taskName, fileAndLine: fileAndLine, context: context, hasStartedRunningBox: hasStartedRunningBox) { onDone in
             let contexts = AnyCancellable.contexts
-            let owner = TaskOwner(context)
+            let owner = TaskOwner(context, modelName: modelName, taskName: taskName, fileAndLine: fileAndLine)
             let operation = { @Sendable in
                 do {
                     // Use context.capturedDependencies directly (not withDependencies(from: context))
