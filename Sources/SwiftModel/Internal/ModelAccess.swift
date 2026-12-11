@@ -262,9 +262,27 @@ func usingActiveAccess<T>(_ access: ModelAccess?, operation: () throws -> T) ret
 /// model's removal neither keeps the context alive nor loses track of whose it was.
 final class TaskOwner: @unchecked Sendable {
     weak var context: AnyContext?
+    /// Where the owning work was started (a `node.task` / `forEach` body), for diagnostics
+    /// such as a removed-model write. The strings already exist on the task, so keeping them
+    /// costs nothing; they are only formatted when an issue is reported.
+    let modelName: String?
+    let taskName: String?
+    let fileAndLine: FileAndLine?
 
-    init(_ context: AnyContext) {
+    init(_ context: AnyContext, modelName: String? = nil, taskName: String? = nil, fileAndLine: FileAndLine? = nil) {
         self.context = context
+        self.modelName = modelName
+        self.taskName = taskName
+        self.fileAndLine = fileAndLine
+    }
+
+    /// "task "name" of Model, started at File.swift:12", or nil when the work has no site.
+    var siteDescription: String? {
+        guard let taskName else { return nil }
+        var text = "task \"\(taskName)\""
+        if let modelName { text += " of \(modelName)" }
+        if let fileAndLine, !taskName.contains(fileAndLine.description) { text += ", started at \(fileAndLine.description)" }
+        return text
     }
 }
 
