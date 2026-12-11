@@ -1,7 +1,51 @@
 import Foundation
+import IssueReporting
 
-// Helpers for naming the writer in a "Modifying a removed model" report (see
-// `_ModelSourceBox._reportRemovedWrite`). They run only when that issue is reported.
+// Reports about how code used a model ("Modifying a removed model", "Calling task() on an
+// unanchored node", …) are raised inside SwiftModel, so the issue's own location says
+// nothing about who did it. These helpers name the caller. They run only when such an
+// issue is reported.
+
+/// What the caller did, for the line that names where it ran.
+enum ModelUse {
+    case read, write, call
+
+    var verb: String {
+        switch self {
+        case .read: return "Read from"
+        case .write: return "Written from"
+        case .call: return "Called from"
+        }
+    }
+}
+
+/// Reports `message` with what is known about the code that caused it: the model work
+/// (`node.task`, `forEach`, …) it ran in, and on Apple platforms the calling stack with
+/// SwiftModel's own frames dropped. Inside model work that has a call site, the issue is
+/// recorded there, so Xcode and the test log point at user code instead of SwiftModel.
+func reportModelUseIssue(_ message: String, _ use: ModelUse, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column) {
+    var text = message
+    let owner = ModelAccess.taskOwner
+    if let site = owner?.siteDescription {
+        text += "\n\n\(use.verb) \(site)."
+    }
+    let stack = callerStack()
+    if !stack.isEmpty {
+        text += "\n\nCall stack:\n" + stack.joined(separator: "\n")
+    }
+    if let site = owner?.fileAndLine {
+        reportIssue(text, fileID: site.fileID, filePath: site.filePath, line: site.line, column: site.column)
+    } else {
+        reportIssue(text, fileID: fileID, filePath: filePath, line: line, column: column)
+    }
+}
+
+/// " (`count`)" for a tracked key path such as `\_State.count`, or "" when there is no
+/// path or its description carries no name (no key-path reflection metadata).
+func propertyLabel(_ path: AnyKeyPath?) -> String {
+    guard let path, let name = propertyName(of: path) else { return "" }
+    return " (`\(name)`)"
+}
 
 /// The property a tracked key path such as `\_State.count` names (`count`), or nil when
 /// the key path's description carries no name (no key-path reflection metadata).
@@ -14,7 +58,7 @@ func propertyName(of path: AnyKeyPath) -> String? {
 /// The calling stack, demangled, with SwiftModel's own frames on top and compiler glue
 /// dropped, capped at `maxFrames`. Empty where frames can't be symbolicated (only Apple platforms
 /// can, see `symbolicateAccessStack`).
-func removedWriteCallStack(maxFrames: Int = 6) -> [String] {
+func callerStack(maxFrames: Int = 6) -> [String] {
 #if canImport(Darwin)
     var frames = Thread.callStackSymbols.dropFirst().compactMap(parseFrame)
     // SwiftModel's own frames sit on top: the accessor, the write subscript, this report.

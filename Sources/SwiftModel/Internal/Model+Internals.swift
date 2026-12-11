@@ -109,7 +109,7 @@ extension Model {
 
     func enforcedContext(_ message: @autoclosure () -> String) -> Context<Self>? {
         guard let context else {
-            reportIssue(message())
+            reportModelUseIssue(message(), .call)
             return nil
         }
 

@@ -391,7 +391,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
             return (false, get(reference.state))
         }
         if readFromClearedModel {
-            reportIssue("Reading from a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.")
+            reportModelUseIssue("Reading from a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .read)
         }
         return value
     }
@@ -579,7 +579,7 @@ extension _ModelSourceBox {
             switch reference.lifetime {
             case .frozenCopy:
                 if !threadLocals.isApplyingSnapshot {
-                    reportIssue("Modifying a frozen copy of \(modelTypeName(M.self)) is not allowed and has no effect")
+                    reportModelUseIssue("Modifying a frozen copy of \(modelTypeName(M.self))\(propertyLabel(path())) is not allowed and has no effect", .write)
                 }
             default:
                 break
@@ -595,21 +595,10 @@ extension _ModelSourceBox {
     /// What is left is work that outlived the model and most likely meant to write to
     /// the model that replaced it.
     ///
-    /// The report names the writer, since the issue's own location is this file: the
-    /// property written, the model work (`node.task`, `forEach`, …) the write ran in, and
-    /// on Apple platforms the caller's stack with SwiftModel's own frames dropped.
+    /// The report names the property and the writer (see `reportModelUseIssue`).
     func _reportRemovedWrite(path: AnyKeyPath?) {
         guard !threadLocals.isBindingWrite, !threadLocals.isApplyingSnapshot, !ModelAccess.isRemovedModelWork else { return }
-        let property = path.flatMap(propertyName(of:)).map { " (`\($0)`)" } ?? ""
-        var message = "Modifying a removed \(modelTypeName(M.self)) model\(property) is not allowed and has no effect: it was already removed from its tree. Work that outlives a model (a Task, a callback, another model's work) should write to the model that replaced it, or use `node.ifAlive` when the write may come after the removal."
-        if let site = ModelAccess.taskOwner?.siteDescription {
-            message += "\n\nWritten from \(site)."
-        }
-        let stack = removedWriteCallStack()
-        if !stack.isEmpty {
-            message += "\n\nCall stack:\n" + stack.joined(separator: "\n")
-        }
-        reportIssue(message)
+        reportModelUseIssue("Modifying a removed \(modelTypeName(M.self)) model\(propertyLabel(path)) is not allowed and has no effect: it was already removed from its tree. Work that outlives a model (a Task, a callback, another model's work) should write to the model that replaced it, or use `node.ifAlive` when the write may come after the removal.", .write)
     }
 
     // MARK: Read subscripts
@@ -992,7 +981,7 @@ extension _ModelSourceBox {
             }
 
             guard newValue.isInitial || newValue.context != nil else {
-                reportIssue("It is not allowed to add a frozen \(modelTypeName(T.self)) model to \(modelTypeName(M.self)), instead create a new instance or add an already anchored model.")
+                reportModelUseIssue("It is not allowed to add a frozen \(modelTypeName(T.self)) model to \(modelTypeName(M.self))\(propertyLabel(path())), instead create a new instance or add an already anchored model.", .write)
                 return
             }
 
@@ -1098,7 +1087,7 @@ extension _ModelSourceBox {
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
             if didReplaceModelWithDestructedOrFrozenCopy {
-                reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                 return
             }
 
@@ -1197,7 +1186,7 @@ extension _ModelSourceBox {
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
             if didReplaceModelWithDestructedOrFrozenCopy {
-                reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                 return
             }
 
@@ -1263,7 +1252,7 @@ extension _ModelSourceBox {
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
                 if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                    reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                     return
                 }
 
@@ -1370,7 +1359,7 @@ extension _ModelSourceBox {
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
                 if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                    reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                     return
                 }
 

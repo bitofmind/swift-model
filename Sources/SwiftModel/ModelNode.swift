@@ -308,7 +308,7 @@ public extension ModelNode {
             if isDestructed {
                 return removedModelDependency(lookup: { $0.dependency(for: keyPath) }, fallback: { Dependency(keyPath).wrappedValue })
             }
-            reportIssue("Accessing dependency `\(String(describing: keyPath).replacingOccurrences(of: "\\DependencyValues.", with: ""))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))")
+            reportModelUseIssue("Accessing dependency `\(String(describing: keyPath).replacingOccurrences(of: "\\DependencyValues.", with: ""))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))", .read)
             return Dependency(keyPath).wrappedValue
         }
 
@@ -327,7 +327,7 @@ public extension ModelNode {
             if isDestructed {
                 return removedModelDependency(lookup: { $0.dependency(for: type) }, fallback: { Dependency(type).wrappedValue })
             }
-            reportIssue("Accessing dependency `\(String(describing: type))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))")
+            reportModelUseIssue("Accessing dependency `\(String(describing: type))` on an unanchored \(modelTypeName(M.self)) node is not allowed and will be redirected to the default dependency value\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))", .read)
             return Dependency(type).wrappedValue
         }
 
@@ -469,7 +469,7 @@ extension ModelNode {
     func readContext(_ function: StaticString = #function) -> Context<M>? {
         guard let context = _context else {
             if !_$modelContext._source.reference.wasEverAnchored {
-                reportIssue("Calling \(function) on an unanchored \(modelTypeName(M.self)) node is not allowed and has no effect")
+                reportModelUseIssue("Calling \(function) on an unanchored \(modelTypeName(M.self)) node is not allowed and has no effect", .call)
             }
             return nil
         }
@@ -478,7 +478,7 @@ extension ModelNode {
 
     func enforcedContext(_ message: @autoclosure () -> String) -> Context<M>? {
         guard let context = _context else {
-            reportIssue(message())
+            reportModelUseIssue(message(), .call)
             return nil
         }
 
