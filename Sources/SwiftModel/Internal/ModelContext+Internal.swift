@@ -33,7 +33,7 @@ extension ModelContext {
 
     func enforcedContext(_ message: @autoclosure () -> String) -> Context<M>? {
         guard let context else {
-            reportIssue(message())
+            reportModelUseIssue(message(), .call)
             return nil
         }
 
@@ -49,7 +49,7 @@ extension ModelContext {
             switch src.reference.lifetime {
             case .frozenCopy:
                 if !threadLocals.isApplyingSnapshot {
-                    reportIssue("Modifying a frozen copy of \(modelTypeName(M.self)) is not allowed and has no effect")
+                    reportModelUseIssue("Modifying a frozen copy of \(modelTypeName(M.self)) is not allowed and has no effect", .write)
                 }
             default:
                 break
