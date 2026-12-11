@@ -823,7 +823,7 @@ extension _ModelSourceBox {
         _read { fatalError("Use read subscript for reads") }
         nonmutating _modify {
             // A removed model reports only a write that changes the value (see below).
-            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false) else {
+            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false, path: path()) else {
                 if _isLive {
                     // See disfavoured generic overload for rationale.
                     var value = get(reference.state)
@@ -859,7 +859,7 @@ extension _ModelSourceBox {
         nonmutating set {
             // See disfavoured generic overload. Writing a removed model the value it
             // already has (SwiftUI and reset code do) is not reported.
-            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false) else {
+            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false, path: path()) else {
                 if _isLive {
                     set(&reference.state, newValue)
                     reference._stateVersion &+= 1
