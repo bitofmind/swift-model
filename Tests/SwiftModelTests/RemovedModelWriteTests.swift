@@ -22,6 +22,14 @@ import SwiftUI
             child.name = name
         }
     }
+
+    /// A parent's `forEach` writing a child it looked up earlier, as in
+    /// `streams[id: id]?.throttling = …`.
+    func writeEach(_ names: AsyncStream<String>, to child: WriteChild) {
+        node.forEach(names) { name in
+            child.name = name
+        }
+    }
 }
 
 @Model private struct WriteChild {
@@ -124,6 +132,35 @@ struct RemovedModelWriteTests {
             issue.description.contains("Modifying a removed `WriteChild` model")
         }
         #expect(child.name != "late")
+    }
+
+    @Test func reportNamesTheWriter() async {
+        let root = WriteRoot().withAnchor()
+        let child = root.child!
+        root.child = nil
+        let (names, continuation) = AsyncStream.makeStream(of: String.self)
+        let description = LockIsolated("")
+
+        await withKnownIssue {
+            root.writeEach(names, to: child)
+            continuation.yield("late")
+            await settle()
+        } matching: { issue in
+            description.setValue(issue.description)
+            return issue.description.contains("Modifying a removed `WriteChild` model")
+        }
+        continuation.finish()
+        let report = description.value
+        // The property, and the model work the write ran in with its call site.
+        #expect(report.contains("model (`name`)"))
+        #expect(report.contains("Written from task"))
+        #expect(report.contains("WriteRoot"))
+        #expect(report.contains("RemovedModelWriteTests.swift:"))
+#if canImport(Darwin)
+        // The writing closure is on the stack, demangled.
+        #expect(report.contains("Call stack:"))
+        #expect(report.contains("writeEach"))
+#endif
     }
 
     @Test func writingTheCurrentValueIsNotReported() async {

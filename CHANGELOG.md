@@ -17,6 +17,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.9.2] — Removed-model write diagnostic
+
+### Changed
+
+- **"Modifying a removed model" names the writer.** The issue is recorded inside SwiftModel, so its location said nothing about who wrote. It now names the property written, the model work the write ran in (the `node.task` or `forEach` that issued it, its model and call site), and on Apple platforms the calling stack with SwiftModel's own frames dropped. It also points at `node.ifAlive` for writes that may come after the removal.
+
+---
+
 ## [1.9.1] — Exhaustivity .off performance fix
 
 ### Fixed
