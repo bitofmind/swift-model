@@ -297,6 +297,15 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
     private let _testBodyTask = Atomic<UInt>(0)
     func setTestBodyTask(_ address: UInt) { _testBodyTask.store(address, ordering: .relaxed) }
 
+    /// Whether the calling code runs on the test body's own task.
+    var isTestBodyTaskCurrent: Bool {
+        let body = _testBodyTask.load(ordering: .relaxed)
+        guard body != 0 else { return false }
+        return withUnsafeCurrentTask { task in
+            task.map { unsafeBitCast($0, to: UInt.self) == body } ?? false
+        }
+    }
+
     /// Whether `job` runs the test body's own task. A task's run job is the task object
     /// itself in the Swift runtime (`AsyncTask` derives from `Job`), so the job's address
     /// is the task's address.

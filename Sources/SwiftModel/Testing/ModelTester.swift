@@ -27,10 +27,9 @@ public final class ModelTester<M: Model> {
     init(_ model: M, exhaustivity: _ExhaustivityBits = .full, dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }, exclusionLayers: [ExclusionLayer] = [], diagnostics: ModelTestingDiagnostics = [], tickScheduler: GlobalTickScheduler = .shared, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column) {
         let fl = FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column)
         fileAndLine = fl
-        access = TestAccess(model: model, dependencies: dependencies, fileAndLine: fl, tickScheduler: tickScheduler, exclusionLayers: exclusionLayers)
+        access = TestAccess(model: model, dependencies: dependencies, fileAndLine: fl, tickScheduler: tickScheduler, exclusionLayers: exclusionLayers, diagnostics: diagnostics)
         access.lock {
             access.exhaustivity = exhaustivity
-            access.diagnostics = diagnostics
         }
     }
 

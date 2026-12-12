@@ -91,6 +91,8 @@ extension TestAccess {
     func expect(timeoutNanoseconds timeout: UInt64, settleResetting: _ExhaustivityBits? = nil, at fileAndLine: FileAndLine, predicates: [AssertBuilder.Predicate], enableExhaustionTest: Bool = true) async {
         auditShadow?.noteAsserted()
         defer { auditShadow?.noteAssertDone() }
+        if _racyReadsEnabled { _racyCheckpoint(at: fileAndLine) }
+        defer { if _racyReadsEnabled { _racyCheckpoint(at: fileAndLine, endsSettle: false) } }
         let context = TesterAssertContext(events: { self.lock { self.events } }, fileAndLine: fileAndLine)
         // Mutable across evaluations. Read after `awaitPredicate` returns
         // (success → use passedAccesses + capturedValueUpdates; timeout →
@@ -146,6 +148,7 @@ extension TestAccess {
                 if !settled { return }
                 _reportSettleDiscards(resetting, at: fileAndLine)
                 _applyResetting(resetting)
+                if _racyReadsEnabled { _racyNoteSettled(at: fileAndLine) }
                 return
             }
 
@@ -449,7 +452,10 @@ extension TestAccess {
     /// `.passed`, we re-evaluate `expression` on the caller's task to
     /// obtain the value. Costs one extra evaluation but keeps the
     /// public API T-agnostic.
-    func require<T>(_ expression: @escaping @Sendable () -> T?, at fileAndLine: FileAndLine) async throws -> T {
+    func require<T>(_ unguardedExpression: @escaping @Sendable () -> T?, at fileAndLine: FileAndLine) async throws -> T {
+        // Every evaluation is part of the assertion, also those outside a predicate
+        // context (the value read that `require` returns): not the test's own reads.
+        let expression: @Sendable () -> T? = { _RacyReads.$inAssertion.withValue(true, operation: unguardedExpression) }
         let startNs = nowMonotonicNs()
         // Same verdict as `expect`: with the executor drive active, the fixpoint
         // decides pass/fail and the wall clock is only a far-out hang catcher.

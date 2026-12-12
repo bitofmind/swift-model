@@ -562,7 +562,7 @@ private func _withModelTestingImpl(
     if !excluding.isEmpty || !including.isEmpty {
         exclusionLayers.append(ExclusionLayer(excluding: excluding, including: including))
     }
-    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? []
+    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? ModelTestingDiagnostics.environment
     let pending = _PendingModelTestScope(
         exhaustivity: resolvedExhaustivity,
         dependencies: mergedDependencies,
@@ -640,7 +640,7 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         var exclusionLayers = _ModelTestingLocals.scope?.exclusionLayers ?? []
         if let exclusions { exclusionLayers.append(exclusions) }
         // Diagnostics add up: a nested trait turns more on, never fewer.
-        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? []
+        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? ModelTestingDiagnostics.environment
         let pending = _PendingModelTestScope(
             exhaustivity: resolvedExhaustivity,
             dependencies: dependencies,
