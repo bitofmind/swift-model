@@ -391,7 +391,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
             return (false, get(reference.state))
         }
         if readFromClearedModel {
-            reportIssue("Reading from a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.")
+            reportModelUseIssue("Reading from a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .read)
         }
         return value
     }
@@ -562,13 +562,13 @@ extension _ModelSourceBox {
     /// Returns nil (with `reportIssue` for snapshots and removed models) when writes should
     /// be direct or no-ops. A removed model's write is a no-op; pass `reportRemoved: false`
     /// when the caller reports it itself, once it knows the write changes the value.
-    func _modifyContext(accessBox: _ModelAccessBox, reportRemoved: Bool = true) -> Context<M>? {
+    func _modifyContext(accessBox: _ModelAccessBox, reportRemoved: Bool = true, path: @autoclosure () -> AnyKeyPath? = nil) -> Context<M>? {
         if _isLive {
             return nil  // internal direct-access copy — bypass context
         }
         let (liveContext, isRemoved) = reference.writeTarget
         if isRemoved {
-            if reportRemoved { _reportRemovedWrite() }
+            if reportRemoved { _reportRemovedWrite(path: path()) }
             return nil
         }
         if let context = liveContext { return context }
@@ -579,7 +579,7 @@ extension _ModelSourceBox {
             switch reference.lifetime {
             case .frozenCopy:
                 if !threadLocals.isApplyingSnapshot {
-                    reportIssue("Modifying a frozen copy of \(modelTypeName(M.self)) is not allowed and has no effect")
+                    reportModelUseIssue("Modifying a frozen copy of \(modelTypeName(M.self))\(propertyLabel(path())) is not allowed and has no effect", .write)
                 }
             default:
                 break
@@ -594,9 +594,11 @@ extension _ModelSourceBox {
     /// `ModelAccess.isRemovedModelWork`).
     /// What is left is work that outlived the model and most likely meant to write to
     /// the model that replaced it.
-    func _reportRemovedWrite() {
+    ///
+    /// The report names the property and the writer (see `reportModelUseIssue`).
+    func _reportRemovedWrite(path: AnyKeyPath?) {
         guard !threadLocals.isBindingWrite, !threadLocals.isApplyingSnapshot, !ModelAccess.isRemovedModelWork else { return }
-        reportIssue("Modifying a removed \(modelTypeName(M.self)) model is not allowed and has no effect: it was already removed from its tree. Work that outlives a model (a Task, a callback, another model's work) should write to the model that replaced it.")
+        reportModelUseIssue("Modifying a removed \(modelTypeName(M.self)) model\(propertyLabel(path)) is not allowed and has no effect: it was already removed from its tree. Work that outlives a model (a Task, a callback, another model's work) should write to the model that replaced it, or use `node.ifAlive` when the write may come after the removal.", .write)
     }
 
     // MARK: Read subscripts
@@ -755,7 +757,7 @@ extension _ModelSourceBox {
     public subscript<T>(write index: Int, access accessBox: _ModelAccessBox, get get: (M._ModelState) -> T, set set: (inout M._ModelState, T) -> Void, path path: @autoclosure () -> WritableKeyPath<M._ModelState, T>) -> T {
         _read { fatalError("Use read subscript for reads") }
         nonmutating _modify {
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     // Live (internal direct-access): storage is fully initialised.
                     // Local-copy + write-back keeps the user's mutation expression
@@ -802,7 +804,7 @@ extension _ModelSourceBox {
             // Whole-value assignment. Distinct from `_modify` so that assigning a property
             // that has no default value in a user-written init never has to *read* it
             // first — there is nothing to read until it has been assigned.
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     set(&reference.state, newValue)
                     reference._stateVersion &+= 1
@@ -821,7 +823,7 @@ extension _ModelSourceBox {
         _read { fatalError("Use read subscript for reads") }
         nonmutating _modify {
             // A removed model reports only a write that changes the value (see below).
-            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false) else {
+            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false, path: path()) else {
                 if _isLive {
                     // See disfavoured generic overload for rationale.
                     var value = get(reference.state)
@@ -841,7 +843,7 @@ extension _ModelSourceBox {
                     var value = _directRead(get, path: path)
                     let oldValue = value
                     yield &value
-                    if value != oldValue, reference.isRemoved { _reportRemovedWrite() }
+                    if value != oldValue, reference.isRemoved { _reportRemovedWrite(path: path()) }
                 }
                 return
             }
@@ -857,7 +859,7 @@ extension _ModelSourceBox {
         nonmutating set {
             // See disfavoured generic overload. Writing a removed model the value it
             // already has (SwiftUI and reset code do) is not reported.
-            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false) else {
+            guard let context = _modifyContext(accessBox: accessBox, reportRemoved: false, path: path()) else {
                 if _isLive {
                     set(&reference.state, newValue)
                     reference._stateVersion &+= 1
@@ -865,7 +867,7 @@ extension _ModelSourceBox {
                     reference._writeDirect(path(), newValue)
                     reference._stateVersion &+= 1
                 } else if reference.isRemoved, _directRead(get, path: path) != newValue {
-                    _reportRemovedWrite()
+                    _reportRemovedWrite(path: path())
                 }
                 return
             }
@@ -888,7 +890,7 @@ extension _ModelSourceBox {
         get { fatalError("Use read subscript for reads") }
         nonmutating _modify {
             let statePath = path()
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     // See disfavoured generic overload for rationale.
                     var value = reference.state[keyPath: statePath]
@@ -915,7 +917,7 @@ extension _ModelSourceBox {
         nonmutating set {
             // See disfavoured generic overload.
             let statePath = path()
-            guard let context = _modifyContext(accessBox: accessBox) else {
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else {
                 if _isLive {
                     reference.state[keyPath: statePath] = newValue
                     reference._stateVersion &+= 1
@@ -932,7 +934,7 @@ extension _ModelSourceBox {
     public subscript<T: Model>(write index: Int, access accessBox: _ModelAccessBox, get get: (M._ModelState) -> T, set set: (inout M._ModelState, T) -> Void, path path: @autoclosure () -> WritableKeyPath<M._ModelState, T>) -> T {
         get { self[read: index, access: accessBox, get: get, path: path()] }
         nonmutating _modify {
-            guard _modifyContext(accessBox: accessBox) != nil else {
+            guard _modifyContext(accessBox: accessBox, path: path()) != nil else {
                 // Pre-anchor or live: yield directly into storage, bypassing the getter.
                 // Inside a user-written init body the `_State` value may not exist yet
                 // (a required property is still unassigned); the construction frame then
@@ -969,7 +971,7 @@ extension _ModelSourceBox {
                 reference._writeDirect(path(), newValue)
                 return
             }
-            guard let context = _modifyContext(accessBox: accessBox) else { return }
+            guard let context = _modifyContext(accessBox: accessBox, path: path()) else { return }
 
             // Project the stored child under the hierarchy lock — a raw read here
             // is a memory-safety bug, not just a staleness one. See `_snapshotUnderLock`.
@@ -979,7 +981,7 @@ extension _ModelSourceBox {
             }
 
             guard newValue.isInitial || newValue.context != nil else {
-                reportIssue("It is not allowed to add a frozen \(modelTypeName(T.self)) model to \(modelTypeName(M.self)), instead create a new instance or add an already anchored model.")
+                reportModelUseIssue("It is not allowed to add a frozen \(modelTypeName(T.self)) model to \(modelTypeName(M.self))\(propertyLabel(path())), instead create a new instance or add an already anchored model.", .write)
                 return
             }
 
@@ -1061,7 +1063,7 @@ extension _ModelSourceBox {
             reference._writeDirect(path(), newValue)
             return
         }
-        guard let context = _modifyContext(accessBox: accessBox) else { return }
+        guard let context = _modifyContext(accessBox: accessBox, path: path()) else { return }
 
 #if DEBUG
         _warnOnDuplicateModelIDs(newValue)
@@ -1085,7 +1087,7 @@ extension _ModelSourceBox {
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
             if didReplaceModelWithDestructedOrFrozenCopy {
-                reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                 return
             }
 
@@ -1164,7 +1166,7 @@ extension _ModelSourceBox {
             }
             context = ctx
         } else {
-            guard let ctx = _modifyContext(accessBox: accessBox) else { return }
+            guard let ctx = _modifyContext(accessBox: accessBox, path: path()) else { return }
             context = ctx
         }
 
@@ -1184,7 +1186,7 @@ extension _ModelSourceBox {
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
             if didReplaceModelWithDestructedOrFrozenCopy {
-                reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                 return
             }
 
@@ -1223,7 +1225,7 @@ extension _ModelSourceBox {
                 guard let ctx = reference.context else { return }
                 context = ctx
             } else {
-                guard let ctx = _modifyContext(accessBox: accessBox) else { return }
+                guard let ctx = _modifyContext(accessBox: accessBox, path: path()) else { return }
                 context = ctx
             }
 
@@ -1250,7 +1252,7 @@ extension _ModelSourceBox {
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
                 if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                    reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                     return
                 }
 
@@ -1326,7 +1328,7 @@ extension _ModelSourceBox {
                 guard let ctx = reference.context else { return }
                 context = ctx
             } else {
-                guard let ctx = _modifyContext(accessBox: accessBox) else { return }
+                guard let ctx = _modifyContext(accessBox: accessBox, path: path()) else { return }
                 context = ctx
             }
 
@@ -1357,7 +1359,7 @@ extension _ModelSourceBox {
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
 
                 if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self)): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.")
+                    reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
                     return
                 }
 

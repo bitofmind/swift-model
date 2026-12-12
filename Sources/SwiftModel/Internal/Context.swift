@@ -190,7 +190,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // dependency model across test runs, or re-anchoring via undo). Block `.active` (already has
         // a live context) and `.frozenCopy` snapshots which must not be anchored.
         if model.context != nil || model.lifetime == .frozenCopy {
-            reportIssue("It is not allowed to add an already anchored or frozen \(modelTypeName(M.self)) model, instead create a new instance.")
+            reportModelUseIssue("It is not allowed to add an already anchored or frozen \(modelTypeName(M.self)) model, instead create a new instance.", .write)
         }
         // initialCopy transitions the source to .live without creating a new Reference.
         // All pre-anchor copies of this model share the same Reference (class). After
@@ -1439,7 +1439,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             // there is no genesis — that means the model was destructed without ever being
             // anchored, which is a bug in the caller (e.g. a background performUpdate).
             if reference._stateCleared, !reference._hasGenesis {
-                reportIssue("Reading from a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.")
+                reportModelUseIssue("Reading from a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .read)
             }
             value = get(reference.state)
         } else if let override = tl.transitionOverrideValue, let typed = override as? T {
@@ -1650,7 +1650,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         if unprotectedIsDestructed {
             if reference._stateCleared {
                 if !reference._hasGenesis {
-                    reportIssue("Modifying a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.")
+                    reportModelUseIssue("Modifying a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.", .write)
                 }
                 mode = .dropped
             } else {
@@ -1963,7 +1963,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let result: T
         if unprotectedIsDestructed {
             if reference._stateCleared, !reference._hasGenesis {
-                reportIssue("Modifying a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.")
+                reportModelUseIssue("Modifying a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .write)
             }
             var value = get(reference.state)
             result = try modify(&value)
@@ -3017,7 +3017,7 @@ extension Context {
             if isDestructed {
                 tl.transitionOverrideValue = nil
                 if _stateCleared, !_hasGenesis {
-                    reportIssue("Reading from a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.")
+                    reportModelUseIssue("Reading from a fully destructed \(modelTypeName(M.self)) model with no last-seen snapshot.", .read)
                 }
                 value = get(state)
             } else if let override = tl.transitionOverrideValue, let typed = override as? T {

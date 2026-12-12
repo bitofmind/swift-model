@@ -41,7 +41,10 @@ func assertIssueSnapshot(
     // Capture all reportIssue messages emitted during body.
     let reporter = CapturingIssueReporter()
     try await withIssueReporters([reporter], operation: body)
-    let captured = reporter.messages.joined(separator: "\n")
+    // A report's call stack (Apple platforms only) depends on the build, so it is left out.
+    let captured = reporter.messages.map { message in
+        message.range(of: "\n\nCall stack:\n").map { String(message[..<$0.lowerBound]) } ?? message
+    }.joined(separator: "\n")
 
     // assertInlineSnapshot is sync — we already have the captured string.
     // The body closure is trailing-closure #0; the matches: closure is #1 (offset 1).

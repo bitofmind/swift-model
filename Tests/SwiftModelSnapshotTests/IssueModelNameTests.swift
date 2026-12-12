@@ -61,7 +61,7 @@ struct IssueModelNameTests {
             withExtendedLifetime(anchor) {}
         } matches: {
             """
-            Modifying a frozen copy of `NamedIssueModel` is not allowed and has no effect
+            Modifying a frozen copy of `NamedIssueModel` (`count`) is not allowed and has no effect
             """
         }
     }
