@@ -654,7 +654,7 @@ extension PureObservableModel: DependencyKey {
     var isStandby: Bool { !node[EnvDepModel.self].isInForeground }
 }
 
-/// Container model mirroring `StreamsModel<Config>`.
+/// Container model mirroring a pool model holding streams.
 /// `streams: IdentifiedArrayOf<DynamicStreamModel>` exercises the sentinel-keyed
 /// MutableCollection path introduced in commit 36c41a7.
 @Model private struct StreamContainerModel {
@@ -712,7 +712,7 @@ extension ServiceModelWithEnv: DependencyKey {
 
 // MARK: - Nested 3-level hierarchy models for updateSegments regression tests
 
-/// Custom struct ID matching the production StreamInfo.ID pattern (not UUID).
+/// Custom struct ID matching a production stream-ID pattern (not UUID).
 private struct NestedStreamID: Hashable, Sendable {
     var asset: String
     var offset: Int
@@ -734,7 +734,7 @@ private struct NestedStreamID: Hashable, Sendable {
     }
 }
 
-/// Simulates StreamsModel<Config>: the intermediate @Model child holding the IdentifiedArray.
+/// Simulates a stream pool: the intermediate @Model child holding the IdentifiedArray.
 @Model private struct NestedUpdateContainerModel {
     var streams: IdentifiedArrayOf<NestedUpdateStreamModel> = []
 
@@ -742,7 +742,7 @@ private struct NestedStreamID: Hashable, Sendable {
         streams[id: id] = NestedUpdateStreamModel(id: id, priority: priority)
     }
 
-    /// Mirrors StreamsModel.updateSegments: add new, update existing, remove absent.
+    /// Mirrors a pool's updateSegments: add new, update existing, remove absent.
     func updateSegments(to configs: [NestedStreamID: Int]) {
         let current = streams
         for (id, priority) in configs where current[id: id] == nil {
@@ -759,7 +759,7 @@ private struct NestedStreamID: Hashable, Sendable {
     }
 }
 
-/// Mirrors ContextPreviewState: a @Model that initializes its child with withDependencies,
+/// Mirrors a preview-state model: a @Model that initializes its child with withDependencies,
 /// creating a nested dep-context subtree within the root anchor.
 @Model private struct NestedUpdateParentModel {
     var container: NestedUpdateContainerModel
@@ -771,7 +771,7 @@ private struct NestedStreamID: Hashable, Sendable {
     }
 }
 
-/// Mirrors EditorModel: a plain @Model root that holds ContextPreviewState (NestedUpdateParentModel)
+/// Mirrors an editor root: a plain @Model root that holds the preview state (NestedUpdateParentModel)
 /// as a regular child (no withDependencies). Creates the production 4-level hierarchy:
 ///   FourLevelRootModel → NestedUpdateParentModel → NestedUpdateContainerModel → IdentifiedArray
 @Model private struct FourLevelRootModel {
@@ -976,7 +976,7 @@ struct ProductionLikeDepObservationTests {
     /// streams: the resulting _performCollectionSet must preserve existing contexts.
     ///
     /// Uses a 3-level hierarchy (root → container child → IdentifiedArray elements) and
-    /// a custom struct ID to match the production StreamModel / StreamInfo.ID setup more
+    /// a custom struct ID to match the production stream model / stream-ID setup more
     /// closely than the UUID-based testDynamicallyAddedStreamObservesDepChanges test.
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
     @Test func testNestedCollectionAddDoesNotCancelExistingStreams() async {
@@ -1014,10 +1014,10 @@ struct ProductionLikeDepObservationTests {
 
     /// Regression: calling updateSegments with the same IDs (just updated config/priority)
     /// must not cancel existing streams. Mirrors the production path where
-    /// ContextPreviewState calls updateSegments on each frame update.
+    /// a preview-state model calls updateSegments on each frame update.
     ///
     /// The container model is initialized with withDependencies (matching
-    /// ContextPreviewState.init() which sets deps.streamEnvironment.streamMode = .editor),
+    /// the preview state's init(), which overrides a stream-environment dependency),
     /// placing it in a nested dep-context subtree inside the root anchor.
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
     @Test func testNestedUpdateSegmentsDoesNotCancelExistingStreams() async {
@@ -1059,7 +1059,7 @@ struct ProductionLikeDepObservationTests {
     }
 
     /// 4-level hierarchy regression: mirrors the exact production structure
-    ///   EditorModel → ContextPreviewState → StreamsModel (withDependencies) → IdentifiedArray
+    ///   editor root → preview state → stream pool (withDependencies) → IdentifiedArray
     ///
     /// The extra intermediate level (FourLevelRootModel → NestedUpdateParentModel)
     /// is the key difference from the passing 3-level tests. Adding a new stream to the

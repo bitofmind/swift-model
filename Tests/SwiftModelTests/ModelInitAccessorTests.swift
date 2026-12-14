@@ -80,18 +80,18 @@ private struct OuterWithNoDefaultChild {
 /// Equatable fields) has the same zero-init read pattern as the `T: Model` overload
 /// did before its fix.
 ///
-/// Mirrors the production crash: `StreamEnvironmentModel.init(date:isPaused:)`
-/// where `self.streamPlaybackState = StreamPlaybackState(...)` traps in
+/// Mirrors a production crash: an environment model's `init(date:isPaused:)`
+/// where `self.playbackState = PlaybackState(...)` traps in
 /// `_ModelSourceBox.subscript.modify` → `swift_readAtKeyPath` →
-/// `_pop<RawKeyPathComponent.Header>` because `streamPlaybackState` is zero-init
+/// `_pop<RawKeyPathComponent.Header>` because `playbackState` is zero-init
 /// until that line runs.
-private struct StreamPlaybackStateMock: Hashable, Sendable {
+private struct PlaybackStateMock: Hashable, Sendable {
     var startDate: Date
     var pausedOffset: Double?
     var streamOffsets: [String: Int] = [:]
 }
 
-/// Mirrors the production `StreamEnvironmentModel` shape that crashed:
+/// Mirrors the production environment-model shape that crashed:
 /// - The no-default property is **first** in declaration order.
 /// - The init body assigns *only* that one property; every other field is
 ///   initialised via its declaration-site default.
@@ -107,7 +107,7 @@ private struct StreamPlaybackStateMock: Hashable, Sendable {
 /// with negative count"), exactly the production stack trace.
 @Model
 private struct OuterFirstNoDefaultEquatable {
-    var state: StreamPlaybackStateMock   // FIRST, no default
+    var state: PlaybackStateMock   // FIRST, no default
     var hasStarted = false
     var name: String = "MISSING"
     var values: [String: Double] = [:]
@@ -116,7 +116,7 @@ private struct OuterFirstNoDefaultEquatable {
     init(date: Date, isPaused: Bool = false) {
         // Exactly the production pattern — single assignment to the first
         // no-default property, no pre-touch of any other field.
-        state = StreamPlaybackStateMock(startDate: date, pausedOffset: isPaused ? 0 : nil)
+        state = PlaybackStateMock(startDate: date, pausedOffset: isPaused ? 0 : nil)
     }
 }
 
@@ -154,7 +154,7 @@ private struct OuterFirstNoDefaultTuple {
 
 /// Type-alias wrapper that exposes `OuterFirstNoDefaultEquatable` through a
 /// static-let `liveValue`, mirroring the production
-/// `StreamEnvironmentModel: DependencyKey` shape that runs the model's `init`
+/// `EnvironmentModel: DependencyKey` shape that runs the model's `init`
 /// inside zero-init static storage. The crash trace in the production app
 /// went `liveValue.getter → one-time-init → init(date:isPaused:) → property
 /// _modify → _ModelSourceBox.subscript.modify → trap`.
@@ -349,8 +349,8 @@ struct ModelInitAccessorTests {
 
     /// Production-crash reproducer: a non-Model `Equatable` property declared
     /// **first** in declaration order with no default value, where the user's
-    /// init assigns only that property. Mirrors `StreamEnvironmentModel`'s
-    /// shape exactly. Before the fix this trapped in
+    /// init assigns only that property. Mirrors the production environment
+    /// model's shape exactly. Before the fix this trapped in
     /// `_ModelSourceBox.subscript.modify` → `swift_readAtKeyPath` →
     /// `_pop<RawKeyPathComponent.Header>` with "UnsafeRawBufferPointer
     /// with negative count" because the `subscript<T: Equatable>(write:)`
@@ -398,9 +398,9 @@ struct ModelInitAccessorTests {
     /// static-let storage is zero-init, and the one-time init function runs
     /// in that zero-init region before any field has been assigned.
     @Test func firstNoDefaultEquatableViaLiveValueDependency() async {
-        // Access through the dependency keypath the way StreamsDemoModel did:
+        // Access through the dependency keypath the way the app did:
         // it goes through swift-dependencies' CachedValues, hits the static
-        // `liveValue` initialiser, runs `StreamEnvironmentModel(date: .now)`.
+        // `liveValue` initialiser, runs `EnvironmentModel(date: .now)`.
         let value = LiveValueDependencyHost.liveValue
         #expect(value.state.startDate.timeIntervalSince1970 > 0)
     }

@@ -34,7 +34,7 @@ private final class RunCounter: Sendable {
     }
 }
 
-// Studio memoizes in protocol extensions (`extension Model { var timelineModel }`) and on
+// Apps memoize in protocol extensions (`extension Model { var documentModel }`) and on
 // properties with a setter (`get { node.memoize { … } } nonmutating set { … }`).
 private protocol MemoNamed: Model {}
 

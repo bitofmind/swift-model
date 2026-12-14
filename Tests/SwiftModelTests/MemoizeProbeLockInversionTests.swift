@@ -20,7 +20,7 @@ import SwiftModel
 /// resolved the holder to `ModelAccess.current` — the real `TestAccess` — and asked for A
 /// while B was held. B→A against any concurrent writer's A→B is the deadlock.
 ///
-/// Sampled live from a wedged `ParallelEditorTests` xctest on 2026-09-22 (swift-model
+/// Sampled live from a downstream app's wedged editor-test xctest on 2026-09-22 (swift-model
 /// 1.0.20): one thread inside `Observed.init`'s detector probe → `memoize` → `context.lock`
 /// → nested `memoize` → `TestAccess.acquireWriteLock` (blocked), against another thread in
 /// `Context.beginDirectWrite` holding A and blocked on B.

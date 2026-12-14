@@ -36,7 +36,7 @@ import Foundation
 //
 // NOTE ON REPRODUCIBILITY: the deadlock's timing window is extremely narrow and only
 // reliably reproduces against a large, deeply-nested real model graph activating
-// under load — the authoritative reproduction is the downstream `ParallelEditorTests`
+// under load — the authoritative reproduction is a downstream app's editor test
 // suite (504 tests), which hung 100% before this fix and passes 100% after. A minimal
 // synthetic graph does NOT reliably hit the window, and TestAccess's locks cannot be
 // hooked to force the interleaving deterministically without adding production test

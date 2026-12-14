@@ -3,7 +3,7 @@ import Testing
 @testable import SwiftModel
 
 /// Regression suite for cross-@Model `Observed { ... }` propagation. Started as
-/// a candidate reproducer for a gap reported by the `imagien-apple` project on
+/// a candidate reproducer for a gap reported by a downstream app on
 /// Android (Swift 6.3 OSS toolchain, Android SDK) — but the bug was NOT
 /// reproducible. Keeping the tests as a regression net.
 ///
@@ -11,20 +11,19 @@ import Testing
 /// - All 6 tests below PASS on macOS (both code paths).
 /// - The same scenarios run as a standalone executable on the Android emulator
 ///   (via Swift 6.3 cross-compile + adb push + LD_LIBRARY_PATH) also PASS.
-/// - Including the closest-to-imagien shape:
+/// - Including the shape closest to the report:
 ///   `Observed { streams.map { $0.computedReadingChild } }` over
 ///   `IdentifiedArrayOf<Stream<C>>` (generic), with a computed property on
 ///   each Stream reading from its optional `Controller?` child @Model.
 ///
-/// The imagien team's "Observed fires only once on Android" was likely the
-/// downstream effect of a separate bug they fixed (lazy `preparePlayer` —
-/// streams weren't actually transitioning state on Android because their
-/// underlying ExoPlayer wasn't being prepared, so the observation correctly
-/// didn't fire).
+/// The reported "Observed fires only once on Android" was likely the
+/// downstream effect of a separate app-side bug (the underlying media player
+/// wasn't being prepared on Android, so streams weren't actually transitioning
+/// state and the observation correctly didn't fire).
 ///
-/// Field symptom: a `StreamModel` references a separate `MediaPlayerController`
+/// Field symptom: a stream model references a separate player-controller
 /// @Model via an optional stored property
-/// (`var playerController: MediaPlayerController? = nil`). Reading
+/// (`var playerController: Controller? = nil`). Reading
 /// `playerController?.state` from an `Observed { ... }` closure does NOT
 /// re-fire when `controller.state` changes — the observation appears to fire
 /// only once at initial subscription. The team worked around this by mirroring
@@ -35,7 +34,7 @@ import Testing
 ///
 /// 1. **`withObservationTracking` (default)**: uses Apple's `Observation`
 ///    framework. `if #available(macOS 14, iOS 17, …, *)` returns true on
-///    Android (via the `*` clause), so this path IS the one imagien hits in
+///    Android (via the `*` clause), so this path IS the one the report hit in
 ///    production. The `_$modelContext`'s `useObservationRegistrar` defaults
 ///    to true. NOTE: `shouldEnableMainThreadObservation` returns false on
 ///    non-Apple via `#if canImport(Darwin)` — Android always uses the

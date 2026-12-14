@@ -29,7 +29,7 @@ extension EnvDep: DependencyKey {
 
 // Expose EnvDep on DependencyValues so tests can use the dynamicMember subscript form
 // ($0.envProp = model; $0.envProp.state = "modified") — exactly like the production app uses
-// $0.streamEnvironment = X; $0.streamEnvironment.streamMode = .editor.
+// $0.environment = X; $0.environment.mode = .editor.
 extension DependencyValues {
     fileprivate var envProp: EnvDep {
         get { self[EnvDep.self] }
@@ -63,12 +63,12 @@ extension DependencyValues {
     var items: [Consumer] = []
 }
 
-// MARK: - Models for inherited-dep tests (the real StreamsModel / StreamModel pattern)
+// MARK: - Models for inherited-dep tests (the real PoolModel / ItemModel pattern)
 
-/// Analogue of StreamModel: a leaf model that does NOT inject the dep itself.
+/// Analogue of ItemModel: a leaf model that does NOT inject the dep itself.
 /// It relies entirely on inheriting the dep from its parent container's context.
-/// This is exactly how StreamModel works: added as StreamModel(id:config:) with no
-/// withDependencies, and observes env.streamPlaybackState inside activateEditorStream.
+/// This is exactly how ItemModel works: added as ItemModel(id:config:) with no
+/// withDependencies, and observes env.playbackState during activation.
 @Model private struct Item {
     let id: Int
     @ModelDependency var env: EnvDep
@@ -86,7 +86,7 @@ extension DependencyValues {
     }
 }
 
-/// Analogue of StreamsModel: a container that holds Item children.
+/// Analogue of PoolModel: a container that holds Item children.
 /// The custom dep is injected at *this* level via withDependencies,
 /// and child Items inherit it automatically through the context hierarchy.
 @Model private struct Container {
@@ -102,14 +102,14 @@ extension DependencyValues {
 }
 
 /// Outer root holding two Containers side-by-side — analogous to
-/// `struct EditorModel { var streams: StreamsModel; var contextPreviewStreams: StreamsModel }`.
+/// `struct EditorModel { var items: PoolModel; var previewItems: PoolModel }`.
 @Model private struct TwoContainersModel {
     var a: Container = Container()
     var b: Container = Container()
 }
 
 /// Analogue of EditorModel: uses a custom init() that assigns `_isolated` directly with
-/// withDependencies, exactly as EditorModel does with `_contextPreviewStreams`.
+/// withDependencies, exactly as EditorModel does with `_previewItems`.
 /// This differs from TwoContainersModel where withDependencies is supplied at call-site;
 /// here it is captured inside the struct's own init body.
 @Model private struct ParentWithInitAssignment {
@@ -155,15 +155,15 @@ extension DependencyValues {
 //
 // Reproduces the crash scenario from the callstack:
 //   EditorModel.onActivate (forEach task, task-local = EditorModel's deps)
-//     → StreamsModel.updateSegments (called from within the task)
-//       → StreamModel added to streams array
-//         → StreamModel.onActivate → dependency(for: StreamEnvironmentModel) → WRONG dep
+//     → PoolModel.updateSegments (called from within the task)
+//       → ItemModel added to streams array
+//         → ItemModel.onActivate → dependency(for: EnvironmentModel) → WRONG dep
 //
 // The bug: TaskCancellable sets withDependencies(from: EditorModel.context) for the task,
-// so DependencyValues._current = EditorModel's deps (no StreamEnvironmentModel override).
-// When StreamModel.Context.init calls withDependencies(from: StreamsModel.context),
-// swift-dependencies merges: StreamsModel.deps.merging(_current) where _current (EditorModel's)
-// WINS — silently dropping the StreamEnvironmentModel override from StreamsModel.
+// so DependencyValues._current = EditorModel's deps (no EnvironmentModel override).
+// When ItemModel.Context.init calls withDependencies(from: PoolModel.context),
+// swift-dependencies merges: PoolModel.deps.merging(_current) where _current (EditorModel's)
+// WINS — silently dropping the EnvironmentModel override from PoolModel.
 
 /// Leaf model added dynamically from a background task. Has its own @ModelDependency.
 @Model private struct BackgroundLeaf {
@@ -372,12 +372,12 @@ extension AuxDepWithChild: DependencyKey {
 //
 // Reproduces the production scenario:
 //   EditorModel.withAnchor {
-//     $0.streamEnvironment = StreamEnvironmentModel(date: .now)  // step 1
-//     $0.streamEnvironment.streamMode = .editor                  // step 2
+//     $0.environment = EnvironmentModel(date: .now)  // step 1
+//     $0.environment.mode = .editor                  // step 2
 //     $0.backend.xxx = something                                 // trigger BackendModel dep
 //   }
 //
-// BackendModel.testValue carries its own streamEnvironment override via withDependencies.
+// BackendModel.testValue carries its own environment override via withDependencies.
 // Bug hypothesis: when root's dep loop processes BackendModel, BackendModel.Context.init
 // creates a fresh dep context for its own EnvDep override — which could shadow root's
 // .editor context if stored at rootParent rather than at BackendModel.context.
@@ -430,8 +430,8 @@ extension DependencyValues {
 // uses Observed{} on that dependency from inside its own onActivate().
 //
 // This is the pattern used in the "media bin" path described in the bug report, where
-// a child StreamModel gets a custom StreamEnvironmentModel injected via withDependencies
-// and then starts an Observed { env.streamPlaybackState } loop.
+// a child ItemModel gets a custom EnvironmentModel injected via withDependencies
+// and then starts an Observed { env.playbackState } loop.
 //
 // Tests cover:
 // 1. The observation subscription is established on the *injected* instance (not the default).
@@ -714,10 +714,10 @@ struct ModelDependencyOverrideTests {
     }
 
     // =========================================================================
-    // MARK: - Inherited dep tests (the real StreamsModel/StreamModel pattern)
+    // MARK: - Inherited dep tests (the real PoolModel/ItemModel pattern)
     //
-    // In the real app: StreamsModel gets withDependencies { $0.streamEnvironment = customEnv }
-    // and child StreamModels are added plain — StreamModel(id:config:) with NO withDependencies.
+    // In the real app: PoolModel gets withDependencies { $0.environment = customEnv }
+    // and child ItemModels are added plain — ItemModel(id:config:) with NO withDependencies.
     // The child inherits the dep through the context parent chain automatically.
     //
     // The tests below replicate this exact structure: Container gets the injected dep,
@@ -726,14 +726,14 @@ struct ModelDependencyOverrideTests {
 
     /// Container-level injection: dep is injected on the Container via withDependencies,
     /// child Items are added plain and must inherit it through the context parent chain.
-    /// This is the exact StreamsModel/StreamModel pattern from the bug report.
+    /// This is the exact PoolModel/ItemModel pattern from the bug report.
     @Test(arguments: ObservationPath.allCases)
     func childInheritsDepFromParentContainerAndObservesIt(path: ObservationPath) async throws {
         let testResult = TestResult()
         let customDep = EnvDep(state: "inherited")
 
         try await waitUntilRemoved {
-            // Inject dep at Container level — same as StreamsModel.withDependencies { $0.streamEnvironment = ... }
+            // Inject dep at Container level — same as PoolModel.withDependencies { $0.environment = ... }
             let container = path.withOptions { Container(items: [
                 Item(id: 1),  // plain — no withDependencies, inherits from Container
             ]).withAnchor {
@@ -799,8 +799,8 @@ struct ModelDependencyOverrideTests {
     }
 
     /// Dynamically-added plain Item inside a Container with an injected dep.
-    /// Mimics the real pattern: StreamsModel.updateSegments adds StreamModel(id:config:)
-    /// after the StreamsModel is already active.
+    /// Mimics the real pattern: PoolModel.updateSegments adds ItemModel(id:config:)
+    /// after the PoolModel is already active.
     @Test(arguments: ObservationPath.allCases)
     func dynamicallyAddedPlainChildInheritsContainerDep(path: ObservationPath) async throws {
         let testResult = TestResult()
@@ -813,7 +813,7 @@ struct ModelDependencyOverrideTests {
             } }
 
             // Add a plain Item after the Container is already active —
-            // same as StreamsModel.updateSegments adding StreamModel(id:config:)
+            // same as PoolModel.updateSegments adding ItemModel(id:config:)
             container.items.append(Item(id: 5))
 
             try await waitUntil(testResult.value.contains("itemOn:5:live"))
@@ -870,7 +870,7 @@ struct ModelDependencyOverrideTests {
 
     /// Two Containers each with a different injected dep instance, each holding plain Items.
     /// Mutations to Container A's dep must not fire Container B's Items, and vice versa.
-    /// This is the "main streams vs contextPreviewStreams" scenario from the bug report.
+    /// This is the "main items vs previewItems" scenario from the bug report.
     @Test(arguments: ObservationPath.allCases)
     func twoContainersWithDifferentDepsAreIsolated(path: ObservationPath) async throws {
         let testResult = TestResult()
@@ -878,7 +878,7 @@ struct ModelDependencyOverrideTests {
         let depB = EnvDep(state: "envB")
 
         // Outer host holds two containers side-by-side, analogous to:
-        //   struct EditorModel { var streams: StreamsModel; var contextPreviewStreams: StreamsModel }
+        //   struct EditorModel { var items: PoolModel; var previewItems: PoolModel }
         try await waitUntilRemoved {
             let root = path.withOptions { TwoContainersModel(
                 a: Container(items: [Item(id: 1)]).withDependencies { $0[EnvDep.self] = depA },
@@ -916,7 +916,7 @@ struct ModelDependencyOverrideTests {
     /// container that has already caused the same dep type to be anchored at root level.
     ///
     /// Pattern mirrors EditorModel where `streams` (container `a`) causes EnvDep to be
-    /// anchored at root, and `contextPreviewStreams` (container `b`) injects a custom instance.
+    /// anchored at root, and `previewItems` (container `b`) injects a custom instance.
     /// Item children inside container `b` MUST see the injected dep, not the root-cached one.
     ///
     /// The root-level dep anchor happens because container `a` has no withDependencies override
@@ -1114,8 +1114,8 @@ struct ModelDependencyOverrideTests {
     /// not the root/task-local DependencyValues that the task inherited.
     ///
     /// Reproduces the exact callstack from the crash report:
-    ///   EditorModel.onActivate (forEach) → StreamsModel.updateSegments
-    ///     → StreamModel.onActivate → dependency(for: StreamEnvironmentModel) → wrong instance
+    ///   EditorModel.onActivate (forEach) → PoolModel.updateSegments
+    ///     → ItemModel.onActivate → dependency(for: EnvironmentModel) → wrong instance
     @Test func childrenAddedFromBackgroundTaskSeeContainerDepOverride() async throws {
         let testResult = TestResult()
         let overrideDep = EnvDep(state: "override")
@@ -1125,7 +1125,7 @@ struct ModelDependencyOverrideTests {
             // The root itself has no dep override — its task-local DependencyValues must NOT
             // overwrite the override on `overriding` when children are added from the task.
             // rootDep is set on the root — analogous to EditorModel having a
-            // base StreamEnvironmentModel. The overriding container must still
+            // base EnvironmentModel. The overriding container must still
             // see its own "override" value, not the root's "rootDep".
             let rootDep = EnvDep(state: "rootDep")
             let root = BackgroundRoot(
@@ -1263,7 +1263,7 @@ struct ModelDependencyOverrideTests {
     /// must be honoured when the parent is anchored, exactly like withDependencies at call-site.
     ///
     /// This is the EditorModel pattern:
-    ///   init() { _contextPreviewStreams = StreamsModel().withDependencies { $0.streamEnvironment = ... } }
+    ///   init() { _previewItems = PoolModel().withDependencies { $0.environment = ... } }
     ///
     /// Whereas the existing tests use:
     ///   TwoContainersModel(b: Container().withDependencies { ... })
@@ -1293,10 +1293,10 @@ struct ModelDependencyOverrideTests {
 
     /// Root has a dep override. An intermediate child container has NO override.
     /// Items are dynamically added to the intermediate container at runtime.
-    /// Items must see the root's dep — covering the exact EditorModel → StreamsModel → StreamModel pattern.
+    /// Items must see the root's dep — covering the exact EditorModel → PoolModel → ItemModel pattern.
     ///
     /// EditorModel (root, $0.env = editorDep)
-    ///   └─ streamsModel: Container (no withDependencies — inherits root dep via fast-path)
+    ///   └─ pool: Container (no withDependencies — inherits root dep via fast-path)
     ///        └─ Item(id: N) added at runtime — must see "editorDep"
     @Test(arguments: ObservationPath.allCases)
     func dynamicallyAddedItemInUnoverriddenChildInheritsRootDep(path: ObservationPath) async throws {
@@ -1311,7 +1311,7 @@ struct ModelDependencyOverrideTests {
                 } }
 
             // Dynamically add an Item to container `a` (which has no dep override).
-            // This is the StreamsModel → StreamModel pattern: items added at runtime
+            // This is the PoolModel → ItemModel pattern: items added at runtime
             // must inherit the root's dep, not the testValue/liveValue.
             root.a.items.append(Item(id: 1))
 
@@ -1327,8 +1327,8 @@ struct ModelDependencyOverrideTests {
     // MARK: - DynamicMember two-step dep setup (production app pattern)
     //
     // The production app uses:
-    //   $0.streamEnvironment = StreamEnvironmentModel(date: .now)   // step 1
-    //   $0.streamEnvironment.streamMode = .editor                   // step 2
+    //   $0.environment = EnvironmentModel(date: .now)   // step 1
+    //   $0.environment.mode = .editor                   // step 2
     //
     // This is the @dynamicMemberLookup subscript path on ModelDependencies, which stores
     // the model under a WritableKeyPath key in `models` (vs ObjectIdentifier for the
@@ -1336,7 +1336,7 @@ struct ModelDependencyOverrideTests {
     // via get+set (no _modify on ModelDependencies), so the modified value ends up in
     // both `models` and `dependencies`.
     //
-    // Items added to an unoverridden child container (analogous to StreamsModel with no
+    // Items added to an unoverridden child container (analogous to PoolModel with no
     // override) must see the step-2 modified value, not the step-1 initial value or
     // the DependencyKey testValue.
     // =========================================================================
@@ -1351,7 +1351,7 @@ struct ModelDependencyOverrideTests {
     ///     $0.envProp.state = "editor"              // step 2: property modification
     ///   }
     ///   ├─ a: Container (no override) ← items dynamically added here
-    ///   └─ b: Container.withDependencies { $0[EnvDep.self] = isolated }   ← like contextPreviewStreams
+    ///   └─ b: Container.withDependencies { $0[EnvDep.self] = isolated }   ← like previewItems
     @Test(arguments: ObservationPath.allCases)
     func dynamicMemberTwoStepDepSetupPropagatesModifiedValue(path: ObservationPath) async throws {
         let testResult = TestResult()
@@ -1462,7 +1462,7 @@ struct ModelDependencyOverrideTests {
 
     /// Root model itself (not a child) has @ModelDependency var env: EnvDep, mirroring
     /// the production EditorModel pattern where EditorModel IS the root AND resolves
-    /// streamEnvironment in its own onActivate. A backend dep with its own EnvDep override
+    /// environment in its own onActivate. A backend dep with its own EnvDep override
     /// ("backendEnv") must not shadow the root's two-step "editor" override seen by the root.
     @Test(arguments: ObservationPath.allCases)
     func rootModelSeesItsOwnTwoStepEnvOverrideNotDepModelOverride(path: ObservationPath) async throws {
@@ -1522,7 +1522,7 @@ struct ModelDependencyOverrideTests {
     // =========================================================================
     // MARK: - Stored-child read-modify-write dep override does not pollute root's dep cache
     //
-    // The production bug (EditorModel / StreamsModel) scenario:
+    // The production bug (EditorModel / PoolModel) scenario:
     //
     //   1. Root anchored with two-step dep setup:
     //        $0.envProp = EnvDep(state: "initial")   // creates refA in dependencyModels
@@ -1581,7 +1581,7 @@ struct ModelDependencyOverrideTests {
 // MARK: - Models for storedChildDepLoopDoesNotShadowExplicitRootOverride
 
 /// A dep model that declares its own EnvDep override in testValue.
-/// Represents e.g. StreamsModel in the production EditorModel hierarchy.
+/// Represents e.g. PoolModel in the production EditorModel hierarchy.
 @Model private struct ChildWithEnvDep {
     @ModelDependency var env: EnvDep
 
@@ -1597,7 +1597,7 @@ extension ChildWithEnvDep: DependencyKey {
     }
 }
 
-/// Intermediate stored container — NOT a dep model. Mirrors e.g. ContextPreviewState.
+/// Intermediate stored container — NOT a dep model. Mirrors e.g. PreviewState.
 @Model private struct NestedChildHolder {
     var child = ChildWithEnvDep()
 }

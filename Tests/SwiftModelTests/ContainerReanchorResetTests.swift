@@ -25,7 +25,7 @@ private final class Recorder: @unchecked Sendable {
 // MARK: - Models mirroring the device scenario
 
 /// Grandchild — the optional `@Model` child a stream sets from its activation task,
-/// then parks observing. Mirrors `MediaPlayerController`.
+/// then parks observing, like a media player controller.
 @Model private struct ReanchorController: Identifiable {
     let id: Int
     var outcome: Int = 0

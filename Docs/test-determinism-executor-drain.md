@@ -190,7 +190,7 @@ wall clock in the decision.
 > predicate phase (`expect` with empty predicates) drives the executor to a
 > fixpoint, so its wall-clock quiet-window has nothing left to wait on. Still
 > opt-in; remaining to reach full quality: the full suite under load, flip the
-> default on, then parallel-apple + the parallel-CI flip.
+> default on, then a downstream app + the parallel-CI flip.
 
 > **Update 4 — full-PARALLEL gate fails; the real remaining scope is exposed.**
 > Iteration 3 is green on *targeted* suites under load, but the **full suite
@@ -789,7 +789,7 @@ Each step is independently shippable and reversible.
 
 > **Update 20 — premature-fixpoint is UNFIXABLE cleanly (two attempts, with
 > data); DEFAULT FLIPPED ON with it as a documented limitation.**
-> Real-world validation (parallel-apple, separate PR) showed the drive cures the
+> Real-world validation (a downstream app, separate PR) showed the drive cures the
 > "CI runs forever" disease on a real consumer (833→962 passing, 13→1 failing
 > suites; the lone residual was a missing-clock-override test bug, fixed there).
 > That left the premature-fixpoint clock tests (`childTasks`, `testImmediateClock`,
@@ -815,7 +815,7 @@ Each step is independently shippable and reversible.
 >
 > Conclusion: the premature-fixpoint has **no clean dependency-free fix** — the
 > only signals are clock-coupling (ruled out) or transient-counting (hangs). It is
-> the inverse of the parallel-apple bug: a *controlled* clock parking a task makes
+> the inverse of the downstream app's bug: a *controlled* clock parking a task makes
 > the executor read idle too soon, vs. a *live* clock never going idle.
 >
 > **Decision: flip the default ON** (`_makeTestExecutorBox` returns the executor
@@ -982,7 +982,7 @@ Each step is independently shippable and reversible.
 > default and the full CI matrix gates on it.
 >
 > **Update 26 — runaway-source diagnostic for non-fixpoint timeouts (1.0.5).**
-> Feedback from a real consumer (`parallel-apple`): a non-converging reactive
+> Feedback from a real consumer (a downstream app): a non-converging reactive
 > cascade — a `node.forEach(Observed { … })` / `node.onChange` whose source emits
 > a non-`isSame` value each evaluation, or sits in a feedback loop — makes the
 > drive's true-fixpoint `settle()` correctly time out ("model never reached a
@@ -1000,7 +1000,7 @@ Each step is independently shippable and reversible.
 >
 > **Update 27 — the fail path goes evidence-based: runaway-fire verdict, no
 > wall-clock discriminator, and a progress-complete trait probe.** Second field
-> report from `parallel-apple` (the ShowcaseTests flake handover, a 6-target
+> report from the same downstream app (a test-suite flake handover, a 6-target
 > parallel `xcodebuild` plan at `SWIFT_MODEL_TIMEOUT_SCALE=5`): failing runs
 > showed a constant set of `settle() timed out: model never reached a fixpoint`
 > issues alongside dozens of `[TRAIT timeout]`s, on tests that pass 198/198 in

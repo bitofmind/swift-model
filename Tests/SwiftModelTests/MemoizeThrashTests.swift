@@ -3,7 +3,7 @@ import Testing
 import ConcurrencyExtras
 @testable import SwiftModel
 
-/// Regression tests for memoize produce-per-access thrash (the parallel-apple
+/// Regression tests for memoize produce-per-access thrash (a downstream
 /// editor's "produce count 151 for a 200-access sweep" report).
 ///
 /// Two mechanisms are covered:

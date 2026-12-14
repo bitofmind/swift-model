@@ -167,7 +167,7 @@ func _markTestBodyTask(of box: (any Sendable)?) {
 /// the default QoS the cooperative pool, whose width is the core count, takes them all
 /// whenever the test bodies are CPU-busy, and the queue got no thread at all: thousands of
 /// model jobs sat for tens of seconds with none running, and every `settle`/teardown in the
-/// process waited until the test bodies finished (parallel-apple SessionTests, sampled).
+/// process waited until the test bodies finished (a downstream app's tests, sampled).
 ///
 /// Only on runtimes where a task resuming from `Task.yield` re-enqueues straight onto its
 /// preferred executor. Older Swift runtimes enqueue every `yield` and `sleep` resume on the
@@ -203,7 +203,7 @@ private let _sharedDrainQueue: DispatchQueue = {
 ///
 /// - Above it: on `_sharedDrainQueue` (`.userInitiated` on OS 27) a test's busy loop of
 ///   plain tasks ran above the pool and starved every other test's work there: URLSession
-///   and NIO completions, `Task.sleep` wakeups (parallel-apple SessionTests, 1.3.4).
+///   and NIO completions, `Task.sleep` wakeups (a downstream app's tests, 1.3.4).
 /// - Starved by it: an ordinary concurrent queue at default QoS gets no thread while
 ///   CPU-bound work fills the pool, so a routed task can't even start
 ///   (`settleIsNotStarvedByBusyCooperativePool`).

@@ -2,7 +2,7 @@ import Testing
 @testable import SwiftModel
 
 // Characterization of SwiftModel's child-identity semantics for `@Model`s with an EXPLICIT,
-// reusable Identifiable `id` (e.g. imagien-apple's StreamModel `let id: StreamID`). These tests
+// reusable Identifiable `id` (e.g. a stream model's `let id: StreamID`). These tests
 // document DESIGNED behavior, not a bug fix — they pass on stock SwiftModel.
 //
 // SwiftModel keys child-context identity by the element's Identifiable `.id` (Context.swift
@@ -22,10 +22,10 @@ import Testing
 // The one genuinely sharp edge is two DISTINCT instances sharing one `.id` in a single collection
 // at the same instant — that violates the Identifiable uniqueness contract and conflates them.
 //
-// FIELD BUG NOTE: the StreamModel "frozen at birth state" symptom is this continuity contract met
-// by app misuse — replacing the pool element with a fresh same-id StreamModel (whose new state is
+// FIELD BUG NOTE: a stream model's "frozen at birth state" symptom is this continuity contract met
+// by app misuse — replacing the pool element with a fresh same-id stream model (whose new state is
 // ignored) and/or binding the view to that fresh, never-anchored instance instead of mutating the
-// live pool child. The fix is app-side; see the investigation summary.
+// live pool child. The fix is app-side.
 
 @Suite(.modelTesting)
 struct ExplicitIdReplacementTests {

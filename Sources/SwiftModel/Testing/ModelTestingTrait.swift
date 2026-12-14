@@ -685,7 +685,7 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
             // legitimately parked on a starved main-thread drain (several
             // saturated test processes sharing one machine) shows no executor
             // activity for the whole stall and was declared "inactive" —
-            // trait-cap cascades observed in the field (parallel-apple,
+            // trait-cap cascades observed in the field (a downstream app,
             // 2026-08). With the union, a test is only inactive when NOTHING
             // of its own moves for a full window.
             let activityProbe: (@Sendable () -> UInt64)?
