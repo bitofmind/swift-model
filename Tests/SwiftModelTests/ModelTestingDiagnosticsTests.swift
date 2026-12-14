@@ -336,7 +336,7 @@ struct ModelTestingDiagnosticsTests {
     }
 
     @Test func readsAfterSettleIsOffByDefault() async {
-        guard !ModelTestingDiagnostics.environment.contains(.readsAfterSettle) else { return }
+        guard !_DiagnosticBits.environment.contains(.readsAfterSettle) else { return }
         let reporter = await report(diagnostics: []) {
             let model = RacyModel().withAnchor()
             model.load()
@@ -363,7 +363,7 @@ struct ModelTestingDiagnosticsTests {
     }
 
     @Test func racyReadsIsOnByDefault() async {
-        guard ModelTestingDiagnostics.environment.contains(.racyReads) else { return }
+        guard _DiagnosticBits.environment.contains(.racyReads) else { return }
         let reporter = await report(diagnostics: []) {
             let model = RacyModel().withAnchor()
             let gate = Gate()
@@ -413,7 +413,7 @@ struct ModelTestingDiagnosticsTests {
 #endif
 
     @Test func racyReadsIgnoresReadAfterSynchronousWrite() async {
-        let reporter = await report(diagnostics: .all.subtracting([.skippedAssertions, .settleDiscards])) {
+        let reporter = await report(diagnostics: .all.removing([.skippedAssertions, .settleDiscards])) {
             let model = RacyModel().withAnchor()
             model.increment()
             #expect(model.value == 1)
@@ -453,10 +453,37 @@ struct ModelTestingDiagnosticsTests {
     }
 
     @Test func environmentParsing() {
-        #expect(ModelTestingDiagnostics.parse(nil) == .defaults)
-        #expect(ModelTestingDiagnostics.parse("settleDiscards") == [.racyReads, .settleDiscards])
-        #expect(ModelTestingDiagnostics.parse("-racyReads") == [])
-        #expect(ModelTestingDiagnostics.parse("none,skippedAssertions") == [.skippedAssertions])
-        #expect(ModelTestingDiagnostics.parse("all,-readsAfterSettle") == [.skippedAssertions, .settleDiscards, .racyReads])
+        #expect(_DiagnosticBits.parse(nil) == .defaults)
+        #expect(_DiagnosticBits.parse("settleDiscards") == [.racyReads, .settleDiscards])
+        #expect(_DiagnosticBits.parse("-racyReads") == [])
+        #expect(_DiagnosticBits.parse("none,skippedAssertions") == [.skippedAssertions])
+        #expect(_DiagnosticBits.parse("all,-readsAfterSettle") == [.skippedAssertions, .settleDiscards, .racyReads])
     }
+
+    @Test func scopesChangeTheEnclosingDiagnostics() {
+        let base: _DiagnosticBits = [.racyReads]
+        #expect(([] as ModelTestingDiagnostics).apply(to: base) == [.racyReads])
+        #expect(ModelTestingDiagnostics.settleDiscards.apply(to: base) == [.racyReads, .settleDiscards])
+        #expect(ModelTestingDiagnostics.removing(.racyReads).apply(to: base) == [])
+        #expect(ModelTestingDiagnostics.off.apply(to: .all) == [])
+        #expect(ModelTestingDiagnostics.all.removing(.readsAfterSettle).apply(to: []) == [.skippedAssertions, .settleDiscards, .racyReads])
+        #expect(([.settleDiscards, .removing(.racyReads)] as ModelTestingDiagnostics).apply(to: base) == [.settleDiscards])
+        #expect(ModelTestingDiagnostics.off.adding(.skippedAssertions).apply(to: base) == [.skippedAssertions])
+    }
+
+#if canImport(Dispatch)
+    @Test func racyReadsCanBeRemovedByANestedScope() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            await withModelTesting(diagnostics: .removing(.racyReads)) {
+                let model = RacyModel().withAnchor()
+                let gate = Gate()
+                model.load(after: gate)
+                _ = model.value
+                gate.open()
+                await expect { model.value == 1 }
+            }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+#endif
 }

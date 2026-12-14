@@ -317,20 +317,28 @@ struct EditorIntegrationTests { ... }
 @Test(.modelTesting(diagnostics: .settleDiscards)) func refresh() async { ... }
 ```
 
-| Diagnostic | Reports |
-|---|---|
-| `.skippedAssertions` | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
-| `.settleDiscards` | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
-| `.racyReads` | a read the test made outside `expect` while the model still had work running, which that work then changed. **On by default** |
-| `.readsAfterSettle` | a read the test made outside `expect` right after a `settle()` in the test body |
-| `.all` | all of them |
+| Diagnostic | Default | Reports |
+|---|---|---|
+| `.skippedAssertions` | off | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
+| `.settleDiscards` | off | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
+| `.racyReads` | **on** | a read the test made outside `expect` while the model still had work running, which that work then changed |
+| `.readsAfterSettle` | off | a read the test made outside `expect` right after a `settle()` in the test body |
+| `.all` | | all of them |
 
 Use them when deciding how strict a suite can be, or when a `settle()` might be hiding a
 change a test should assert. Properties excluded with `@ModelExcluded`, a storage key's
 `excluded:` or a test-side `excluding:` are not reported. `withModelTesting(diagnostics:)`
-takes them too, and a nested scope adds its diagnostics to the enclosing scope's.
+takes them too.
 
-`SWIFT_MODEL_DIAGNOSTICS` changes the diagnostics every test starts with, as a
+A scope changes the diagnostics of the scope it is nested in, starting from the defaults:
+naming one adds it, `.removing(_:)` takes one away, and `.off` turns them all off.
+
+```swift
+@Test(.modelTesting(diagnostics: .removing(.racyReads))) func pollsWhileWriting() async { ... }
+@Test(.modelTesting(diagnostics: [.settleDiscards, .readsAfterSettle])) func refresh() async { ... }
+```
+
+`SWIFT_MODEL_DIAGNOSTICS` changes the defaults for every test in the process, as a
 comma-separated list applied in order: a name adds one (`settleDiscards`, `all`), `-name`
 removes one (`-racyReads`) and `none` removes them all.
 
@@ -360,7 +368,9 @@ assertion belongs in `expect`, which also counts the read for exhaustivity. A `s
 a helper the test calls (a setup function settling past activation) doesn't count.
 
 Both need the per-test executor and symbol lookup: macOS 15 and the matching releases of the
-other Apple platforms. Elsewhere nothing is reported.
+other Apple platforms. Elsewhere nothing is reported. A test that reads while the model works
+on purpose (a stress test polling a value) turns the check off with
+`.modelTesting(diagnostics: .removing(.racyReads))`.
 
 #### Measuring what exhaustive testing would report
 

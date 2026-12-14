@@ -159,7 +159,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     var exhaustivity: _ExhaustivityBits = .full
     /// The diagnostics the test turned on (`.modelTesting(diagnostics:)`). Guarded by `lock`.
-    var diagnostics: ModelTestingDiagnostics = []
+    var diagnostics: _DiagnosticBits = []
     /// Whether `.racyReads` is on, for the read path without the lock. Fixed at init,
     /// before the model activates and its tasks start reading.
     let _racyReadsEnabled: Bool
@@ -516,7 +516,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// polluting — the shared one.
     let tickScheduler: GlobalTickScheduler
 
-    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = [], diagnostics: ModelTestingDiagnostics = []) {
+    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = []) {
         self.exclusionLayers = exclusionLayers
         self.diagnostics = diagnostics
         _readsAfterSettleEnabled = _RacyReads.isSupported && diagnostics.contains(.readsAfterSettle)

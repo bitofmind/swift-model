@@ -1,24 +1,121 @@
 import Foundation
 
-/// Extra reports a model test can turn on, to see what the test's exhaustivity settings hide.
+/// Extra reports a model test can turn on, to see what the test's settings hide and to catch
+/// reads that race the model.
 ///
 /// Diagnostics never fail a test. Each report is recorded as a known issue: Xcode shows it
 /// as an expected failure and `swift test` counts it among the known issues, while the test
-/// still passes. Turn them on for a suite or a single test, for example while deciding how
-/// strict a suite can be:
+/// still passes.
+///
+/// | Diagnostic | Default | Reports |
+/// |---|---|---|
+/// | ``skippedAssertions`` | off | what the categories the exhaustivity leaves out would have reported |
+/// | ``settleDiscards`` | off | what each `settle()` discards when it resets the baseline |
+/// | ``racyReads`` | **on** | a read outside `expect` that model work in flight then changed |
+/// | ``readsAfterSettle`` | off | a read outside `expect` right after a `settle()` in the test body |
+///
+/// A scope changes the diagnostics of the scope it is nested in (the defaults, at the top):
+/// naming a diagnostic adds it, ``removing(_:)`` takes one away, and ``off`` turns them all
+/// off.
 ///
 /// ```swift
 /// @Suite(.modelTesting(exhaustivity: .off, diagnostics: .skippedAssertions))
 /// struct EditorIntegrationTests { ... }
 ///
-/// @Test(.modelTesting(diagnostics: .settleDiscards)) func refresh() async { ... }
+/// @Test(.modelTesting(diagnostics: .removing(.racyReads))) func pollsWhileWriting() async { ... }
+///
+/// @Test(.modelTesting(diagnostics: [.settleDiscards, .readsAfterSettle])) func refresh() async { ... }
 /// ```
 ///
-/// A nested scope adds its diagnostics to the enclosing scope's.
-public struct ModelTestingDiagnostics: OptionSet, Sendable, Hashable {
-    public let rawValue: Int
+/// `SWIFT_MODEL_DIAGNOSTICS` changes the defaults for every test in the process: a
+/// comma-separated list applied in order, where a name adds a diagnostic (`settleDiscards`,
+/// `all`), `-name` removes one (`-racyReads`) and `none` removes them all.
+public struct ModelTestingDiagnostics: Sendable, ExpressibleByArrayLiteral {
+    let transform: @Sendable (_DiagnosticBits) -> _DiagnosticBits
 
-    public init(rawValue: Int) {
+    init(_ transform: @escaping @Sendable (_DiagnosticBits) -> _DiagnosticBits) {
+        self.transform = transform
+    }
+
+    /// The enclosing scope's diagnostics with each element applied in order. `[]` keeps them.
+    public init(arrayLiteral elements: ModelTestingDiagnostics...) {
+        self.init { base in elements.reduce(base) { $1.transform($0) } }
+    }
+
+    /// Applies this change to the enclosing scope's diagnostics.
+    package func apply(to base: _DiagnosticBits) -> _DiagnosticBits {
+        transform(base)
+    }
+
+    private static func adding(_ bits: _DiagnosticBits) -> Self {
+        Self { $0.union(bits) }
+    }
+
+    /// Adds a report of what the categories the test's exhaustivity leaves out would have
+    /// reported: with `exhaustivity: .off`, every unasserted change, event and probe call;
+    /// with `.removing(.events)`, the unhandled events. Properties excluded with
+    /// `@ModelExcluded`, a storage key's `excluded:` or a test-side `excluding:` are still not
+    /// reported.
+    public static var skippedAssertions: Self { adding(.skippedAssertions) }
+
+    /// Adds a report of what each `settle()` discards when it resets the exhaustivity
+    /// baseline: the changes, events and probe calls since the last assertion that no
+    /// assertion consumed, whatever the test's exhaustivity.
+    public static var settleDiscards: Self { adding(.settleDiscards) }
+
+    /// Adds a report of a read of model state, made by the test outside an `expect`
+    /// predicate, while the model still had work running that then changed the value: the
+    /// test read a value that was about to change, so it passes or fails by timing. On by
+    /// default.
+    ///
+    /// A read counts as the test's whatever path it takes (a property, a computed property,
+    /// a model method), except reads by a call that also writes the model (an action such as
+    /// `model.tapped()` deciding what to do) and by model code that runs on the test's task
+    /// (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
+    /// (macOS 15+ and the other Apple platforms' matching releases); elsewhere nothing is
+    /// reported.
+    public static var racyReads: Self { adding(.racyReads) }
+
+    /// Adds a report of a read of model state, made by the test outside an `expect`
+    /// predicate, right after a `settle()` in the test body. The model is quiet then, so the
+    /// value is stable: this is a style check that the assertion belongs in `expect`, which
+    /// also counts the read for exhaustivity. A `settle()` in a helper the test calls is not
+    /// one. Same platform needs as ``racyReads``.
+    public static var readsAfterSettle: Self { adding(.readsAfterSettle) }
+
+    /// Adds every diagnostic.
+    public static var all: Self { adding(.all) }
+
+    /// Turns every diagnostic off, including the defaults.
+    public static var off: Self { Self { _ in [] } }
+
+    /// Takes the given diagnostics away from the enclosing scope's.
+    ///
+    /// ```swift
+    /// @Test(.modelTesting(diagnostics: .removing(.racyReads))) func stress() async { ... }
+    /// ```
+    public static func removing(_ diagnostics: Self) -> Self {
+        let bits = diagnostics.transform([])
+        return Self { $0.subtracting(bits) }
+    }
+
+    /// These diagnostics, then the given ones taken away.
+    public func removing(_ diagnostics: Self) -> Self {
+        let bits = diagnostics.transform([])
+        return Self { transform($0).subtracting(bits) }
+    }
+
+    /// These diagnostics, then the given ones added.
+    public func adding(_ diagnostics: Self) -> Self {
+        Self { diagnostics.transform(transform($0)) }
+    }
+}
+
+/// The diagnostics a test runs with, after every scope's change is applied.
+package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
+    package let rawValue: Int
+
+    package init(rawValue: Int) {
         self.rawValue = rawValue
     }
 
@@ -26,12 +123,12 @@ public struct ModelTestingDiagnostics: OptionSet, Sendable, Hashable {
     /// with `exhaustivity: .off`, every unasserted change, event and probe call; with
     /// `.removing(.events)`, the unhandled events. Properties excluded with `@ModelExcluded`,
     /// a storage key's `excluded:` or a test-side `excluding:` are still not reported.
-    public static let skippedAssertions = Self(rawValue: 1 << 0)
+    package static let skippedAssertions = Self(rawValue: 1 << 0)
 
     /// Reports what each `settle()` discards when it resets the exhaustivity baseline: the
     /// changes, events and probe calls since the last assertion that no assertion consumed.
     /// The report is made whatever the test's exhaustivity, for the categories the settle resets.
-    public static let settleDiscards = Self(rawValue: 1 << 1)
+    package static let settleDiscards = Self(rawValue: 1 << 1)
 
     /// Reports a read of model state, made by the test outside an `expect` predicate, while
     /// the model still had work running that then changed the value: the test read a value
@@ -43,28 +140,28 @@ public struct ModelTestingDiagnostics: OptionSet, Sendable, Hashable {
     /// (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
     /// (macOS 15+ and the other Apple platforms' matching releases); elsewhere nothing is
     /// reported.
-    public static let racyReads = Self(rawValue: 1 << 2)
+    package static let racyReads = Self(rawValue: 1 << 2)
 
     /// Reports a read of model state, made by the test outside an `expect` predicate, right
     /// after a `settle()` in the test body. The model is quiet then, so the value is stable:
     /// this is a style check that the assertion belongs in `expect`, which also counts the
     /// read for exhaustivity. A `settle()` in a helper the test calls is not one. Off by
     /// default; same platform needs as ``racyReads``.
-    public static let readsAfterSettle = Self(rawValue: 1 << 3)
+    package static let readsAfterSettle = Self(rawValue: 1 << 3)
 
     /// Every diagnostic.
-    public static let all: Self = [.skippedAssertions, .settleDiscards, .racyReads, .readsAfterSettle]
+    package static let all: Self = [.skippedAssertions, .settleDiscards, .racyReads, .readsAfterSettle]
 
     /// The diagnostics every model test has unless the environment says otherwise.
-    public static let defaults: Self = [.racyReads]
+    package static let defaults: Self = [.racyReads]
 
     /// The diagnostics every test in the process starts with: ``defaults``, changed by
     /// `SWIFT_MODEL_DIAGNOSTICS`, a comma-separated list applied in order. A name adds that
     /// diagnostic (`settleDiscards`, `all`), `-name` removes it (`-racyReads`), and `none`
     /// removes them all, so `none,skippedAssertions` turns on only that one.
-    static let environment: Self = parse(ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS"])
+    package static let environment: Self = parse(ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS"])
 
-    static func parse(_ value: String?) -> Self {
+    package static func parse(_ value: String?) -> Self {
         var result = defaults
         guard let value else { return result }
         for token in value.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
@@ -86,5 +183,5 @@ public struct ModelTestingDiagnostics: OptionSet, Sendable, Hashable {
     }
 
     /// `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>`: also append each diagnostic as a JSON line.
-    static let logPath: String? = ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS_LOG"]
+    package static let logPath: String? = ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS_LOG"]
 }

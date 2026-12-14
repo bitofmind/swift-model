@@ -223,7 +223,7 @@ extension TestAccess {
     }
 
     private func _reportRacyRead(rule: String, model: String, property: String, caller: String, message: String, at fileAndLine: FileAndLine) {
-        if let path = ModelTestingDiagnostics.logPath {
+        if let path = _DiagnosticBits.logPath {
             ExhaustivityAudit.write([
                 "kind": "racy_read",
                 "rule": rule,

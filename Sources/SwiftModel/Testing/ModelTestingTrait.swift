@@ -571,12 +571,12 @@ private func _withModelTestingImpl(
     if !excluding.isEmpty || !including.isEmpty {
         exclusionLayers.append(ExclusionLayer(excluding: excluding, including: including))
     }
-    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? ModelTestingDiagnostics.environment
+    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? _DiagnosticBits.environment
     let pending = _PendingModelTestScope(
         exhaustivity: resolvedExhaustivity,
         dependencies: mergedDependencies,
         exclusionLayers: exclusionLayers,
-        diagnostics: parentDiagnostics.union(diagnostics),
+        diagnostics: diagnostics.apply(to: parentDiagnostics),
         exhaustionNote: exhaustionNote
     )
     let execBox = _makeTestExecutorBox()
@@ -649,12 +649,12 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         var exclusionLayers = _ModelTestingLocals.scope?.exclusionLayers ?? []
         if let exclusions { exclusionLayers.append(exclusions) }
         // Diagnostics add up: a nested trait turns more on, never fewer.
-        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? ModelTestingDiagnostics.environment
+        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? _DiagnosticBits.environment
         let pending = _PendingModelTestScope(
             exhaustivity: resolvedExhaustivity,
             dependencies: dependencies,
             exclusionLayers: exclusionLayers,
-            diagnostics: parentDiagnostics.union(diagnostics)
+            diagnostics: diagnostics.apply(to: parentDiagnostics)
         )
         // Give each test its own BackgroundCallQueue so parallel tests cannot observe
         // each other's in-flight Observed pipeline updates.
