@@ -321,12 +321,46 @@ struct EditorIntegrationTests { ... }
 |---|---|
 | `.skippedAssertions` | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
 | `.settleDiscards` | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
-| `.all` | both |
+| `.racyReads` | a read the test made outside `expect` while the model still had work running, which that work then changed. **On by default** |
+| `.readsAfterSettle` | a read the test made outside `expect` right after a `settle()` in the test body |
+| `.all` | all of them |
 
 Use them when deciding how strict a suite can be, or when a `settle()` might be hiding a
 change a test should assert. Properties excluded with `@ModelExcluded`, a storage key's
 `excluded:` or a test-side `excluding:` are not reported. `withModelTesting(diagnostics:)`
 takes them too, and a nested scope adds its diagnostics to the enclosing scope's.
+
+`SWIFT_MODEL_DIAGNOSTICS` changes the diagnostics every test starts with, as a
+comma-separated list applied in order: a name adds one (`settleDiscards`, `all`), `-name`
+removes one (`-racyReads`) and `none` removes them all.
+
+#### Reads that race the model
+
+A plain `#expect(model.value == 1)` reads the value once, right then. If the model still has
+work running that changes `value` afterwards, the test passes or fails by timing.
+`.racyReads` (on by default) reports such a read: it watches reads the test makes outside an
+`expect`, `require` or `settle` predicate while model work is in flight, and reports the
+ones whose property that work then writes before the test's next assertion.
+
+```swift
+model.tapped()
+#expect(model.lastOutcome != .returnedToSplit)   // reported: tapped()'s task writes lastOutcome later
+await settle { model.lastOutcome != .returnedToSplit }   // waits for the model, then checks
+```
+
+A read counts as the test's whatever path it takes: a stored property, a computed property,
+a model method returning a value. Reads the model makes are not the test's: a method that
+reads its state and then writes (an action such as `tapped()` deciding what to do), and model
+code that runs on the test's task (`onActivate` during `withAnchor()`, an awaited model
+method).
+
+`.readsAfterSettle` (off by default) reports a read right after a `settle()` in the test
+body. The model is quiet then, so the value is stable; the check is about style: the
+assertion belongs in `expect`, which also counts the read for exhaustivity. A `settle()` in
+a helper the test calls (a setup function settling past activation) doesn't count.
+
+Both need the per-test executor and symbol lookup: macOS 15 and the matching releases of the
+other Apple platforms. Elsewhere nothing is reported.
 
 #### Measuring what exhaustive testing would report
 

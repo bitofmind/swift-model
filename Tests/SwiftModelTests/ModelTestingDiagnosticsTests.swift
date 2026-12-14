@@ -46,7 +46,48 @@ private final class DiagnosticsReporter: @unchecked Sendable {
     var isLoaded: Bool { value == 1 }
 
     func describe() -> String { "value: \(value)" }
+
+    /// An action: reads `value` to decide, then writes.
+    func bumpIfLoaded() { if value == 1 { other += 1 } }
+
+    /// An action that writes first, then reads.
+    func bumpThenCheck() -> Bool {
+        other += 1
+        return value == 1
+    }
+
+    /// Calls back into the caller's code, then writes.
+    func run(_ body: () -> Void) {
+        body()
+        other += 1
+    }
 }
+
+/// Reads its child's state and writes its own: an action across two model types.
+@Model private struct RacyParent {
+    var child = RacyModel()
+    var seen = 0
+
+    func noteChild() { seen = child.value }
+}
+
+#if canImport(Dispatch)
+/// Starts work in `onActivate`, then reads the property that work writes.
+@Model private struct ActivationReader {
+    var value = 0
+    let gate: Gate
+
+    func onActivate() {
+        node.task {
+            gate.wait()
+            value = 1
+        }
+        _ = value
+    }
+}
+#endif
+
+private func settleInHelper() async { await settle() }
 
 /// `.racyReads` needs the per-test executor and symbol lookup: macOS 15+ (Darwin) only.
 private var racyReadsSupported: Bool {
@@ -180,10 +221,10 @@ struct ModelTestingDiagnosticsTests {
         }
     }
 
-    // MARK: racyReads
+    // MARK: readsAfterSettle
 
-    @Test func racyReadsFlagsReadAfterSettle() async {
-        let reporter = await report(diagnostics: .racyReads) {
+    @Test func readsAfterSettleFlagsReadAfterSettle() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
             let model = RacyModel().withAnchor()
             model.load()
             await settle()
@@ -193,8 +234,8 @@ struct ModelTestingDiagnosticsTests {
         #expect(reporter.known.contains { $0.contains("RacyModel.value was read outside expect right after this settle()") })
     }
 
-    @Test func racyReadsFlagsTestHelperReadAfterSettle() async {
-        let reporter = await report(diagnostics: .racyReads) {
+    @Test func readsAfterSettleFlagsTestHelperRead() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
             let model = RacyModel().withAnchor()
             model.load()
             await settle()
@@ -204,8 +245,8 @@ struct ModelTestingDiagnosticsTests {
         #expect(reporter.known.contains { $0.contains("RacyModel.value") && $0.contains("readValue") })
     }
 
-    @Test func racyReadsFlagsComputedPropertyReadAfterSettle() async {
-        let reporter = await report(diagnostics: .racyReads) {
+    @Test func readsAfterSettleFlagsComputedPropertyRead() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
             let model = RacyModel().withAnchor()
             model.load()
             await settle()
@@ -214,6 +255,98 @@ struct ModelTestingDiagnosticsTests {
         guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value") })
     }
+
+    @Test func readsAfterSettleFlagsModelMethodQuery() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settle()
+            #expect(model.describe() == "value: 1")
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("RacyModel.value") })
+    }
+
+    @Test func readsAfterSettleFlagsReadFollowedByASeparateTestWrite() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settle()
+            let value = model.value
+            model.other = value
+            await expect { model.other == 1 }
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("RacyModel.value") })
+    }
+
+    @Test func readsAfterSettleIgnoresActionReadingBeforeItWrites() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settle()
+            model.bumpIfLoaded()
+            await expect { model.other == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func readsAfterSettleIgnoresActionAcrossModelTypes() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let parent = RacyParent().withAnchor()
+            parent.child.load()
+            await settle()
+            parent.noteChild()
+            await expect { parent.seen == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func readsAfterSettleIgnoresCallbackFromAnAction() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settle()
+            model.run { _ = model.value }
+            await expect { model.other == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func readsAfterSettleIgnoresSettleInAHelper() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settleInHelper()
+            #expect(model.value == 1)
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func readsAfterSettleIgnoresTestWriteAfterSettle() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settle()
+            model.increment()
+            #expect(model.value == 2)
+            await expect { model.value == 2 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func readsAfterSettleIsOffByDefault() async {
+        guard !ModelTestingDiagnostics.environment.contains(.readsAfterSettle) else { return }
+        let reporter = await report(diagnostics: []) {
+            let model = RacyModel().withAnchor()
+            model.load()
+            await settle()
+            #expect(model.value == 1)
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    // MARK: racyReads
 
 #if canImport(Dispatch)
     @Test func racyReadsFlagsReadThatTheModelChangedAfterwards() async {
@@ -228,10 +361,59 @@ struct ModelTestingDiagnosticsTests {
         guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value was read outside expect") && $0.contains("still had work running") })
     }
+
+    @Test func racyReadsIsOnByDefault() async {
+        guard ModelTestingDiagnostics.environment.contains(.racyReads) else { return }
+        let reporter = await report(diagnostics: []) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            _ = model.value
+            gate.open()
+            await expect { model.value == 1 }
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("still had work running") })
+    }
+
+    @Test func racyReadsFlagsModelMethodQuery() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            _ = model.describe()
+            gate.open()
+            await expect { model.value == 1 }
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("RacyModel.value") && $0.contains("still had work running") })
+    }
+
+    @Test func racyReadsIgnoresActionReadingAfterItsWrite() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            _ = model.bumpThenCheck()
+            gate.open()
+            await expect { model.value == 1 && model.other == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func racyReadsIgnoresReadsInOnActivate() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let gate = Gate()
+            let model = ActivationReader(gate: gate).withAnchor()
+            gate.open()
+            await expect { model.value == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
 #endif
 
     @Test func racyReadsIgnoresReadAfterSynchronousWrite() async {
-        let reporter = await report(diagnostics: .racyReads) {
+        let reporter = await report(diagnostics: .all.subtracting([.skippedAssertions, .settleDiscards])) {
             let model = RacyModel().withAnchor()
             model.increment()
             #expect(model.value == 1)
@@ -240,30 +422,8 @@ struct ModelTestingDiagnosticsTests {
         #expect(reporter.known.isEmpty)
     }
 
-    @Test func racyReadsIgnoresTestWriteAfterSettle() async {
-        let reporter = await report(diagnostics: .racyReads) {
-            let model = RacyModel().withAnchor()
-            model.load()
-            await settle()
-            model.increment()
-            #expect(model.value == 2)
-            await expect { model.value == 2 }
-        }
-        #expect(reporter.known.isEmpty)
-    }
-
-    @Test func racyReadsIgnoresModelMethodsReadingTheirOwnState() async {
-        let reporter = await report(diagnostics: .racyReads) {
-            let model = RacyModel().withAnchor()
-            model.load()
-            await settle()
-            #expect(model.describe() == "value: 1")
-        }
-        #expect(reporter.known.isEmpty)
-    }
-
     @Test func racyReadsIgnoresReadsInsidePredicates() async {
-        let reporter = await report(diagnostics: .racyReads) {
+        let reporter = await report(diagnostics: [.racyReads, .readsAfterSettle]) {
             let model = RacyModel().withAnchor()
             model.loadSlowly()
             await expect { model.value == 1 }
@@ -273,7 +433,7 @@ struct ModelTestingDiagnosticsTests {
     }
 
     @Test func racyReadsIgnoresRequire() async throws {
-        let reporter = await report(diagnostics: .racyReads) {
+        let reporter = await report(diagnostics: [.racyReads, .readsAfterSettle]) {
             let model = RacyModel().withAnchor()
             model.loadSlowly()
             let value = try? await require(model.value == 1 ? model.value : nil)
@@ -292,15 +452,11 @@ struct ModelTestingDiagnosticsTests {
         #expect(reporter.known.isEmpty)
     }
 
-    @Test func racyReadsOffReportsNothing() async {
-        // `SWIFT_MODEL_DIAGNOSTICS` adds to every scope's diagnostics.
-        guard !ModelTestingDiagnostics.environment.contains(.racyReads) else { return }
-        let reporter = await report(diagnostics: []) {
-            let model = RacyModel().withAnchor()
-            model.load()
-            await settle()
-            #expect(model.value == 1)
-        }
-        #expect(reporter.known.isEmpty)
+    @Test func environmentParsing() {
+        #expect(ModelTestingDiagnostics.parse(nil) == .defaults)
+        #expect(ModelTestingDiagnostics.parse("settleDiscards") == [.racyReads, .settleDiscards])
+        #expect(ModelTestingDiagnostics.parse("-racyReads") == [])
+        #expect(ModelTestingDiagnostics.parse("none,skippedAssertions") == [.skippedAssertions])
+        #expect(ModelTestingDiagnostics.parse("all,-readsAfterSettle") == [.skippedAssertions, .settleDiscards, .racyReads])
     }
 }

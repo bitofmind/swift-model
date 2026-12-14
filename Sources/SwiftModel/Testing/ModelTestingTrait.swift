@@ -156,20 +156,24 @@ public func settle(
     filePath: StaticString = #filePath,
     line: UInt = #line,
     column: UInt = #column,
+    function: StaticString = #function,
     @AssertBuilder _ builder: @Sendable () -> AssertBuilder.Result
 ) async {
     guard let scope = _ModelTestingLocals.scope else {
         reportIssue("settle() must be called inside a @Test(.modelTesting) test function", fileID: fileID, filePath: filePath, line: line, column: column)
         return
     }
-    await scope.assert(
-        settleResetting: resetting.apply(to: .full),
-        fileID: fileID,
-        filePath: filePath,
-        line: line,
-        column: column,
-        predicates: builder()
-    )
+    let predicates = builder()
+    await _RacyReads.$settleFunction.withValue("\(function)") {
+        await scope.assert(
+            settleResetting: resetting.apply(to: .full),
+            fileID: fileID,
+            filePath: filePath,
+            line: line,
+            column: column,
+            predicates: predicates
+        )
+    }
 }
 
 /// Settles the model without any predicate — waits for activation tasks and idle cycle,
@@ -186,20 +190,23 @@ public func settle(
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
-    column: UInt = #column
+    column: UInt = #column,
+    function: StaticString = #function
 ) async {
     guard let scope = _ModelTestingLocals.scope else {
         reportIssue("settle() must be called inside a @Test(.modelTesting) test function", fileID: fileID, filePath: filePath, line: line, column: column)
         return
     }
-    await scope.assert(
-        settleResetting: resetting.apply(to: .full),
-        fileID: fileID,
-        filePath: filePath,
-        line: line,
-        column: column,
-        predicates: []
-    )
+    await _RacyReads.$settleFunction.withValue("\(function)") {
+        await scope.assert(
+            settleResetting: resetting.apply(to: .full),
+            fileID: fileID,
+            filePath: filePath,
+            line: line,
+            column: column,
+            predicates: []
+        )
+    }
 }
 
 /// Single-predicate settling overload for a plain `Bool` expression.
@@ -216,9 +223,10 @@ public func settle(
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
-    column: UInt = #column
+    column: UInt = #column,
+    function: StaticString = #function
 ) async {
-    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column) {
+    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column, function: function) {
         predicate()
     }
 }
@@ -232,9 +240,10 @@ public func settle(
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
-    column: UInt = #column
+    column: UInt = #column,
+    function: StaticString = #function
 ) async {
-    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column) {
+    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column, function: function) {
         predicate
     }
 }

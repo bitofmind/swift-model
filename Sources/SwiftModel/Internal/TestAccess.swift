@@ -163,6 +163,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// Whether `.racyReads` is on, for the read path without the lock. Fixed at init,
     /// before the model activates and its tasks start reading.
     let _racyReadsEnabled: Bool
+    /// Whether `.readsAfterSettle` is on. Fixed at init.
+    let _readsAfterSettleEnabled: Bool
     /// `.racyReads` bookkeeping. Guarded by `lock`.
     var racyReadState = RacyReadState()
     var showSkippedAssertions: Bool {
@@ -517,7 +519,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = [], diagnostics: ModelTestingDiagnostics = []) {
         self.exclusionLayers = exclusionLayers
         self.diagnostics = diagnostics
-        _racyReadsEnabled = diagnostics.contains(.racyReads)
+        _readsAfterSettleEnabled = _RacyReads.isSupported && diagnostics.contains(.readsAfterSettle)
+        _racyReadsEnabled = _RacyReads.isSupported && (diagnostics.contains(.racyReads) || _readsAfterSettleEnabled)
         auditShadow = ExhaustivityAudit.makeShadow()
         expectedState = model.frozenCopy
         lastState = model.frozenCopy
