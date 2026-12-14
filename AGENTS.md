@@ -160,6 +160,11 @@ based on evidence and progress, not wall-clock time.
 
 ## Pull requests
 
+- This repository is public. Never name a private downstream project that uses
+  SwiftModel, its people, its PR numbers, or its own modules, targets and types,
+  anywhere here: code, comments, test fixtures, docs, `CHANGELOG.md`, commit
+  messages, PR titles and descriptions, review comments, release notes. Describe it
+  generically ("a downstream app's editor tests") and keep the technical facts.
 - Every PR that changes the library adds its entries under `## [Unreleased]` in
   `CHANGELOG.md`, so a release only has to stamp that section.
 - Run `scripts/test` (and `--no-parallel` for anything touching
