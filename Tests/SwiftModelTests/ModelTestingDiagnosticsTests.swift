@@ -104,6 +104,20 @@ private final class DiagnosticsReporter: @unchecked Sendable {
     }
 }
 
+private extension LocalKeys {
+    var racyHover: LocalStorage<Bool> { .init(defaultValue: false) }
+}
+
+/// Keeps a flag in node-local storage, set by a task.
+@Model private struct StorageReader {
+    var isHovering: Bool {
+        get { node.local.racyHover }
+        nonmutating set { node.local.racyHover = newValue }
+    }
+
+    func hover() { node.task { isHovering = true } }
+}
+
 private func settleInHelper() async { await settle() }
 
 /// `.racyReads` needs the per-test executor and symbol lookup: macOS 15+ (Darwin) only.
@@ -307,6 +321,17 @@ struct ModelTestingDiagnosticsTests {
         }
         guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("HandleChild.time") })
+    }
+
+    @Test func readsAfterSettleFlagsStorageRead() async {
+        let reporter = await report(exhaustivity: .off, diagnostics: .readsAfterSettle) {
+            let model = StorageReader().withAnchor()
+            model.hover()
+            await settle()
+            #expect(model.isHovering)
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("StorageReader.racyHover") })
     }
 
     @Test func readsAfterSettleIgnoresActionReadingBeforeItWrites() async {

@@ -93,6 +93,7 @@ extension TestAccess {
 
         let stack = _racyCallStack()
         let testModule = _racyCurrentTest()?.module
+        let storageName = threadLocals.storageName
         guard let modelType = _RacyStackClassifier.testReadModelType(stack, testModule: testModule) else { return }
 
         // Note the read before naming it, so a write by the model's work in the meantime is
@@ -117,6 +118,7 @@ extension TestAccess {
 
         let model = context.typeDescription
         let property: String = {
+            if let storageName { return storageName }
             if M._ModelState.self == _EmptyModelState.self { return "?" }
             return propertyName(from: context._modelSeed, path: M._modelStateKeyPath.appending(path: path)) ?? "?"
         }()

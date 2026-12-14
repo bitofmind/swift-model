@@ -602,7 +602,17 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         guard !threadLocals.isAccessingMetadataStorage else { return }
         // No active access: nothing consumes the typed path or the pre-computed value.
         let mc = metadataModelContext()
-        guard let activeAccess = mc.activeAccess else { return }
+        guard let activeAccess = mc.activeAccess else {
+            // A test reading storage outside a predicate: only the racy-read diagnostics
+            // look. `isTesting` keeps production off this path.
+            if isTesting, let fallback = fallbackTestAccess {
+                threadLocals.withValue(storage.name, at: \.storageName) {
+                    let typedPath: WritableKeyPath<M._ModelState, V> = \M._ModelState[_metadata: storage.key]
+                    fallback.willAccessWithoutHandleAccess(from: self, at: typedPath)
+                }
+            }
+            return
+        }
         let typedPath: WritableKeyPath<M._ModelState, V>&Sendable = \M._ModelState[_metadata: storage.key]
         let storageArea: _ExhaustivityBits = storage.propagation == .environment ? .environment : .local
         // Pre-compute storage value so any code that needs to read it (TestAccess's
@@ -667,7 +677,12 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                         threadLocals.withValue(storage.name, at: \.storageName) {
                             threadLocals.withValue(StorageExclusion(key: storage.key, excluded: storage.excluded), at: \.storageExclusion) {
                                 threadLocals.withValue(newValue as Any, at: \.precomputedStorageValue) {
-                                    mc.activeAccess?.didModify(from: self, at: typedPath)?()
+                                    if let activeAccess = mc.activeAccess {
+                                        _ = activeAccess.didModify(from: self, at: typedPath)?()
+                                    } else if isTesting {
+                                        // Only the racy-read diagnostics look at it.
+                                        fallbackTestAccess?.didModifyWithoutHandleAccess(from: self, at: typedPath)
+                                    }
                                 }
                             }
                         }

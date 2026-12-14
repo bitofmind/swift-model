@@ -84,6 +84,10 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     /// from before it was added to the tree). Only the racy-read diagnostics look at it.
     func willAccessWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {}
 
+    /// A storage write that no access is notified of (no active access outside a predicate).
+    /// Only the racy-read diagnostics look at it.
+    func didModifyWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {}
+
     func didSend<M: Model, Event>(event: Event, from context: Context<M>) {}
 
     /// Acquired by `Context._modify` / `Context.stateTransaction` BEFORE acquiring the
