@@ -512,6 +512,21 @@ struct ModelTestingDiagnosticsTests {
         #expect(_DiagnosticBits.parse("-racyReads") == [])
         #expect(_DiagnosticBits.parse("none,skippedAssertions") == [.skippedAssertions])
         #expect(_DiagnosticBits.parse("all,-readsAfterSettle") == [.skippedAssertions, .settleDiscards, .racyReads])
+        // The audit measures rather than reports, so `all` leaves it out.
+        #expect(!_DiagnosticBits.parse("all").contains(.exhaustivityAudit))
+        #expect(_DiagnosticBits.parse("exhaustivityAudit") == [.racyReads, .exhaustivityAudit])
+        // The 1.8 variables add the audit before the list, so the list can still remove it.
+        #expect(_DiagnosticBits.parse(nil, legacyAudit: true) == [.racyReads, .exhaustivityAudit])
+        #expect(_DiagnosticBits.parse("-exhaustivityAudit", legacyAudit: true) == [.racyReads])
+    }
+
+    @Test func exhaustivityAuditDiagnosticTurnsTheAuditOn() {
+        let on = ModelTester(RacyModel(), diagnostics: [.exhaustivityAudit])
+        #expect(on.access.auditShadow != nil)
+        if !ExhaustivityAudit.isEnabledByEnvironment {
+            let off = ModelTester(RacyModel())
+            #expect(off.access.auditShadow == nil)
+        }
     }
 
     @Test func scopesChangeTheEnclosingDiagnostics() {

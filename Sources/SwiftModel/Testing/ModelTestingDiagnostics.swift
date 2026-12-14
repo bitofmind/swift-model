@@ -13,6 +13,7 @@ import Foundation
 /// | ``settleDiscards`` | off | what each `settle()` discards when it resets the baseline |
 /// | ``racyReads`` | **on** | a read outside `expect` that model work in flight then changed |
 /// | ``readsAfterSettle`` | off | a read outside `expect` right after a `settle()` in the test body |
+/// | ``exhaustivityAudit`` | off | measures what `.full` exhaustivity would report, as a log, never as issues |
 ///
 /// A scope changes the diagnostics of the scope it is nested in (the defaults, at the top):
 /// naming a diagnostic adds it, ``removing(_:)`` takes one away, and ``off`` turns them all
@@ -30,6 +31,7 @@ import Foundation
 /// `SWIFT_MODEL_DIAGNOSTICS` changes the defaults for every test in the process: a
 /// comma-separated list applied in order, where a name adds a diagnostic (`settleDiscards`,
 /// `all`), `-name` removes one (`-racyReads`) and `none` removes them all.
+/// `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>` also appends every finding to a file as a JSON line.
 public struct ModelTestingDiagnostics: Sendable, ExpressibleByArrayLiteral {
     let transform: @Sendable (_DiagnosticBits) -> _DiagnosticBits
 
@@ -83,7 +85,19 @@ public struct ModelTestingDiagnostics: Sendable, ExpressibleByArrayLiteral {
     /// one. Same platform needs as ``racyReads``.
     public static var readsAfterSettle: Self { adding(.readsAfterSettle) }
 
-    /// Adds every diagnostic.
+    /// Adds the exhaustivity audit, a measurement rather than a report: wherever an
+    /// exhaustion check runs (after a passing `expect`, at the end of the test) and wherever
+    /// `settle` resets, it works out what `.full` minus `.tasks` exhaustivity would report,
+    /// whatever the test is configured with, and logs it as JSON lines to standard error, or
+    /// to `SWIFT_MODEL_DIAGNOSTICS_LOG`. It never records an issue or changes an outcome.
+    /// `scripts/exhaustivity-audit-summary` summarises the logs. Use it to measure a suite
+    /// before making it exhaustive. Not part of ``all``.
+    ///
+    /// `SWIFT_MODEL_EXHAUSTIVITY=audit` and `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` still turn it
+    /// on for the whole process, the latter with its own log.
+    public static var exhaustivityAudit: Self { adding(.exhaustivityAudit) }
+
+    /// Adds every diagnostic that reports issues (not ``exhaustivityAudit``, which measures).
     public static var all: Self { adding(.all) }
 
     /// Turns every diagnostic off, including the defaults.
@@ -149,7 +163,11 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
     /// default; same platform needs as ``racyReads``.
     package static let readsAfterSettle = Self(rawValue: 1 << 3)
 
-    /// Every diagnostic.
+    /// Measures what `.full` minus `.tasks` exhaustivity would report and logs it, without
+    /// reporting anything (see `ExhaustivityAudit`).
+    package static let exhaustivityAudit = Self(rawValue: 1 << 4)
+
+    /// Every diagnostic that reports issues. The audit, a measurement, is left out.
     package static let all: Self = [.skippedAssertions, .settleDiscards, .racyReads, .readsAfterSettle]
 
     /// The diagnostics every model test has unless the environment says otherwise.
@@ -159,10 +177,17 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
     /// `SWIFT_MODEL_DIAGNOSTICS`, a comma-separated list applied in order. A name adds that
     /// diagnostic (`settleDiscards`, `all`), `-name` removes it (`-racyReads`), and `none`
     /// removes them all, so `none,skippedAssertions` turns on only that one.
-    package static let environment: Self = parse(ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS"])
+    /// The 1.8 variables `SWIFT_MODEL_EXHAUSTIVITY=audit` and `SWIFT_MODEL_EXHAUSTIVITY_LOG`
+    /// still add ``exhaustivityAudit``, before the list is applied.
+    package static let environment: Self = {
+        let environment = ProcessInfo.processInfo.environment
+        let legacyAudit = environment["SWIFT_MODEL_EXHAUSTIVITY"]?.lowercased() == "audit" || environment["SWIFT_MODEL_EXHAUSTIVITY_LOG"] != nil
+        return parse(environment["SWIFT_MODEL_DIAGNOSTICS"], legacyAudit: legacyAudit)
+    }()
 
-    package static func parse(_ value: String?) -> Self {
+    package static func parse(_ value: String?, legacyAudit: Bool = false) -> Self {
         var result = defaults
+        if legacyAudit { result.insert(.exhaustivityAudit) }
         guard let value else { return result }
         for token in value.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
             let removing = token.hasPrefix("-")
@@ -173,6 +198,7 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
             case "settleDiscards": option = .settleDiscards
             case "racyReads": option = .racyReads
             case "readsAfterSettle": option = .readsAfterSettle
+            case "exhaustivityAudit": option = .exhaustivityAudit
             case "all": option = .all
             case "none": result = []; continue
             default: continue
@@ -184,4 +210,8 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
 
     /// `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>`: also append each diagnostic as a JSON line.
     package static let logPath: String? = ProcessInfo.processInfo.environment["SWIFT_MODEL_DIAGNOSTICS_LOG"]
+
+    /// Where the exhaustivity audit writes: `SWIFT_MODEL_EXHAUSTIVITY_LOG` if set (1.8),
+    /// otherwise ``logPath``; standard error when neither is.
+    package static let auditLogPath: String? = ProcessInfo.processInfo.environment["SWIFT_MODEL_EXHAUSTIVITY_LOG"] ?? logPath
 }

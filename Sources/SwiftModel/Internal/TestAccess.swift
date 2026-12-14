@@ -521,7 +521,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         self.diagnostics = diagnostics
         _readsAfterSettleEnabled = _RacyReads.isSupported && diagnostics.contains(.readsAfterSettle)
         _racyReadsEnabled = _RacyReads.isSupported && (diagnostics.contains(.racyReads) || _readsAfterSettleEnabled)
-        auditShadow = ExhaustivityAudit.makeShadow()
+        auditShadow = ExhaustivityAudit.makeShadow(diagnostics: diagnostics)
         expectedState = model.frozenCopy
         lastState = model.frozenCopy
         self.fileAndLine = fileAndLine

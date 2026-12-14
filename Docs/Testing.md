@@ -323,7 +323,8 @@ struct EditorIntegrationTests { ... }
 | `.settleDiscards` | off | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
 | `.racyReads` | **on** | a read the test made outside `expect` while the model still had work running, which that work then changed |
 | `.readsAfterSettle` | off | a read the test made outside `expect` right after a `settle()` in the test body |
-| `.all` | | all of them |
+| `.exhaustivityAudit` | off | nothing as issues: it logs what `.full` exhaustivity would report (see [Measuring what exhaustive testing would report](#measuring-what-exhaustive-testing-would-report)) |
+| `.all` | | all of them except `.exhaustivityAudit` |
 
 Use them when deciding how strict a suite can be, or when a `settle()` might be hiding a
 change a test should assert. Properties excluded with `@ModelExcluded`, a storage key's
@@ -340,7 +341,8 @@ naming one adds it, `.removing(_:)` takes one away, and `.off` turns them all of
 
 `SWIFT_MODEL_DIAGNOSTICS` changes the defaults for every test in the process, as a
 comma-separated list applied in order: a name adds one (`settleDiscards`, `all`), `-name`
-removes one (`-racyReads`) and `none` removes them all.
+removes one (`-racyReads`) and `none` removes them all. `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>`
+also appends every finding to a file as a JSON line.
 
 #### Reads that race the model
 
@@ -375,13 +377,16 @@ on purpose (a stress test polling a value) turns the check off with
 #### Measuring what exhaustive testing would report
 
 To see how much a test suite would report at full exhaustivity (for example before turning
-it on), run it with `SWIFT_MODEL_EXHAUSTIVITY=audit`. Nothing changes: every test passes or
-fails as before. Wherever an exhaustion check runs (after a passing `expect`, at the end of
+it on), run it with `SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit`, or turn the audit on for one
+suite or test with `.modelTesting(diagnostics: .exhaustivityAudit)`. Nothing changes: every
+test passes or fails as before, and nothing is recorded as an issue. Wherever an exhaustion check runs (after a passing `expect`, at the end of
 the test) and wherever `settle` resets without checking, the audit works out what `.full`
 minus `.tasks` would report, whatever the test is configured with, and logs it to standard
-error. Set `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` (which also turns the audit on) to append
-one JSON line per finding to a file instead, so the runs of several test processes can be
-collected in one place. A finding has the fields `test`, `suite`, `category` (`state`,
+error. Set `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>` to append one JSON line per finding to a
+file instead, so the runs of several test processes can be collected in one place; the
+diagnostics that report issues write their lines to the same file. The variables from 1.8,
+`SWIFT_MODEL_EXHAUSTIVITY=audit` and `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` (which turns the
+audit on and gives it its own log), still work. A finding has the fields `test`, `suite`, `category` (`state`,
 `event`, `probe`, `local`, `environment` or `preference`), `model`, `property`, `path`,
 `depth` (from the anchored root), `dependency`, `site` (`after_expect`, `end_of_test` or
 `settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
@@ -413,7 +418,7 @@ the audit also writes one `"kind": "asserted"` line with the ids of every model 
 asserted on, so a summary can scope by the whole test as well.
 
 ```bash
-SWIFT_MODEL_EXHAUSTIVITY_LOG=/tmp/audit.jsonl scripts/test
+SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit SWIFT_MODEL_DIAGNOSTICS_LOG=/tmp/audit.jsonl scripts/test
 scripts/exhaustivity-audit-summary /tmp/audit.jsonl
 ```
 

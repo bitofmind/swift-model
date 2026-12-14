@@ -16,6 +16,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- **The exhaustivity audit is a diagnostic: `.exhaustivityAudit`.** Turn it on for the process with `SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit` or for one suite or test with `.modelTesting(diagnostics: .exhaustivityAudit)`, and send its lines to a file with `SWIFT_MODEL_DIAGNOSTICS_LOG`. It still only measures and never records an issue, so `.all` leaves it out. `SWIFT_MODEL_EXHAUSTIVITY=audit` and `SWIFT_MODEL_EXHAUSTIVITY_LOG` keep working. See [Testing](Docs/Testing.md#measuring-what-exhaustive-testing-would-report).
 - **The Testing guide now says when to use full exhaustivity.** Keep it for tests of one model or a small feature. For integration tests that anchor a large root, turn it off at the suite level and assert what the test is about, or narrow it. See [Unit tests and integration tests](Docs/Testing.md#unit-tests-and-integration-tests).
 
 ---
