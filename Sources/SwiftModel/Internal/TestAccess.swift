@@ -976,6 +976,11 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     //   – onAnyModification's withModificationActiveCount holds parent.lock and then iterates
     //     children, acquiring child.lock (parent → child order).
     // Running the closure after lock.unlock() in Context._modify/transaction breaks the cycle.
+    override func willAccessWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {
+        guard _racyReadsEnabled, let path = path as? WritableKeyPath<M._ModelState, Value> else { return }
+        _noteRacyCandidateRead(context: context, path: path)
+    }
+
     override func didModify<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? {
         let path = path()
         guard let path = path as? WritableKeyPath<M._ModelState, Value> else { return nil }

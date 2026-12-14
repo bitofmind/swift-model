@@ -1427,6 +1427,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             // See `ThreadLocals.isInsideMemoizeObserve`.
             if !tl.isInsideMemoizeObserve, let activeAccess {
                 callback = activeAccess.willAccess(from: self, at: unsafeBitCast(path(), to: (WritableKeyPath<M._ModelState, T> & Sendable).self))
+            } else if isTesting, !tl.isInsideMemoizeObserve, let fallback = fallbackTestAccess {
+                // A handle kept from before the model joined a tested tree: the test still
+                // reads live state through it. `isTesting` keeps production off this path.
+                fallback.willAccessWithoutHandleAccess(from: self, at: path())
             }
         }
 

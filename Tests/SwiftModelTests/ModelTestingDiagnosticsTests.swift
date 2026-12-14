@@ -87,6 +87,23 @@ private final class DiagnosticsReporter: @unchecked Sendable {
 }
 #endif
 
+@Model private struct HandleChild: Identifiable {
+    let id: Int
+    var time = 0
+    var relative: Int { time - 10 }
+}
+
+/// Returns the child it adds: the caller keeps a handle from before the child joined the tree.
+@Model private struct HandleParent {
+    var children: [HandleChild] = []
+
+    func newChild(at time: Int) -> HandleChild {
+        let child = HandleChild(id: children.count, time: time)
+        children.append(child)
+        return child
+    }
+}
+
 private func settleInHelper() async { await settle() }
 
 /// `.racyReads` needs the per-test executor and symbol lookup: macOS 15+ (Darwin) only.
@@ -278,6 +295,18 @@ struct ModelTestingDiagnosticsTests {
         }
         guard racyReadsSupported else { return }
         #expect(reporter.known.contains { $0.contains("RacyModel.value") })
+    }
+
+    @Test func readsAfterSettleFlagsReadThroughACreationHandle() async {
+        let reporter = await report(diagnostics: .readsAfterSettle) {
+            let parent = HandleParent().withAnchor()
+            let child = parent.newChild(at: 15)
+            await settle()
+            #expect(child.relative == 5)
+            await expect { parent.children.count == 1 }
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("HandleChild.time") })
     }
 
     @Test func readsAfterSettleIgnoresActionReadingBeforeItWrites() async {
