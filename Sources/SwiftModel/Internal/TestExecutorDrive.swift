@@ -709,7 +709,7 @@ extension TestAccess {
     /// a model in a legitimate tight retry loop — whose activity gaps clear
     /// 30 ms but not 150 ms under a full parallel plan — could never settle
     /// again, deterministically hanging two of that consumer's tests into their
-    /// 120 s allowance (parallel-phoenix-apple#1065, three consecutive CI runs,
+    /// 120 s allowance (three consecutive CI runs,
     /// the last on a fully quiet machine). The general law it taught: the grace
     /// is not a tolerance to widen but a CONVERGENCE THRESHOLD — every
     /// millisecond added excludes another class of legitimately-busy model from

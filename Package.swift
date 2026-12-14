@@ -77,7 +77,7 @@ let swiftDependenciesPackage: Package.Dependency = .package(
 //     target that embeds package products as dynamic frameworks names the
 //     framework after the PRODUCT, so both packages produce
 //     `IssueReporting_…_PackageProduct.framework` → "Multiple commands
-//     produce". This is what broke parallel-phoenix-apple's nightly on
+//     produce". This is what broke a downstream app's nightly on
 //     2026-09-14: every other declarer had moved, and 1.0.19's unconditional
 //     `xctest-dynamic-overlay` alone kept the second identity alive.
 //   • < 6.4 (e.g. the swift-6.3-RELEASE toolchain on Android/WASM lanes):
