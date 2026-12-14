@@ -159,13 +159,20 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     var exhaustivity: _ExhaustivityBits = .full
     /// The diagnostics the test turned on (`.modelTesting(diagnostics:)`). Guarded by `lock`.
-    var diagnostics: ModelTestingDiagnostics = []
+    var diagnostics: _DiagnosticBits = []
+    /// Whether `.racyReads` is on, for the read path without the lock. Fixed at init,
+    /// before the model activates and its tasks start reading.
+    let _racyReadsEnabled: Bool
+    /// Whether `.readsAfterSettle` is on. Fixed at init.
+    let _readsAfterSettleEnabled: Bool
+    /// `.racyReads` bookkeeping. Guarded by `lock`.
+    var racyReadState = RacyReadState()
     var showSkippedAssertions: Bool {
         get { diagnostics.contains(.skippedAssertions) }
         set { if newValue { diagnostics.insert(.skippedAssertions) } else { diagnostics.remove(.skippedAssertions) } }
     }
     /// While a settle reports what it is about to discard (`.settleDiscards`): the categories
-    /// it resets. Every report then becomes a known issue. Guarded by `lock`.
+    /// it resets. Every report then becomes a diagnostic (a warning). Guarded by `lock`.
     var settleDiscardReport: _ExhaustivityBits?
 
     // Provenance appended to exhaustion failures when the enclosing scope overrode the
@@ -509,9 +516,12 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// polluting — the shared one.
     let tickScheduler: GlobalTickScheduler
 
-    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = []) {
+    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = []) {
         self.exclusionLayers = exclusionLayers
-        auditShadow = ExhaustivityAudit.makeShadow()
+        self.diagnostics = diagnostics
+        _readsAfterSettleEnabled = _RacyReads.isSupported && diagnostics.contains(.readsAfterSettle)
+        _racyReadsEnabled = _RacyReads.isSupported && (diagnostics.contains(.racyReads) || _readsAfterSettleEnabled)
+        auditShadow = ExhaustivityAudit.makeShadow(diagnostics: diagnostics)
         expectedState = model.frozenCopy
         lastState = model.frozenCopy
         self.fileAndLine = fileAndLine
@@ -771,7 +781,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
         let modelName = context.typeDescription
 
-        guard let assertContext else { return nil }
+        guard let assertContext else {
+            if _racyReadsEnabled { _noteRacyCandidateRead(context: context, path: path) }
+            return nil
+        }
 
         // The audit's scope measurement: this predicate asserts on `context`, unless the read
         // only navigates to a child model or a container of models.
@@ -963,9 +976,25 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     //   – onAnyModification's withModificationActiveCount holds parent.lock and then iterates
     //     children, acquiring child.lock (parent → child order).
     // Running the closure after lock.unlock() in Context._modify/transaction breaks the cycle.
+    override func willAccessWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {
+        guard _racyReadsEnabled, let path = path as? WritableKeyPath<M._ModelState, Value> else { return }
+        _noteRacyCandidateRead(context: context, path: path)
+    }
+
+    override func didModifyWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {
+        guard _racyReadsEnabled, let path = path as? WritableKeyPath<M._ModelState, Value> else { return }
+        _noteRacyWrite(context: context, path: path)
+    }
+
+    override func modelTaskCreated() {
+        guard _racyReadsEnabled else { return }
+        _noteRacyModelWorkStarted()
+    }
+
     override func didModify<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? {
         let path = path()
         guard let path = path as? WritableKeyPath<M._ModelState, Value> else { return nil }
+        if _racyReadsEnabled { _noteRacyWrite(context: context, path: path) }
 
         // Capture thread-locals here (at call time, while still inside the model lock scope).
         // They may change on other threads by the time the returned closure is invoked.
@@ -1897,17 +1926,20 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         let annotated = lock { exhaustionNote }.map { "\(message)\n\n\($0)" } ?? message
         if let reset = lock({ settleDiscardReport }) {
             guard reset.contains(area) else { return }
-            _reportKnownIssue("settle() discarded this; it did not fail the test (diagnostics: .settleDiscards):\n\n\(annotated)", at: fileAndLine)
+            _reportDiagnostic("settle() discarded this; it did not fail the test (diagnostics: .settleDiscards):\n\n\(annotated)", at: fileAndLine)
         } else if lock({ exhaustivity.contains(area) }) {
             fail(annotated, at: fileAndLine)
         } else if lock({ showSkippedAssertions }) {
-            _reportKnownIssue(annotated, at: fileAndLine)
+            _reportDiagnostic(annotated, at: fileAndLine)
         }
     }
 
     /// Records a soft (known-issue) failure: shown, not failing.
-    private func _reportKnownIssue(_ message: String, at fileAndLine: FileAndLine) {
+    /// Records a diagnostic's report: a warning under Swift Testing, which never fails the
+    /// test but is shown on its own; elsewhere (XCTest) a known issue.
+    func _reportDiagnostic(_ message: String, at fileAndLine: FileAndLine) {
         _KnownIssueObserver.current?(message)
+        if _recordDiagnosticWarning(message, at: fileAndLine) { return }
         // The spelling follows the `IssueReporting` identity the manifest selects per
         // toolchain (see `Package.swift`): swift-issue-reporting 2.x (Swift 6.4+) deprecates
         // `withExpectedIssue` in favour of `_withKnownIssue` for exactly this use;
@@ -1958,6 +1990,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     func checkExhaustion(at fileAndLine: FileAndLine, includeUpdates: Bool, checkTasks: Bool = false, capturedUpdates: [PartialKeyPath<Root>: [ValueUpdate]]? = nil, audits: Bool = true) {
+        if checkTasks, _racyReadsEnabled { _racyCheckpoint(at: fileAndLine, quiet: true) }
         if audits { auditCheck(site: checkTasks ? .endOfTest : .afterExpect) }
         if checkTasks {
             for info in context.activeTasks + signalWork.activeTasks {

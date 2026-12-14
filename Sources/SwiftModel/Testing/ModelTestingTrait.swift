@@ -156,20 +156,24 @@ public func settle(
     filePath: StaticString = #filePath,
     line: UInt = #line,
     column: UInt = #column,
+    function: StaticString = #function,
     @AssertBuilder _ builder: @Sendable () -> AssertBuilder.Result
 ) async {
     guard let scope = _ModelTestingLocals.scope else {
         reportIssue("settle() must be called inside a @Test(.modelTesting) test function", fileID: fileID, filePath: filePath, line: line, column: column)
         return
     }
-    await scope.assert(
-        settleResetting: resetting.apply(to: .full),
-        fileID: fileID,
-        filePath: filePath,
-        line: line,
-        column: column,
-        predicates: builder()
-    )
+    let predicates = builder()
+    await _RacyReads.$settleFunction.withValue("\(function)") {
+        await scope.assert(
+            settleResetting: resetting.apply(to: .full),
+            fileID: fileID,
+            filePath: filePath,
+            line: line,
+            column: column,
+            predicates: predicates
+        )
+    }
 }
 
 /// Settles the model without any predicate — waits for activation tasks and idle cycle,
@@ -186,20 +190,23 @@ public func settle(
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
-    column: UInt = #column
+    column: UInt = #column,
+    function: StaticString = #function
 ) async {
     guard let scope = _ModelTestingLocals.scope else {
         reportIssue("settle() must be called inside a @Test(.modelTesting) test function", fileID: fileID, filePath: filePath, line: line, column: column)
         return
     }
-    await scope.assert(
-        settleResetting: resetting.apply(to: .full),
-        fileID: fileID,
-        filePath: filePath,
-        line: line,
-        column: column,
-        predicates: []
-    )
+    await _RacyReads.$settleFunction.withValue("\(function)") {
+        await scope.assert(
+            settleResetting: resetting.apply(to: .full),
+            fileID: fileID,
+            filePath: filePath,
+            line: line,
+            column: column,
+            predicates: []
+        )
+    }
 }
 
 /// Single-predicate settling overload for a plain `Bool` expression.
@@ -216,9 +223,10 @@ public func settle(
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
-    column: UInt = #column
+    column: UInt = #column,
+    function: StaticString = #function
 ) async {
-    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column) {
+    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column, function: function) {
         predicate()
     }
 }
@@ -232,9 +240,10 @@ public func settle(
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
-    column: UInt = #column
+    column: UInt = #column,
+    function: StaticString = #function
 ) async {
-    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column) {
+    await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column, function: function) {
         predicate
     }
 }
@@ -437,7 +446,7 @@ private func _withExclusions(
 ///     this scope, as for `.modelTesting(excluding:)`.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
 ///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model to the scope.
 ///
@@ -490,7 +499,7 @@ public func withModelTesting(
 ///     this scope.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
 ///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model.
 public func withModelTesting(
@@ -562,12 +571,12 @@ private func _withModelTestingImpl(
     if !excluding.isEmpty || !including.isEmpty {
         exclusionLayers.append(ExclusionLayer(excluding: excluding, including: including))
     }
-    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? []
+    let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? _DiagnosticBits.environment
     let pending = _PendingModelTestScope(
         exhaustivity: resolvedExhaustivity,
         dependencies: mergedDependencies,
         exclusionLayers: exclusionLayers,
-        diagnostics: parentDiagnostics.union(diagnostics),
+        diagnostics: diagnostics.apply(to: parentDiagnostics),
         exhaustionNote: exhaustionNote
     )
     let execBox = _makeTestExecutorBox()
@@ -640,12 +649,12 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         var exclusionLayers = _ModelTestingLocals.scope?.exclusionLayers ?? []
         if let exclusions { exclusionLayers.append(exclusions) }
         // Diagnostics add up: a nested trait turns more on, never fewer.
-        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? []
+        let parentDiagnostics = (_ModelTestingLocals.scope as? _PendingModelTestScope)?.diagnostics ?? _DiagnosticBits.environment
         let pending = _PendingModelTestScope(
             exhaustivity: resolvedExhaustivity,
             dependencies: dependencies,
             exclusionLayers: exclusionLayers,
-            diagnostics: parentDiagnostics.union(diagnostics)
+            diagnostics: diagnostics.apply(to: parentDiagnostics)
         )
         // Give each test its own BackgroundCallQueue so parallel tests cannot observe
         // each other's in-flight Observed pipeline updates.
@@ -1099,7 +1108,7 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
     ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
     public static func modelTesting(
         _ modifier: Exhaustivity,
@@ -1148,7 +1157,7 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
     ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
     public static func modelTesting(
         exhaustivity: Exhaustivity = .inherited,

@@ -80,6 +80,18 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     func willAccess<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? { nil }
     func didModify<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? { nil }
 
+    /// A read of a tested tree's state through a handle that carries no access (a model kept
+    /// from before it was added to the tree). Only the racy-read diagnostics look at it.
+    func willAccessWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {}
+
+    /// A storage write that no access is notified of (no active access outside a predicate).
+    /// Only the racy-read diagnostics look at it.
+    func didModifyWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {}
+
+    /// A model task (`node.task`, `forEach`, …) of a tested tree was just created, on the
+    /// creating thread. Only the racy-read diagnostics look at it.
+    func modelTaskCreated() {}
+
     func didSend<M: Model, Event>(event: Event, from context: Context<M>) {}
 
     /// Acquired by `Context._modify` / `Context.stateTransaction` BEFORE acquiring the

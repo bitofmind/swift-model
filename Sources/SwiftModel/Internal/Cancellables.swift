@@ -160,6 +160,8 @@ extension TaskCancellable {
         // Constructed BEFORE self.init so the factory closure can capture it.
         // Stored on `self` AFTER self.init completes — see `_hasStartedRunningBox`.
         let hasStartedRunningBox = LockedValue(false)
+        // An action that reads the model and then starts work, rather than a query.
+        if isTesting { context.fallbackTestAccess?.modelTaskCreated() }
 
         self.init(modelName: modelName, taskName: taskName, fileAndLine: fileAndLine, context: context, hasStartedRunningBox: hasStartedRunningBox) { onDone in
             let contexts = AnyCancellable.contexts

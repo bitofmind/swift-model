@@ -24,13 +24,13 @@ public final class ModelTester<M: Model> {
     var cleanupHandledExternally = false
 
     // Internal designated init — options are read from `ModelOption.current` (TaskLocal) by AnyContext.
-    init(_ model: M, exhaustivity: _ExhaustivityBits = .full, dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }, exclusionLayers: [ExclusionLayer] = [], diagnostics: ModelTestingDiagnostics = [], tickScheduler: GlobalTickScheduler = .shared, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column) {
+    init(_ model: M, exhaustivity: _ExhaustivityBits = .full, dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = [], tickScheduler: GlobalTickScheduler = .shared, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column) {
         let fl = FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column)
         fileAndLine = fl
-        access = TestAccess(model: model, dependencies: dependencies, fileAndLine: fl, tickScheduler: tickScheduler, exclusionLayers: exclusionLayers)
+        // The environment's audit covers a tester made directly too, as it did before it was a diagnostic.
+        access = TestAccess(model: model, dependencies: dependencies, fileAndLine: fl, tickScheduler: tickScheduler, exclusionLayers: exclusionLayers, diagnostics: diagnostics.union(_DiagnosticBits.environment.intersection(.exhaustivityAudit)))
         access.lock {
             access.exhaustivity = exhaustivity
-            access.diagnostics = diagnostics
         }
     }
 
@@ -137,20 +137,6 @@ public extension ModelTester {
             return Exhaustivity { _ in bits }
         }
         set { access.lock { access.exhaustivity = newValue.apply(to: .full) } }
-    }
-
-    /// When `true`, prints each assertion that was skipped due to `exhaustivity` settings rather
-    /// than silently discarding it.
-    ///
-    /// Useful when debugging flaky tests or tightening exhaustivity on an existing test suite:
-    ///
-    /// ```swift
-    /// tester.showSkippedAssertions = true
-    /// tester.exhaustivity = [.state]  // state is checked; events/tasks/probes are skipped but printed
-    /// ```
-    var showSkippedAssertions: Bool {
-        get { access.lock { access.showSkippedAssertions } }
-        set { access.lock { access.showSkippedAssertions = newValue } }
     }
 
 }

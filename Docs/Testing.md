@@ -307,8 +307,9 @@ The key paths must be visible from the test, so excluding an `internal` property
 #### Seeing what exhaustivity skips
 
 Turn on diagnostics to see what a test's settings hide without making the test stricter.
-Each diagnostic is recorded as a known issue: Xcode shows it as an expected failure and
-`swift test` counts it among the known issues, but the test still passes.
+Each diagnostic is recorded as a warning: Xcode and `swift test` show it on its own, apart
+from failures and known issues, and the test still passes. Under XCTest, which has no
+warnings, it is recorded as a known issue (an expected failure) instead.
 
 ```swift
 @Suite(.modelTesting(exhaustivity: .off, diagnostics: .skippedAssertions))
@@ -317,27 +318,77 @@ struct EditorIntegrationTests { ... }
 @Test(.modelTesting(diagnostics: .settleDiscards)) func refresh() async { ... }
 ```
 
-| Diagnostic | Reports |
-|---|---|
-| `.skippedAssertions` | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
-| `.settleDiscards` | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
-| `.all` | both |
+| Diagnostic | Default | Reports |
+|---|---|---|
+| `.skippedAssertions` | off | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
+| `.settleDiscards` | off | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
+| `.racyReads` | **on** | a read the test made outside `expect` while the model still had work running, which that work then changed |
+| `.readsAfterSettle` | off | a read the test made outside `expect` right after a `settle()` in the test body |
+| `.exhaustivityAudit` | off | nothing as issues: it logs what `.full` exhaustivity would report (see [Measuring what exhaustive testing would report](#measuring-what-exhaustive-testing-would-report)) |
+| `.all` | | all of them except `.exhaustivityAudit` |
 
 Use them when deciding how strict a suite can be, or when a `settle()` might be hiding a
 change a test should assert. Properties excluded with `@ModelExcluded`, a storage key's
 `excluded:` or a test-side `excluding:` are not reported. `withModelTesting(diagnostics:)`
-takes them too, and a nested scope adds its diagnostics to the enclosing scope's.
+takes them too.
+
+A scope changes the diagnostics of the scope it is nested in, starting from the defaults:
+naming one adds it, `.removing(_:)` takes one away, and `.off` turns them all off.
+
+```swift
+@Test(.modelTesting(diagnostics: .removing(.racyReads))) func pollsWhileWriting() async { ... }
+@Test(.modelTesting(diagnostics: [.settleDiscards, .readsAfterSettle])) func refresh() async { ... }
+```
+
+`SWIFT_MODEL_DIAGNOSTICS` changes the defaults for every test in the process, as a
+comma-separated list applied in order: a name adds one (`settleDiscards`, `all`), `-name`
+removes one (`-racyReads`) and `none` removes them all. `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>`
+also appends every finding to a file as a JSON line.
+
+#### Reads that race the model
+
+A plain `#expect(model.value == 1)` reads the value once, right then. If the model still has
+work running that changes `value` afterwards, the test passes or fails by timing.
+`.racyReads` (on by default) reports such a read: it watches reads the test makes outside an
+`expect`, `require` or `settle` predicate while model work is in flight, and reports the
+ones whose property that work then writes before the test's next assertion.
+
+```swift
+model.tapped()
+#expect(model.lastOutcome != .returnedToSplit)   // reported: tapped()'s task writes lastOutcome later
+await settle { model.lastOutcome != .returnedToSplit }   // waits for the model, then checks
+```
+
+A read counts as the test's whatever path it takes: a stored property, a computed property,
+a model method returning a value. Reads the model makes are not the test's: a method that
+reads its state and then writes or starts a task (an action such as `tapped()` deciding what
+to do), and model
+code that runs on the test's task (`onActivate` during `withAnchor()`, an awaited model
+method).
+
+`.readsAfterSettle` (off by default) reports a read right after a `settle()` in the test
+body. The model is quiet then, so the value is stable; the check is about style: the
+assertion belongs in `expect`, which also counts the read for exhaustivity. A `settle()` in
+a helper the test calls (a setup function settling past activation) doesn't count.
+
+Both need the per-test executor and symbol lookup: macOS 15 and the matching releases of the
+other Apple platforms. Elsewhere nothing is reported. A test that reads while the model works
+on purpose (a stress test polling a value) turns the check off with
+`.modelTesting(diagnostics: .removing(.racyReads))`.
 
 #### Measuring what exhaustive testing would report
 
 To see how much a test suite would report at full exhaustivity (for example before turning
-it on), run it with `SWIFT_MODEL_EXHAUSTIVITY=audit`. Nothing changes: every test passes or
-fails as before. Wherever an exhaustion check runs (after a passing `expect`, at the end of
+it on), run it with `SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit`, or turn the audit on for one
+suite or test with `.modelTesting(diagnostics: .exhaustivityAudit)`. Nothing changes: every
+test passes or fails as before, and nothing is recorded as an issue. Wherever an exhaustion check runs (after a passing `expect`, at the end of
 the test) and wherever `settle` resets without checking, the audit works out what `.full`
 minus `.tasks` would report, whatever the test is configured with, and logs it to standard
-error. Set `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` (which also turns the audit on) to append
-one JSON line per finding to a file instead, so the runs of several test processes can be
-collected in one place. A finding has the fields `test`, `suite`, `category` (`state`,
+error. Set `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>` to append one JSON line per finding to a
+file instead, so the runs of several test processes can be collected in one place; the
+diagnostics that report issues write their lines to the same file. The variables from 1.8,
+`SWIFT_MODEL_EXHAUSTIVITY=audit` and `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` (which turns the
+audit on and gives it its own log), still work. A finding has the fields `test`, `suite`, `category` (`state`,
 `event`, `probe`, `local`, `environment` or `preference`), `model`, `property`, `path`,
 `depth` (from the anchored root), `dependency`, `site` (`after_expect`, `end_of_test` or
 `settle_discard`), `configured` (the test's own exhaustivity reports it too, so it is a
@@ -369,7 +420,7 @@ the audit also writes one `"kind": "asserted"` line with the ids of every model 
 asserted on, so a summary can scope by the whole test as well.
 
 ```bash
-SWIFT_MODEL_EXHAUSTIVITY_LOG=/tmp/audit.jsonl scripts/test
+SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit SWIFT_MODEL_DIAGNOSTICS_LOG=/tmp/audit.jsonl scripts/test
 scripts/exhaustivity-audit-summary /tmp/audit.jsonl
 ```
 

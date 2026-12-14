@@ -155,7 +155,8 @@ private struct ContainerReanchorResetTests {
     /// Concurrently another task appends siblings. The device symptom is that the
     /// actively-playing child loses its stored `playerController` (while its task stays
     /// parked, no CLEARED/EXIT). Run under ThreadSanitizer + many iterations.
-    @Test func concurrentInsertWhilePlayingPreservesHeldChild() async {
+    /// It polls `streams` while other tasks write it on purpose, so `.racyReads` is off.
+    @Test(.modelTesting(diagnostics: .removing(.racyReads))) func concurrentInsertWhilePlayingPreservesHeldChild() async {
         let recorder = Recorder()
         let parent = ReanchorParent(streams: [ReanchorStream(id: 0, recorder: recorder)],
                                     recorder: recorder).withAnchor()

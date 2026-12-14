@@ -7,7 +7,8 @@ Findings with an "excluded" mechanism ("attribute": @ModelExcluded, "storage": a
 excluded:, "test": a test-side excluding:) are never reported by a test, so they are left out of
 every count; their share of all logged findings is reported separately, by mechanism.
 
-Reads the JSON lines written under SWIFT_MODEL_EXHAUSTIVITY_LOG=<path> (see
+Reads the JSON lines written under SWIFT_MODEL_DIAGNOSTICS_LOG=<path> with the
+exhaustivityAudit diagnostic on (or the 1.8 SWIFT_MODEL_EXHAUSTIVITY_LOG; see
 Docs/Testing.md) and prints how many tests have findings and how the findings
 split by category, site, epoch, origin (which activation caused a write, if any) and depth, plus the properties that account for
 most of them. Logs that carry "scope" also get a section on scoping the check to the models a test

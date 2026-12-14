@@ -92,7 +92,7 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
     package let initialExclusionLayers: [ExclusionLayer]
 
     /// The diagnostics turned on by this scope and the scopes enclosing it.
-    package let diagnostics: ModelTestingDiagnostics
+    package let diagnostics: _DiagnosticBits
 
     package convenience init(
         exhaustivity: _ExhaustivityBits,
@@ -106,7 +106,7 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
         exhaustivity: _ExhaustivityBits,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
         exclusionLayers: [ExclusionLayer],
-        diagnostics: ModelTestingDiagnostics = [],
+        diagnostics: _DiagnosticBits = [],
         exhaustionNote: String? = nil
     ) {
         self.diagnostics = diagnostics

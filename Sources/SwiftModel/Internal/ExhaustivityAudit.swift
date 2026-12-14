@@ -5,11 +5,13 @@ import CustomDump
 /// without changing a single test outcome. It is the testing counterpart of
 /// `OwnershipAudit`.
 ///
-/// Turn it on for a whole process with `SWIFT_MODEL_EXHAUSTIVITY=audit`. Findings go to
-/// standard error. Set `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` (which also turns the audit
-/// on) to append them to a file instead, one JSON line each, so the runs of several test
-/// processes can be collected in one place. `scripts/exhaustivity-audit-summary` reads
-/// such logs.
+/// It is the `.exhaustivityAudit` diagnostic: turn it on for a whole process with
+/// `SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit`, or for a scope with
+/// `.modelTesting(diagnostics: .exhaustivityAudit)`. Findings go to standard error, or with
+/// `SWIFT_MODEL_DIAGNOSTICS_LOG=<path>` to a file, one JSON line each, so the runs of several
+/// test processes can be collected in one place. `scripts/exhaustivity-audit-summary` reads
+/// such logs. The 1.8 variables still work: `SWIFT_MODEL_EXHAUSTIVITY=audit` turns it on,
+/// and `SWIFT_MODEL_EXHAUSTIVITY_LOG=<path>` turns it on and sets its log.
 ///
 /// Wherever an exhaustion check runs (after a passing `expect`, at the end of the test) and
 /// wherever `settle` resets without checking, the audit computes what `.full` minus
@@ -68,12 +70,8 @@ enum ExhaustivityAudit {
         case settleDiscard = "settle_discard"
     }
 
-    private static let environment = ProcessInfo.processInfo.environment
-    private static let environmentConfiguration: Configuration? = {
-        let mode = environment["SWIFT_MODEL_EXHAUSTIVITY"]?.lowercased()
-        let path = environment["SWIFT_MODEL_EXHAUSTIVITY_LOG"]
-        return mode == "audit" || path != nil ? Configuration(logPath: path) : nil
-    }()
+    /// Where the audit writes when a test's diagnostics turn it on.
+    private static let diagnosticsConfiguration = Configuration(logPath: _DiagnosticBits.auditLogPath)
 
     /// Overrides the environment for the code run inside `withValue`, so tests can turn the
     /// audit on (with their own log path) without touching the process environment. Read
@@ -92,12 +90,13 @@ enum ExhaustivityAudit {
     @TaskLocal static var currentTest: TestInfo?
 
     /// True when the environment turns the audit on for every test in the process.
-    static var isEnabledByEnvironment: Bool { environmentConfiguration != nil }
+    static let isEnabledByEnvironment = _DiagnosticBits.environment.contains(.exhaustivityAudit)
 
-    /// The shadow recorder for a new `TestAccess`, or nil (the usual case) when the audit is off.
-    static func makeShadow() -> Shadow? {
-        guard let configuration = testConfiguration ?? environmentConfiguration else { return nil }
-        if testConfiguration != nil { testShadowCreated.setValue(true) }
+    /// The shadow recorder for a new `TestAccess` with `diagnostics`, or nil (the usual case)
+    /// when the audit is off.
+    static func makeShadow(diagnostics: _DiagnosticBits) -> Shadow? {
+        guard let configuration = testConfiguration ?? (diagnostics.contains(.exhaustivityAudit) ? diagnosticsConfiguration : nil) else { return nil }
+        if !isEnabledByEnvironment { testShadowCreated.setValue(true) }
         return Shadow(configuration: configuration, test: currentTest ?? .unknown)
     }
 
@@ -107,12 +106,13 @@ enum ExhaustivityAudit {
         return $inActivation.withValue(true, operation: body)
     }
 
-    /// Set once a test turns the audit on with `testConfiguration`; never cleared.
+    /// Set once a test turns the audit on without the environment (`testConfiguration` or a
+    /// scope's diagnostics); never cleared.
     private static let testShadowCreated = LockedValue(false)
 
     /// Whether an audit may be recording in this process. Checked once per model activation:
     /// a run without the audit pays a lock read and nothing else.
-    static var mayBeActive: Bool { environmentConfiguration != nil || testShadowCreated.value }
+    static var mayBeActive: Bool { isEnabledByEnvironment || testShadowCreated.value }
 
     /// Runs a model's own activation (`modelType`'s `onActivate()` and the setup around it),
     /// marked with its `Origin` when an audit may be on. Tasks and observers started inside

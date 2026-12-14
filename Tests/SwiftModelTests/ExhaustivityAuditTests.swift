@@ -251,7 +251,8 @@ struct ExhaustivityAuditTests {
         #expect(log.findings("AuditScopeChild", property: "x").map { $0["scope"] as? String } == ["outside"])
 
         // The finding's own context comes first in its lineage, the root last.
-        let leafLineage = log.findings("AuditScopeLeaf", property: "y").first?["lineage"] as? [Int] ?? []
+        // `[Any]`: Linux's JSONSerialization may not bridge large identifiers to `Int`.
+        let leafLineage = log.findings("AuditScopeLeaf", property: "y").first?["lineage"] as? [Any] ?? []
         #expect(leafLineage.count == 3)
     }
 
@@ -274,7 +275,7 @@ struct ExhaustivityAuditTests {
 
         let asserted = log.lines.filter { $0["kind"] as? String == "asserted" }
         #expect(asserted.count == 1)
-        #expect((asserted.first?["contexts"] as? [Int])?.count == 2)
+        #expect((asserted.first?["contexts"] as? [Any])?.count == 2)
     }
 
     @Test func testWritesHaveNoOrigin() async {
