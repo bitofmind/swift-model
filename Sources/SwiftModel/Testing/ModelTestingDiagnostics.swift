@@ -1,11 +1,14 @@
 import Foundation
+#if canImport(Testing) && compiler(>=6) && !os(Android)
+import Testing
+#endif
 
 /// Extra reports a model test can turn on, to see what the test's settings hide and to catch
 /// reads that race the model.
 ///
-/// Diagnostics never fail a test. Each report is recorded as a known issue: Xcode shows it
-/// as an expected failure and `swift test` counts it among the known issues, while the test
-/// still passes.
+/// Diagnostics never fail a test. Each report is recorded as a warning: Xcode and `swift test`
+/// show it, apart from failures and known issues, while the test still passes. Under XCTest,
+/// which has no warnings, it is recorded as a known issue (an expected failure).
 ///
 /// | Diagnostic | Default | Reports |
 /// |---|---|---|
@@ -214,4 +217,23 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
     /// Where the exhaustivity audit writes: `SWIFT_MODEL_EXHAUSTIVITY_LOG` if set (1.8),
     /// otherwise ``logPath``; standard error when neither is.
     package static let auditLogPath: String? = ProcessInfo.processInfo.environment["SWIFT_MODEL_EXHAUSTIVITY_LOG"] ?? logPath
+}
+
+/// Records `message` as a warning in the running Swift Testing test. False when there is no
+/// such test (XCTest), so the caller records it another way.
+func _recordDiagnosticWarning(_ message: String, at fileAndLine: FileAndLine) -> Bool {
+    #if canImport(Testing) && compiler(>=6) && !os(Android)
+    guard Test.current != nil else { return false }
+    Issue.record(
+        Comment(rawValue: message),
+        severity: .warning,
+        sourceLocation: SourceLocation(
+            fileID: "\(fileAndLine.fileID)", filePath: "\(fileAndLine.filePath)",
+            line: Int(fileAndLine.line), column: Int(fileAndLine.column)
+        )
+    )
+    return true
+    #else
+    return false
+    #endif
 }

@@ -446,7 +446,7 @@ private func _withExclusions(
 ///     this scope, as for `.modelTesting(excluding:)`.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
 ///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model to the scope.
 ///
@@ -499,7 +499,7 @@ public func withModelTesting(
 ///     this scope.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
 ///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model.
 public func withModelTesting(
@@ -1108,7 +1108,7 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
     ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
     public static func modelTesting(
         _ modifier: Exhaustivity,
@@ -1157,7 +1157,7 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as known issues that never fail the
+    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
     ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
     public static func modelTesting(
         exhaustivity: Exhaustivity = .inherited,

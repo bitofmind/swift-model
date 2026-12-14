@@ -172,7 +172,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         set { if newValue { diagnostics.insert(.skippedAssertions) } else { diagnostics.remove(.skippedAssertions) } }
     }
     /// While a settle reports what it is about to discard (`.settleDiscards`): the categories
-    /// it resets. Every report then becomes a known issue. Guarded by `lock`.
+    /// it resets. Every report then becomes a diagnostic (a warning). Guarded by `lock`.
     var settleDiscardReport: _ExhaustivityBits?
 
     // Provenance appended to exhaustion failures when the enclosing scope overrode the
@@ -1926,17 +1926,20 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         let annotated = lock { exhaustionNote }.map { "\(message)\n\n\($0)" } ?? message
         if let reset = lock({ settleDiscardReport }) {
             guard reset.contains(area) else { return }
-            _reportKnownIssue("settle() discarded this; it did not fail the test (diagnostics: .settleDiscards):\n\n\(annotated)", at: fileAndLine)
+            _reportDiagnostic("settle() discarded this; it did not fail the test (diagnostics: .settleDiscards):\n\n\(annotated)", at: fileAndLine)
         } else if lock({ exhaustivity.contains(area) }) {
             fail(annotated, at: fileAndLine)
         } else if lock({ showSkippedAssertions }) {
-            _reportKnownIssue(annotated, at: fileAndLine)
+            _reportDiagnostic(annotated, at: fileAndLine)
         }
     }
 
     /// Records a soft (known-issue) failure: shown, not failing.
-    func _reportKnownIssue(_ message: String, at fileAndLine: FileAndLine) {
+    /// Records a diagnostic's report: a warning under Swift Testing, which never fails the
+    /// test but is shown on its own; elsewhere (XCTest) a known issue.
+    func _reportDiagnostic(_ message: String, at fileAndLine: FileAndLine) {
         _KnownIssueObserver.current?(message)
+        if _recordDiagnosticWarning(message, at: fileAndLine) { return }
         // The spelling follows the `IssueReporting` identity the manifest selects per
         // toolchain (see `Package.swift`): swift-issue-reporting 2.x (Swift 6.4+) deprecates
         // `withExpectedIssue` in favour of `_withKnownIssue` for exactly this use;

@@ -307,8 +307,9 @@ The key paths must be visible from the test, so excluding an `internal` property
 #### Seeing what exhaustivity skips
 
 Turn on diagnostics to see what a test's settings hide without making the test stricter.
-Each diagnostic is recorded as a known issue: Xcode shows it as an expected failure and
-`swift test` counts it among the known issues, but the test still passes.
+Each diagnostic is recorded as a warning: Xcode and `swift test` show it on its own, apart
+from failures and known issues, and the test still passes. Under XCTest, which has no
+warnings, it is recorded as a known issue (an expected failure) instead.
 
 ```swift
 @Suite(.modelTesting(exhaustivity: .off, diagnostics: .skippedAssertions))

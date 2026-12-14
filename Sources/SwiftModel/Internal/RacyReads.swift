@@ -259,7 +259,7 @@ extension TestAccess {
                 "site": "\(fileAndLine.fileID):\(fileAndLine.line)",
             ], to: .init(logPath: path))
         }
-        _reportKnownIssue(message, at: fileAndLine)
+        _reportDiagnostic(message, at: fileAndLine)
     }
 
     /// The per-test executor's view of the caller: whether it is the test body's task, and
