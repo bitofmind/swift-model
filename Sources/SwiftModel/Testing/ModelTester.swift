@@ -138,20 +138,6 @@ public extension ModelTester {
         set { access.lock { access.exhaustivity = newValue.apply(to: .full) } }
     }
 
-    /// When `true`, prints each assertion that was skipped due to `exhaustivity` settings rather
-    /// than silently discarding it.
-    ///
-    /// Useful when debugging flaky tests or tightening exhaustivity on an existing test suite:
-    ///
-    /// ```swift
-    /// tester.showSkippedAssertions = true
-    /// tester.exhaustivity = [.state]  // state is checked; events/tasks/probes are skipped but printed
-    /// ```
-    var showSkippedAssertions: Bool {
-        get { access.lock { access.showSkippedAssertions } }
-        set { access.lock { access.showSkippedAssertions = newValue } }
-    }
-
 }
 
 // Package-internal bitmask used by TestAccess at runtime.
