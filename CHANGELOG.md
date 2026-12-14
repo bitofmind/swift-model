@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.10.0] — Racy-read diagnostics and diagnostics as warnings
+
 ### Added
 
 - **Reports about how code used a model name the caller, like "Modifying a removed model" does since 1.9.2.** This applies to writes to a frozen copy, reads and writes of a fully destructed model, storing a removed or frozen model in a property, adding an already anchored model, and calling `node` API or reading a dependency on an unanchored node. Each report names the property when there is one, the model work it ran in (the `node.task` or `forEach`, its model and call site), and on Apple platforms the calling stack with SwiftModel's own frames dropped. Inside model work that has a call site, the issue is now recorded at that call site instead of inside SwiftModel, so Xcode and the test log point at your code.
