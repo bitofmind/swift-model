@@ -29,8 +29,8 @@ import Foundation
 // the `memoize` first-access path remained. The fix acquires A before B in
 // `memoize`'s first-access block, restoring the A→B order.
 //
-// Authoritative reproduction: the downstream parallel-apple macOS package test
-// plan (122 suites, serial) hung ~every run before this fix — a `SDKRootModel`
+// Authoritative reproduction: a downstream app's macOS package test plan
+// (122 suites, serial) hung ~every run before this fix — a root model's
 // activation whose `onActivate` read a memoized child value while drain-executor
 // model tasks ran `Context._modify` writes — and passes after.
 //

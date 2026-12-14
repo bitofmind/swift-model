@@ -7,9 +7,8 @@ import Testing
 /// property read × {tracked, untracked} × {idle pool, saturated pool}, plus a
 /// chained-memoize case (a memoize whose `produce` reads another memoize).
 ///
-/// This is the isolated counterpart of the parallel-apple editor probe that
-/// reported produce-per-access thrash and a ~6× untracked access penalty
-/// (docs/notes/swift-model-tracked-read-perf-handover.md, Addendum). The
+/// This is the isolated counterpart of a downstream app's editor probe that
+/// reported produce-per-access thrash and a ~6× untracked access penalty. The
 /// produce-count *correctness* assertions live in the main suite
 /// (`MemoizeThrashTests`, with deterministic starvation injection); this suite
 /// owns the cost ratios and the real cooperative-pool-saturation variant.
@@ -24,7 +23,7 @@ struct MemoizeAccessBenchmarks {
     ///
     /// The untracked path skips the registrar call and access dispatch, so it
     /// must NOT be materially slower than the tracked cached path. The
-    /// parallel-apple editor reported untracked ~6× slower (the untracked branch
+    /// downstream editor probe reported untracked ~6× slower (the untracked branch
     /// missing the cached-return fast-path); this gate catches a regression to
     /// that class while tolerating CI measurement noise.
     ///

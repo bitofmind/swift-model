@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - Models
 
-/// Grandchild the host swaps in on every write. Mirrors `MediaPlayerController`
+/// Grandchild the host swaps in on every write. Mirrors the player controller
 /// in the field report — a `@Model` reached through an `Optional` slot.
 @Model private struct TornReadController: Identifiable {
     let id: Int

@@ -29,7 +29,7 @@ struct ExpectOwnQuietBoundTests {
     /// process to go quiet. Here another `withModelTesting` scope stays busy for the
     /// whole wait, as the rest of a parallel run does. The expect used to fail only once
     /// every test in the process was quiet, so next to a busy neighbour it waited
-    /// silently until the neighbour ended (in parallel-apple, past xcodebuild's
+    /// silently until the neighbour ended (in a downstream app, past xcodebuild's
     /// 120 s per-test kill, with no message). The neighbour is stopped only after the
     /// expect returns, so it must still be running when the expect fails.
     @Test func unmetExpectFailsWhileAnotherTestIsBusy() async {

@@ -12,7 +12,7 @@ import ConcurrencyExtras
 // swapped `state` for genesis under the old hierarchy lock and `Reference.lock`.
 // A read that loaded a field and then retained it could retain a freed object.
 //
-// Reported stack (parallel-apple editor tests, SIGBUS):
+// Reported stack (a downstream app's editor tests, SIGBUS):
 //   swift_retain ← initializeWithCopy (<Model>._State) ← _ModelSourceBox._directRead
 //
 // Neither TSan nor ASan sees this race (the load and the retain are in libswiftCore),

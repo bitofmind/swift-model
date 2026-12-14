@@ -57,7 +57,7 @@ import ConcurrencyExtras
 }
 
 /// Models for testing the "find nearest ancestor of a given type" pattern — the canonical
-/// real-world use case (e.g. `var timelineModel: TimelineModel { node.memoize { ... } }`).
+/// real-world use case (e.g. `var document: DocumentModel { node.memoize { ... } }`).
 @Model private struct AncestorContainer {
     var leaves: [AncestorSearchLeaf] = []
 }

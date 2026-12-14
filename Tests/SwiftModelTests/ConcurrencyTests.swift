@@ -63,8 +63,8 @@ private struct ConcurrentLeaf {
 }
 
 /// A child model that has a memoized property reading an environment ContextStorage key.
-/// Analogous to SegmentModel.hasExperience, which calls node.memoize { activeExperienceSegments.contains(...) }
-/// where activeExperienceSegments is an environment ContextStorage value.
+/// For example a `node.memoize { activeIDs.contains(...) }` where `activeIDs` is an
+/// environment ContextStorage value.
 @Model
 private struct MemoizeLeaf {
     let id: Int
@@ -439,7 +439,7 @@ struct ConcurrencyTests {
         #expect(model.items == [7, 7])
     }
 
-    /// The exact crash shape reported by the Imagien editor:
+    /// The exact crash shape reported by a downstream app's editor:
     /// `m.activeResize?.time = m.activeResize.map { … } ?? .zero`. The optional-chained
     /// write opens a `_modify` on `activeResize` and the RHS `.map` reads it again.
     @Test func optionalChainedWriteWithMapOnRHS() {

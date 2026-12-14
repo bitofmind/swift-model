@@ -4,7 +4,7 @@ import ConcurrencyExtras
 @testable import SwiftModel
 
 /// Characterises the live-vs-frozen observation contract that underpins the
-/// `imagien-apple` "sub-view stuck on a child's birth state" investigation (the
+/// downstream "sub-view stuck on a child's birth state" investigation (the
 /// framework fix landed in #26 — the optional/`ModelContainer` same-`id` unanchored
 /// bug). These tests pin down *why* a non-live `@Model` value silently fails to
 /// drive a SwiftUI view, so a regression in either direction is caught:

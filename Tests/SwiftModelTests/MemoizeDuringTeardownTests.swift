@@ -5,8 +5,8 @@ import IssueReporting
 
 // A memoize whose producer resolves an ancestor, falling back to a fresh (never-anchored)
 // model when there is none, then calls a memoize on the result — the shape of a
-// real-world `timelineModel` accessor (`node.memoize { node.member(in: .ancestors) ??
-// TimelineModel() }`). Tearing the tree down cuts the child's parent link first; that
+// real-world ancestor accessor (`node.memoize { node.member(in: .ancestors) ??
+// Timeline() }`). Tearing the tree down cuts the child's parent link first; that
 // wakes the child's memoizes, and a re-evaluation racing the teardown cascade ran the
 // producer on a model being torn down: the ancestor was gone, the fallback was used, and
 // memoize on the never-anchored fallback reported "memoize(...) on an unanchored model

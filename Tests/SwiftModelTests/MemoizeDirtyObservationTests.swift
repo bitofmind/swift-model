@@ -435,7 +435,7 @@ struct MemoizeDirtyObservationTests {
     /// after a performUpdate where isSame=true, but hasPendingUpdate is cleared, so subsequent
     /// changes to hoverID do not trigger new observation updates.
     ///
-    /// Scenario mirrors `contextPreviewSegments` in ParallelEditor:
+    /// Scenario mirrors a hover-preview memoize in an editor:
     /// - `hoverID` nil  → memoize returns []
     /// - `hoverID` = X  → memoize returns [segment]   (triggers update, tracking re-established)
     /// - `hoverID` nil  → memoize returns []           (isSame([], []) would be true after
@@ -679,7 +679,7 @@ private struct DirtyTrackingModel {
     }
 }
 
-/// Model that mimics contextPreviewSegments: returns a non-empty array when hoverID is set,
+/// Model that mimics a hover-preview memoize: returns a non-empty array when hoverID is set,
 /// empty array otherwise. Used to test that memoize tracking is not lost when isSame=true.
 @Model
 private struct ConditionalMemoizeModel {

@@ -39,8 +39,8 @@ import SwiftSyntaxMacros
 /// value* whose parameter or result is passed indirectly by the Swift calling convention (an
 /// aggregate of >4 fields). This is a platform-general `-Onone` bug — reproduced on both
 /// `aarch64-unknown-linux-android28` and `arm64-apple-macosx` debug builds (optimised builds
-/// inline the coroutine away and don't crash, which is why it first surfaced only in Imagien's
-/// debug Android cross-compile). A plain `get` (which returns a copy of the closure — trivial for
+/// inline the coroutine away and don't crash, which is why it first surfaced only in a downstream
+/// app's debug Android cross-compile). A plain `get` (which returns a copy of the closure — trivial for
 /// a 2-word value) sidesteps it; it calls the same `_$modelSource[read:]` subscript, so observation
 /// is unchanged, and the write path (`_modify`, which yields an *address*, not a value) is unaffected.
 ///

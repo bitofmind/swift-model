@@ -64,7 +64,7 @@ private struct SlowHop<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable 
 
 @Suite(.modelTesting(exhaustivity: .off), .serialized)
 struct GlobalJobRoutingTests {
-    /// The parallel-apple editor debounce: a write reaches a `TestClock` sleep through
+    /// An editor debounce seen downstream: a write reaches a `TestClock` sleep through
     /// `combineLatest`'s own task. `settle()` must wait until the sleep is registered,
     /// or the `advance` below misses it and the commit never happens.
     @Test func settleWaitsForCombineLatestTask() async {
@@ -119,7 +119,7 @@ struct GlobalJobRoutingTests {
     /// A routed job must not run at a higher QoS than its task's priority, as it would
     /// not have on the global executor. In 1.3.4 routed jobs ran on the `.userInitiated`
     /// drain queue (OS 27), so a test's busy loop of plain tasks ran above the cooperative
-    /// pool and starved every other test's work there (parallel-apple SessionTests).
+    /// pool and starved every other test's work there (seen in a downstream app's tests).
     @Test func routedTaskDoesNotRunAboveItsPriority() async {
         let qos = await Task(priority: .medium) { qos_class_self() }.value
         #expect(qos.rawValue <= QOS_CLASS_DEFAULT.rawValue)

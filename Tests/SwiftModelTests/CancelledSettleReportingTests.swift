@@ -12,8 +12,8 @@ import Testing
 /// the `.modelTesting` trait cap (or an external kill) cancelled a test with a
 /// settle in flight, the genuine `[TRAIT timeout]` was buried under a
 /// misleading secondary settle issue pointing at whatever task happened to be
-/// active. (Observed in the wild: the parallel-apple ShowcaseTests flake
-/// handover, where trait-cap cancellations surfaced as 7 recurring
+/// active. (Observed in the wild: a downstream app's test-suite flake
+/// report, where trait-cap cancellations surfaced as 7 recurring
 /// "never reached a fixpoint" failures.) The wall-clock path always suppressed
 /// its `.cancelled` outcome; the drive path now does the same.
 ///

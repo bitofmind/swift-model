@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import SwiftModel
 
-// MARK: - Models mirroring StreamModel's exact init-accessor layout
+// MARK: - Models mirroring a stream model's exact init-accessor layout
 //
-// The device bug (two-week "stuck cyan"): inserting a NEW `StreamModel` sibling into
+// The device bug (a two-week "stuck" stream): inserting a NEW `StreamModel` sibling into
 // the `streams` container during a live show nils an EXISTING, still-playing stream's
 // `playerController` — with NO write through any per-property setter. The catch-all
 // `Reference.state` didSet named the writer:
@@ -13,7 +13,7 @@ import Testing
 //    ← _SourceBox._threadLocalStoreOrLatest          (ModelSourceBox.swift:408)
 //    ← StreamModel.playerController (init-accessor)
 //    ← StreamModel.init(id:config:)                  ← a NEW sibling being constructed
-//    ← StreamsModel.updateSegments { … }
+//    ← StreamPool.updateSegments { … }
 //
 // Mechanism: the macro assigns init-accessor roles statically by declaration position
 // (ModelTrackedMacro.swift:164-204): index-0 → `_threadLocalStoreFirst` (CLEARS the
@@ -25,12 +25,12 @@ import Testing
 // middle property's default-init accessor can fire while `latest` still holds a PRIOR
 // construction's Reference → it writes its birth value into that unrelated, live model.
 
-/// Optional `@Model` child — mirrors `MediaPlayerController`.
+/// Optional `@Model` child — mirrors the stream's player controller.
 @Model private struct BleedController: Identifiable {
     let id: Int
 }
 
-/// Mirrors `StreamModel`'s layout: a `let id` first, several defaulted properties, an
+/// Mirrors the stream model's layout: a `let id` first, several defaulted properties, an
 /// optional `@Model` child in the middle, and a user-written `init` that assigns only
 /// `id` + `config` (every other field uses its declaration default).
 @Model private struct BleedStream: Identifiable {
@@ -104,7 +104,7 @@ private struct ThreadLocalLatestBleedTests {
         #expect(a.playerController?.id == 99, "sibling B's construction niled A.playerController via stale `latest`")
     }
 
-    /// Faithful to `StreamsModel.updateSegments`: a parent holds `[BleedStream]`; an existing
+    /// Faithful to the pool's `updateSegments`: a parent holds `[BleedStream]`; an existing
     /// element is live with its `playerController` set; a NEW sibling is inserted. The new
     /// element's `init` must not reach into the existing element's backing.
     ///

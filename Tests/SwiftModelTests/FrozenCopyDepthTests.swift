@@ -10,7 +10,7 @@ import Testing
 // That broke `TestAccess.checkExhaustion`, which deep-copies `lastState` under its lock
 // so the diff can walk it outside the lock. `didModify` mutates `lastState`'s frozen
 // children in place, so the diff walked nodes another thread was writing, through the
-// unlocked snapshot read. Reported stack (parallel-apple editor tests, SIGBUS/SIGSEGV):
+// unlocked snapshot read. Reported stack (a downstream app's editor tests, SIGBUS/SIGSEGV):
 //   swift_retain ← initializeWithCopy (<Model>._State) ← _ModelSourceBox._directRead
 //   ← customMirror ← isMirrorEqual ← diffMessage ← TestAccess.checkExhaustion
 //

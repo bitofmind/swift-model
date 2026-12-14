@@ -77,7 +77,7 @@ let swiftDependenciesPackage: Package.Dependency = .package(
 //     target that embeds package products as dynamic frameworks names the
 //     framework after the PRODUCT, so both packages produce
 //     `IssueReporting_…_PackageProduct.framework` → "Multiple commands
-//     produce". This is what broke parallel-phoenix-apple's nightly on
+//     produce". This is what broke a downstream app's nightly on
 //     2026-09-14: every other declarer had moved, and 1.0.19's unconditional
 //     `xctest-dynamic-overlay` alone kept the second identity alive.
 //   • < 6.4 (e.g. the swift-6.3-RELEASE toolchain on Android/WASM lanes):
@@ -225,7 +225,7 @@ let package = Package(
         // is a body macro on a computed property or getter, and only 604's macro
         // expansion builds the implicit getter for it: with 603 every use fails with
         // "declaration is not a type with an optional code block". 1.6.0 still allowed
-        // 600, so an app whose Package.resolved held 603.0.2 (parallel-apple) couldn't
+        // 600, so an app whose Package.resolved held 603.0.2 (as one did) couldn't
         // use `@Memoized`. `swift-tools-version: 6.4` already requires a Swift 6.4
         // toolchain, whose swift-syntax is 604.
         //
