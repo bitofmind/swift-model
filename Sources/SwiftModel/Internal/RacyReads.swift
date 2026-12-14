@@ -330,7 +330,13 @@ private enum _RacyStackClassifier {
 
     private static func isModelRead(_ stack: [UInt], modelType: String?, testModule: String?) -> Bool {
         guard let first = firstUserFrame(stack) else { return true }
-        if isModelCode(stack[first], modelTypes: [modelType], testModule: testModule) { return true }
+        // No frame of the running test's module: model code the test awaited, running on
+        // after a suspension (its caller is no longer on the stack).
+        if let testModule {
+            if !stack[first...].contains(where: { _RacyFrameCache.frame(at: $0)?.module == testModule }) { return true }
+        } else if isModelCode(stack[first], modelTypes: [modelType]) {
+            return true
+        }
         // A user frame called from SwiftModel, above the outermost user frame: a callback.
         var sawFramework = false
         for address in stack[(first + 1)...] {
@@ -349,10 +355,17 @@ private enum _RacyStackClassifier {
     static func modelType(_ stack: [UInt]) -> String? {
         for address in stack.reversed() {
             guard let frame = _RacyFrameCache.frame(at: address), frame.isUser else { continue }
+            if let type = frame.accessorType {
+                lock.withLock { _ = seenModelTypes.insert(type) }
+            }
             return frame.accessorType
         }
         return nil
     }
+
+    /// The model types whose properties reads and writes have reached, demangled: what
+    /// counts as model code, whatever module it is in.
+    nonisolated(unsafe) private static var seenModelTypes: Set<String> = []
 
     /// Whether a read and a write belong to the same call from the test: their stacks split
     /// inside model code, above the test's own frame. Reads and writes the test makes
@@ -363,7 +376,7 @@ private enum _RacyStackClassifier {
         var split = 0
         while split < a.count, split < b.count, a[split] == b[split] { split += 1 }
         guard split > first, split < a.count, split < b.count else { return false }
-        return isModelCode(a[split], modelTypes: modelTypes, testModule: testModule)
+        return isModelCode(a[split], modelTypes: modelTypes)
     }
 
     /// A readable name for the code that made the read: the innermost user frame outside the
@@ -383,21 +396,17 @@ private enum _RacyStackClassifier {
         stack.indices.first { _RacyFrameCache.frame(at: stack[$0])?.isUser == true }
     }
 
-    /// Model code: SwiftModel itself, a module that isn't test code, or a member of one of
-    /// the given model types (models declared in a test module).
-    private static func isModelCode(_ address: UInt, modelTypes: [String?], testModule: String?) -> Bool {
+    /// Model code: SwiftModel itself, or a member of a model type (a method, an accessor, a
+    /// closure in one, an extension in any module): one of the given types or any whose
+    /// properties a read or write has reached. Decided by type, not by module, so a model
+    /// declared in a test module and a helper in a test-support module are both told right.
+    private static func isModelCode(_ address: UInt, modelTypes: [String?]) -> Bool {
         guard let frame = _RacyFrameCache.frame(at: address), let module = frame.module else { return false }
         if module == "SwiftModel" { return true }
         if runtimeModules.contains(module) { return false }
-        if !isTestModule(module, testModule: testModule) { return true }
-        return modelTypes.contains { type in type.map { !$0.isEmpty && frame.isMember(of: $0) } ?? false }
-    }
-
-    /// The running test's module, or one named like a test target or a shared test-support
-    /// module (`…Tests`, `…Test`, `…TestSupport`, `…TestHelpers`, `…TestUtils`).
-    private static func isTestModule(_ module: String, testModule: String?) -> Bool {
-        if module == testModule { return true }
-        return ["Tests", "Test", "TestSupport", "TestHelpers", "TestUtils", "TestUtilities"].contains { module.hasSuffix($0) }
+        if modelTypes.contains(where: { type in type.map { !$0.isEmpty && frame.isMember(of: $0) } ?? false }) { return true }
+        let seen = lock.withLock { seenModelTypes }
+        return seen.contains { frame.isMember(of: $0) }
     }
 }
 
@@ -416,7 +425,7 @@ private enum _RacyFrameCache {
 
         /// Whether this is a member of `type`, or a closure in one.
         func isMember(of type: String) -> Bool {
-            function.hasPrefix(type + ".") || function.contains(" " + type + ".")
+            function.hasPrefix(type + ".") || function.contains(" " + type + ".") || function.contains(":" + type + ".")
         }
     }
     nonisolated(unsafe) private static var frames: [UInt: Frame?] = [:]
