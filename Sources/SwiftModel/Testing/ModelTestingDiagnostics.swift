@@ -71,8 +71,8 @@ public struct ModelTestingDiagnostics: Sendable, ExpressibleByArrayLiteral {
     /// default.
     ///
     /// A read counts as the test's whatever path it takes (a property, a computed property,
-    /// a model method), except reads by a call that also writes the model (an action such as
-    /// `model.tapped()` deciding what to do) and by model code that runs on the test's task
+    /// a model method), except reads by a call that also writes the model or starts model
+    /// work (an action such as `model.tapped()` deciding what to do) and by model code that runs on the test's task
     /// (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
     /// (macOS 15+ and the other Apple platforms' matching releases); elsewhere nothing is
     /// reported.
@@ -149,8 +149,8 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
     /// that was about to change, so it passes or fails by timing. On by default.
     ///
     /// A read counts as the test's whatever path it takes (a property, a computed property,
-    /// a model method), except reads by a call that also writes the model (an action such as
-    /// `model.tapped()` deciding what to do) and by model code that runs on the test's task
+    /// a model method), except reads by a call that also writes the model or starts model
+    /// work (an action such as `model.tapped()` deciding what to do) and by model code that runs on the test's task
     /// (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
     /// (macOS 15+ and the other Apple platforms' matching releases); elsewhere nothing is
     /// reported.

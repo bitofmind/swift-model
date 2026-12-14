@@ -360,7 +360,8 @@ await settle { model.lastOutcome != .returnedToSplit }   // waits for the model,
 
 A read counts as the test's whatever path it takes: a stored property, a computed property,
 a model method returning a value. Reads the model makes are not the test's: a method that
-reads its state and then writes (an action such as `tapped()` deciding what to do), and model
+reads its state and then writes or starts a task (an action such as `tapped()` deciding what
+to do), and model
 code that runs on the test's task (`onActivate` during `withAnchor()`, an awaited model
 method).
 

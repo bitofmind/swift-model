@@ -50,6 +50,9 @@ private final class DiagnosticsReporter: @unchecked Sendable {
     /// An action: reads `value` to decide, then writes.
     func bumpIfLoaded() { if value == 1 { other += 1 } }
 
+    /// An action that reads `value` to decide, then only starts work: it writes nothing itself.
+    func refreshIfEmpty() { if value == 0 { node.task { other = 1 } } }
+
     /// An action that writes first, then reads.
     func bumpThenCheck() -> Bool {
         other += 1
@@ -449,6 +452,18 @@ struct ModelTestingDiagnosticsTests {
             let gate = Gate()
             model.load(after: gate)
             _ = model.bumpThenCheck()
+            gate.open()
+            await expect { model.value == 1 && model.other == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func racyReadsIgnoresActionReadingBeforeStartingWork() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            model.refreshIfEmpty()
             gate.open()
             await expect { model.value == 1 && model.other == 1 }
         }

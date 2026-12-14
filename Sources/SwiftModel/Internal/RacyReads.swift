@@ -23,9 +23,10 @@ import Testing
 /// **Who read it.** A read on the test body's task is the test's own, whatever path it took:
 /// a stored property, a computed property, a model method, a closure. Two kinds of read on
 /// that task are the model's instead:
-/// - reads made by a synchronous call that also writes the model: an action, such as
-///   `model.tapped()`, deciding what to do. The read and the write share the call from the
-///   test (their call stacks split inside model code);
+/// - reads made by a synchronous call that also writes the model or starts a model task: an
+///   action, such as `model.tapped()`, deciding what to do. The read and the write (or the
+///   task's creation) share the call from the test: their call stacks split inside model
+///   code, a member of a model type;
 /// - reads by model code the framework or an awaited model method runs on the test's task
 ///   (`onActivate` during `withAnchor()`, the body of `await model.load()`).
 ///
@@ -167,6 +168,28 @@ extension TestAccess {
         guard !actionReads.isEmpty else { return }
         lock {
             for key in actionReads.keys { racyReadState.afterSettle.removeValue(forKey: key) }
+        }
+    }
+
+    /// A model task was created. On the test body's task, reads made by the same call are an
+    /// action's (`model.tapped()` reading state, then starting work that changes it), not the
+    /// test querying the model, even when the action writes nothing itself.
+    func _noteRacyModelWorkStarted() {
+        guard let exec = _racyExecutorState(), exec.isTestBody else { return }
+        let pending: [RacyReadKey: RacyReadState.Candidate] = lock { racyReadState.inFlightReads }
+        let pendingAfterSettle = lock { racyReadState.afterSettle }
+        guard !pending.isEmpty || !pendingAfterSettle.isEmpty else { return }
+        let stack = _racyCallStack()
+        let testModule = _racyCurrentTest()?.module
+        let sameCall = { (candidate: RacyReadState.Candidate) in
+            _RacyStackClassifier.isSameCall(candidate.stack, stack, modelTypes: [candidate.modelType], testModule: testModule)
+        }
+        let actionReads = pending.filter { sameCall($0.value) }.map(\.key)
+        let actionReadsAfterSettle = pendingAfterSettle.filter { sameCall($0.value.candidate) }.map(\.key)
+        guard !actionReads.isEmpty || !actionReadsAfterSettle.isEmpty else { return }
+        lock {
+            for key in actionReads { racyReadState.inFlightReads.removeValue(forKey: key) }
+            for key in actionReadsAfterSettle { racyReadState.afterSettle.removeValue(forKey: key) }
         }
     }
 

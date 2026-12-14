@@ -88,6 +88,10 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     /// Only the racy-read diagnostics look at it.
     func didModifyWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {}
 
+    /// A model task (`node.task`, `forEach`, …) of a tested tree was just created, on the
+    /// creating thread. Only the racy-read diagnostics look at it.
+    func modelTaskCreated() {}
+
     func didSend<M: Model, Event>(event: Event, from context: Context<M>) {}
 
     /// Acquired by `Context._modify` / `Context.stateTransaction` BEFORE acquiring the

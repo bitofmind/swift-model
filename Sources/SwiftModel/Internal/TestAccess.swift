@@ -986,6 +986,11 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         _noteRacyWrite(context: context, path: path)
     }
 
+    override func modelTaskCreated() {
+        guard _racyReadsEnabled else { return }
+        _noteRacyModelWorkStarted()
+    }
+
     override func didModify<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? {
         let path = path()
         guard let path = path as? WritableKeyPath<M._ModelState, Value> else { return nil }
