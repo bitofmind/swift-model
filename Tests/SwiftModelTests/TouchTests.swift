@@ -49,7 +49,7 @@ import SwiftModel
 
 // node.touch() records a same-value write (e.g. count: 5 → 5) which state exhaustivity
 // tracks but cannot be consumed via value assertions — the final value equals the baseline.
-@Suite(.modelTesting(.removing(.state)))
+@Suite(.modelTesting(exhaustivity: .removing(.state)))
 struct TouchTests {
 
     /// Verifies that writing the same Equatable value is silent by default (AccessCollector path).

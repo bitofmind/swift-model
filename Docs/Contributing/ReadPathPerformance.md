@@ -11,7 +11,7 @@ constant for any O(N) traversal in client apps. Key facts:
   reads inside the scope but keeps the context lock (memory-safe vs concurrent
   writers). `threadLocals.untrackedReads` is the flag; the gates live in the
   `_ModelSourceBox` read subscripts, `willAccessSyntheticPath`, and
-  `ModelContext.willAccess`. `update()` in `ObservationTracking.swift` clears
+  `_ModelContext.willAccess`. `update()` in `ObservationTracking.swift` clears
   the flag around `access()` so memoize/`Observed` dependency collection never
   inherits a caller's untracked scope. Don't add new read paths without
   considering this flag.

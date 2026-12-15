@@ -60,17 +60,18 @@ import Dependencies
 /// ```
 @dynamicMemberLookup
 public struct ModelNode<M: Model> {
-    @usableFromInline internal let _$modelContext: ModelContext<M>
+    @usableFromInline internal let _$modelContext: _ModelContext<M>
     /// The model that created this node, if captured at construction time (e.g. via `self.node`).
     /// Used to provide the correct sender model for `send()` without going through `context.model`.
     @usableFromInline internal let _model: M?
 
-    @inlinable public init(_$modelContext: ModelContext<M>) {
+    @_documentation(visibility: internal)
+    @inlinable public init(_$modelContext: _ModelContext<M>) {
         self._$modelContext = _$modelContext
         self._model = nil
     }
 
-    internal init(_$modelContext: ModelContext<M>, model: M) {
+    internal init(_$modelContext: _ModelContext<M>, model: M) {
         self._$modelContext = _$modelContext
         self._model = model
     }
@@ -483,7 +484,7 @@ public extension ModelNode {
 }
 
 extension ModelNode {
-    var modelContext: ModelContext<M> { _$modelContext }
+    var modelContext: _ModelContext<M> { _$modelContext }
 
     func enforcedContext(_ function: StaticString = #function) -> Context<M>? {
         enforcedContext("Calling \(function) on an unanchored \(modelTypeName(M.self)) node is not allowed and has no effect\(unanchoredHint(wasEverAnchored: _$modelContext._source.reference.wasEverAnchored))")

@@ -45,7 +45,7 @@ struct InheritCancellationContextTests {
                         // Signal that the handler is registered before sleeping.
                         // This guarantees cancelAll below fires onCancel synchronously.
                         await inHandler.send(())
-                        try await Task.sleep(nanoseconds: nanosPerSecond * 60)
+                        try await Task.sleep(nanoseconds: 60_000_000_000)
                     } onCancel: { [$cancelCount] in
                         $cancelCount.wrappedValue += 1
                     }

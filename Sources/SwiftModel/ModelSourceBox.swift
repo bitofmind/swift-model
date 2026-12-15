@@ -363,7 +363,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
                 // Allow writes when isApplyingSnapshot is set (TestAccess lastState updates).
                 reference.state[keyPath: path] = newValue
             }
-            // Anchored writes go through ModelContext subscript; snapshots are immutable.
+            // Anchored writes go through _ModelContext subscript; snapshots are immutable.
         }
     }
 

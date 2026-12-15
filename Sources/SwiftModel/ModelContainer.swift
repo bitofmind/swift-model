@@ -18,11 +18,11 @@ import Foundation
 /// `ModelContainer`-conforming element type `M`. Any `MutableCollection` whose element type
 /// is `Model & Identifiable` is handled automatically — no explicit conformance needed.
 public protocol ModelContainer: Sendable {
-    func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>)
+    func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>)
 }
 
 extension Optional: ModelContainer where Wrapped: ModelContainer {
-    public func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+    public func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
         guard let value = self else { return }
 
         visitor.visitDynamically(with: value, at: path(value: value) {
@@ -37,7 +37,7 @@ extension Optional: ModelContainer where Wrapped: ModelContainer {
 extension Array: ModelContainer where Element: ModelContainer & Identifiable { }
 
 public extension MutableCollection where Self: ModelContainer, Element: Identifiable&Sendable, Index: Sendable, Element.ID: Sendable {
-    func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+    func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
         for index in indices {
             let element = self[index]
             let id = threadLocals.withForceDirectAccess { element.id }
@@ -80,7 +80,7 @@ public extension MutableCollection where Self: ModelContainer, Element: Identifi
 }
 
 extension Dictionary: ModelContainer where Value: ModelContainer {
-    public func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) where Key: Sendable {
+    public func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) where Key: Sendable {
         for key in keys {
             let element = self[key]!
             let anyID = AnyHashable(key)

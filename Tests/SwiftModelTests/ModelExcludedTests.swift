@@ -129,7 +129,7 @@ struct ModelExcludedExhaustivityTests {
     }
 }
 
-@Suite(.modelTesting(.adding(.transitions)))
+@Suite(.modelTesting(exhaustivity: .adding(.transitions)))
 struct ModelExcludedTransitionsTests {
     @Test func excludedWritesAreNotRequiredUnderTransitions() async {
         let model = ExclModel().withAnchor()
@@ -308,7 +308,7 @@ struct ModelExcludedWithModelTestingTests {
     }
 
     @Test func excludingWithAModifier() async {
-        await withModelTesting(.full, excluding: [\ExclTestSideModel.noisy, \EnvironmentKeys.exclShown]) {
+        await withModelTesting(exhaustivity: .full, excluding: [\ExclTestSideModel.noisy, \EnvironmentKeys.exclShown]) {
             let model = ExclTestSideModel().withAnchor()
             model.noisy = 3
             model.shown = 1

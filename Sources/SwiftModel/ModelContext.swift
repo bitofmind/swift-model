@@ -3,37 +3,37 @@ import Dependencies
 
 /// A read token that gives the `SwiftModel` framework access to a model's internal context.
 ///
-/// `ModelContextAccess` can be constructed by macro-generated code (its `init` is `public`),
+/// `_ModelContextAccess` can be constructed by macro-generated code (its `init` is `public`),
 /// but its stored context (`_$modelContext`) is `internal` — external code cannot read the
 /// context back out. This prevents consumers from bypassing the model's lifecycle management.
-public struct ModelContextAccess<M: Model>: Sendable {
+public struct _ModelContextAccess<M: Model>: Sendable {
     /// Public so macro-generated code (in user modules) can construct the access token
     /// from the model's private stored `_$modelContext`.
-    public init(_ context: ModelContext<M>) {
+    public init(_ context: _ModelContext<M>) {
         self._$modelContext = context
     }
 
     /// Internal so only `SwiftModel` framework code can read the underlying context.
-    internal let _$modelContext: ModelContext<M>
+    internal let _$modelContext: _ModelContext<M>
 }
 
 /// A write token that lets the `SwiftModel` framework push a new context into a model.
 ///
-/// `ModelContextUpdate` can only be constructed inside the `SwiftModel` module (its `init` is
+/// `_ModelContextUpdate` can only be constructed inside the `SwiftModel` module (its `init` is
 /// `internal`), preventing external code from forging an update. Its stored context
 /// (`_$modelContext`) is `public` so macro-generated `_updateContext` (in user modules) can
 /// read it and write it into the model's private stored property.
-public struct ModelContextUpdate<M: Model>: Sendable {
+public struct _ModelContextUpdate<M: Model>: Sendable {
     /// Internal so only `SwiftModel` framework code can forge an update token.
-    internal init(_ context: ModelContext<M>) {
+    internal init(_ context: _ModelContext<M>) {
         self._$modelContext = context
     }
 
     /// Public so macro-generated `_updateContext` (in user modules) can read the new context.
-    public let _$modelContext: ModelContext<M>
+    public let _$modelContext: _ModelContext<M>
 }
 
-public struct ModelContext<M: Model> {
+public struct _ModelContext<M: Model> {
     /// The access reference — holds a `ModelAccess` (or its weak wrapper) for observation.
     /// Public so macro-generated `_updateContext` (in user modules) can read/write it.
     public var _access: _ModelAccessBox
@@ -74,17 +74,17 @@ public struct ModelContext<M: Model> {
     }
 }
 
-extension ModelContext: @unchecked Sendable {}
+extension _ModelContext: @unchecked Sendable {}
 
-extension ModelContext: Hashable {
-    public static func == (lhs: ModelContext<M>, rhs: ModelContext<M>) -> Bool {
+extension _ModelContext: Hashable {
+    public static func == (lhs: _ModelContext<M>, rhs: _ModelContext<M>) -> Bool {
         lhs._source.reference === rhs._source.reference
     }
 
     public func hash(into hasher: inout Hasher) { }
 }
 
-public extension ModelContext {
+public extension _ModelContext {
     func mirror(of model: M, children: [(String, Any)]) -> Mirror {
         if let depth = threadLocals.shallowMirrorDepth {
             if depth == 0 {
@@ -113,7 +113,7 @@ public extension ModelContext {
     }
 }
 
-public extension ModelContext {
+public extension _ModelContext {
     func dependency<D: Model&DependencyKey>() -> D where D.Value == D {
         (_dependency() as D).withAccessIfPropagateToChildren(access)
     }
@@ -212,3 +212,20 @@ func _warnOnDuplicateModelIDs<C: Collection>(_ collection: C) where C.Element: M
     }
 }
 #endif
+
+// MARK: - Deprecated names
+
+@available(*, deprecated, renamed: "_ModelContext", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
+public typealias ModelContext<M: Model> = _ModelContext<M>
+
+@available(*, deprecated, renamed: "_ModelContextAccess", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
+public typealias ModelContextAccess<M: Model> = _ModelContextAccess<M>
+
+@available(*, deprecated, renamed: "_ModelContextUpdate", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
+public typealias ModelContextUpdate<M: Model> = _ModelContextUpdate<M>
+
+@available(*, deprecated, renamed: "_ModelVisitor", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
+public typealias ModelVisitor = _ModelVisitor
+
+@available(*, deprecated, renamed: "_ContainerVisitor", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
+public typealias ContainerVisitor<V: _ModelVisitor> = _ContainerVisitor<V>
