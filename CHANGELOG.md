@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.10.1] — Low-priority test work no longer starves
+
 ### Fixed
 
 - **A test no longer hangs when the machine starves low-priority work.** Under `.modelTesting`, a plain `Task {}` started with `.background` or `.utility` priority (or a hop out of one) ran at that QoS, and the test waited on it. On a saturated machine, background work can wait for minutes: a downstream app's test hung until the CI runner's 180 s per-test allowance killed it, with no `[TRAIT timeout]` report, because the queued job counted as activity. Such jobs now run at least at default QoS while a test waits on them, level with the cooperative pool and never above it. The common source is `TestClock.advance` and `ImmediateClock`, which yield through `Task.megaYield`'s background-priority detached tasks. A test whose assertions relied on those yields being slow may now see clock-driven work land sooner. Assert that work in the same `expect` as the state change that triggers it, as the Standups example now does.
