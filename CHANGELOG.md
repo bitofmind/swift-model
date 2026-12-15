@@ -22,6 +22,10 @@ These deprecations prepare for 2.0, which only removes what 1.x has deprecated. 
 - **`ModelContext`, `ModelContextAccess`, `ModelContextUpdate`, `ModelVisitor` and `ContainerVisitor`** are renamed with a leading underscore (`_ModelContext` and so on). They exist only for code the `@Model` macro generates, which now uses the new names. The old names are deprecated aliases.
 - **`Cancellable` is renamed `ModelCancellable`**, in line with the library's other `Model…` types. `node.task`, `forEach`, `onChange` and the other helpers return one. The old name clashed with Combine's `Cancellable` in any file that imports both, so a stored handle had to be written `SwiftModel.Cancellable`. `Cancellable` stays as a deprecated alias with a fix-it, so existing stored properties and conformers keep compiling.
 
+### Fixed
+
+- **`TestClock.advance` no longer skips a timer's ticks.** Since 1.10.1, `await clock.advance(by: .seconds(6))` could deliver only some of a 1-second timer's six ticks, because the clock moved on before the woken timer had slept again. The clock waits for that through `Task.megaYield`, whose background-priority yields 1.10.1 started running at default QoS, so they could finish first. Under `.modelTesting`, a low-priority task now waits until the test's own model work is idle, as it effectively did before, but by rule rather than by thread scheduling, so it holds on a loaded machine too. The Standups example's `RecordMeetingTests` failed about once in 700 runs.
+
 ---
 
 ## [1.10.1] — Low-priority test work no longer starves
