@@ -263,7 +263,7 @@ struct ExistentialChildContainerTests {
 /// A hand-written container that visits existential elements with `visitDynamically`.
 private struct HookBag: ModelContainer, @unchecked Sendable {
     var items: [any ExistentialHook]
-    func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+    func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
         for index in items.indices {
             visitor.visitDynamically(with: items[index], at: \Self.items[index])
         }

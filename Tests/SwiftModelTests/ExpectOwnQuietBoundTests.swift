@@ -37,7 +37,7 @@ struct ExpectOwnQuietBoundTests {
         let neighbourStarted = LockIsolated(false)
         let neighbourEnded = LockIsolated(false)
         let neighbour = Task {
-            await withModelTesting(.off) {
+            await withModelTesting(exhaustivity: .off) {
                 let busy = BusyNeighbourModel().withAnchor()
                 busy.run(until: stop)
                 neighbourStarted.setValue(true)

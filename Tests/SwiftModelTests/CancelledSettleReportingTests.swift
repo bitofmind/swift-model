@@ -136,7 +136,7 @@ struct DriveRunawaySettleTests {
     @Test func feedbackLoopFailsSettleOnFireEvidence() async {
         guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
         await TestAccessOverrides.$settleRunawayFireBound.withValue(200) {
-            await withModelTesting(.off) {
+            await withModelTesting(exhaustivity: .off) {
                 let model = RunawayFeedbackModel().withAnchor()
                 await withKnownIssue {
                     model.count = 1   // ignite the feedback loop

@@ -24,8 +24,9 @@ public extension ModelNode {
     /// with `oldValue == newValue`. When `initial` is `false`, the first call happens on the
     /// first real change, and `oldValue` reflects the value at activation time.
     ///
-    /// Pass `cancelPrevious: true` to cancel any still-running `perform` when a new change
-    /// arrives — analogous to `task(id:)` semantics where only the latest work survives.
+    /// By default a change that arrives while `perform` is running waits for it to finish, so
+    /// every distinct value is handled in order. Pass `cancelPrevious: true` to cancel the
+    /// running `perform` instead, as `task(id:)` does, so only the latest work survives.
     ///
     /// - Parameters:
     ///   - id: The value to observe.
@@ -111,6 +112,8 @@ public extension ModelNode {
     /// ```
     ///
     /// For a single value with old/new comparison, use `node.onChange(of: value) { old, new in ... }`.
+    /// This form passes only the new values: passing the old ones too would mean wrapping a
+    /// closure over a parameter pack, which the Swift compiler cannot yet build.
     ///
     /// - Parameters:
     ///   - of: A closure returning a tuple of all observed values.

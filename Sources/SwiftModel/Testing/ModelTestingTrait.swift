@@ -117,9 +117,9 @@ public func expect(
 /// settle) from what you're about to assert, so the next `expect` doesn't see
 /// state changes that belong to the previous chapter as "unasserted modifications".
 ///
-/// Contrast with `expect`, which resolves as soon as its predicate is true plus
-/// any spawned task bodies have started — it does *not* wait for the world to
-/// become quiet, and it does *not* reset the exhaustivity baseline. Use `expect`
+/// Contrast with `expect`, which is purely reactive: it resolves the moment its
+/// predicate is true, without waiting for spawned tasks to start or for the model
+/// to become quiet, and it does *not* reset the exhaustivity baseline. Use `expect`
 /// for assertions; reach for `settle` when you need a clean tracking slate.
 ///
 /// Use `settle()` without predicates after anchoring to skip past activation side effects:
@@ -301,7 +301,7 @@ public func require<T>(
 ///
 /// Use relative modifiers to adjust the current exhaustivity without replacing it:
 /// ```swift
-/// @Suite(.modelTesting(.removing(.events)))
+/// @Suite(.modelTesting(exhaustivity: .removing(.events)))
 /// struct MyTests {
 ///     @Test func example() async {
 ///         // Add events back temporarily for this block:
@@ -480,10 +480,10 @@ public func withModelTesting(
 /// calls compose rather than reset:
 ///
 /// ```swift
-/// @Suite(.modelTesting(.removing(.events)))
+/// @Suite(.modelTesting(exhaustivity: .removing(.events)))
 /// struct MyTests {
 ///     @Test func example() async {
-///         await withModelTesting(.removing(.tasks)) {
+///         await withModelTesting(exhaustivity: .removing(.tasks)) {
 ///             // exhaustivity = .full − .events − .tasks
 ///             let model = MyModel().withAnchor()
 ///             await expect { model.state == .ready }
@@ -502,6 +502,7 @@ public func withModelTesting(
 ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
 ///     test. Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model.
+@available(*, deprecated, renamed: "withModelTesting(exhaustivity:dependencies:excluding:including:diagnostics:fileID:filePath:line:column:_:)", message: "Pass the exhaustivity with its label: withModelTesting(exhaustivity: .off) { … }")
 public func withModelTesting(
     _ modifier: Exhaustivity,
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
@@ -640,8 +641,8 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         performing function: @Sendable () async throws -> Void
     ) async throws {
         // Compose with any enclosing scope's exhaustivity so nested traits stack correctly:
-        // @Suite(.modelTesting(.removing(.events)))  → .full − .events
-        // @Test(.modelTesting(.removing(.tasks))) → (.full − .events) − .tasks
+        // @Suite(.modelTesting(exhaustivity: .removing(.events)))  → .full − .events
+        // @Test(.modelTesting(exhaustivity: .removing(.tasks))) → (.full − .events) − .tasks
         let parentExhaustivity = _ModelTestingLocals.scope?.exhaustivity ?? .full
         let resolvedExhaustivity = modifier.apply(to: parentExhaustivity)
         // Test-side `excluding:` / `including:` stack the same way: this trait's layer goes on
@@ -1093,9 +1094,9 @@ extension Trait where Self == ModelTestingTrait {
     /// first argument to compose with the enclosing scope's exhaustivity:
     ///
     /// ```swift
-    /// @Suite(.modelTesting(.removing(.events)))   // → .full − .events
+    /// @Suite(.modelTesting(exhaustivity: .removing(.events)))   // → .full − .events
     /// struct MyTests {
-    ///     @Test(.modelTesting(.removing(.tasks))) // → (.full − .events) − .tasks
+    ///     @Test(.modelTesting(exhaustivity: .removing(.tasks))) // → (.full − .events) − .tasks
     ///     func example() async { }
     /// }
     /// ```
@@ -1110,6 +1111,7 @@ extension Trait where Self == ModelTestingTrait {
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
     ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
     ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
+    @available(*, deprecated, renamed: "modelTesting(exhaustivity:dependencies:excluding:including:diagnostics:)", message: "Pass the exhaustivity with its label: .modelTesting(exhaustivity: .off)")
     public static func modelTesting(
         _ modifier: Exhaustivity,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },

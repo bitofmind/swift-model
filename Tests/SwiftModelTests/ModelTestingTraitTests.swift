@@ -165,7 +165,7 @@ struct ModelTestingTraitTests {
 
     // Modifier shorthand: .removing(.events) at test level applies relative to suite's .full.
     // Suite has .full, so this test gets .full − .events.
-    @Test(.modelTesting(.removing(.events)))
+    @Test(.modelTesting(exhaustivity: .removing(.events)))
     func exhaustivityModifierRemovingEvents() async {
         let model = TraitCounter().withAnchor()
         model.increment()
@@ -258,9 +258,9 @@ struct ModelTestingTraitTests {
 
 // Nested-suite scope-composition tests:
 //
-// @Suite(.modelTesting(.removing(.events))) applies .full − .events as the suite baseline.
+// @Suite(.modelTesting(exhaustivity: .removing(.events))) applies .full − .events as the suite baseline.
 // Each @Test inside then applies its own modifier ON TOP of that baseline.
-@Suite(.modelTesting(.removing(.events)))
+@Suite(.modelTesting(exhaustivity: .removing(.events)))
 struct NestedModifierTests {
 
     // No inner modifier: inherits suite's .full − .events baseline.
@@ -274,7 +274,7 @@ struct NestedModifierTests {
 
     // Inner .removing(.state): applies on top of baseline (.full − .events) → .full − .events − .state.
     // Neither state nor events need to be asserted.
-    @Test(.modelTesting(.removing(.state)))
+    @Test(.modelTesting(exhaustivity: .removing(.state)))
     func composesRemoveState() async {
         let model = TraitCounter().withAnchor()
         model.increment()
@@ -283,7 +283,7 @@ struct NestedModifierTests {
 
     // Inner .adding(.events): applies on top of baseline (.full − .events) → .full.
     // Events are added BACK, so they must be consumed.
-    @Test(.modelTesting(.adding(.events)))
+    @Test(.modelTesting(exhaustivity: .adding(.events)))
     func composesAddEventsBack() async {
         let model = TraitCounter().withAnchor()
         model.increment()

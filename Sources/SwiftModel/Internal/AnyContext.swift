@@ -2028,7 +2028,7 @@ class AnyContext: @unchecked Sendable {
                 if let cacheKey {
                     if let context = rootParent.dependencyContext(for: ObjectIdentifier(D.self)) as? Context<D> {
                         model.withContextAdded(context: context)
-                        model.modelContext = ModelContext(context: context)
+                        model.modelContext = _ModelContext(context: context)
                     } else {
                         model = model.initialDependencyCopy // make sure to do unique copy of default value (liveValue etc).
                         rootParent.setupModelDependency(&model, cacheKey: nil, postSetups: &postSetups)
@@ -2071,7 +2071,7 @@ class AnyContext: @unchecked Sendable {
                     // previous dep context was destructed — the destructed entry must be replaced.
                     setDependencyContext(child, for: ObjectIdentifier(D.self))
                     model.withContextAdded(context: child)
-                    model.modelContext = ModelContext(context: child)
+                    model.modelContext = _ModelContext(context: child)
                     if !single {
                         postSetups.append {
                             _ = child.onActivate()
@@ -2093,7 +2093,7 @@ class AnyContext: @unchecked Sendable {
                 let depTypeID = ObjectIdentifier(D.self)
                 if let context = nearestDependencyContext(for: depTypeID) as? Context<D> {
                     model.withContextAdded(context: context)
-                    model.modelContext = ModelContext(context: context)
+                    model.modelContext = _ModelContext(context: context)
                 } else {
                     // Atomically claim this Reference or fork a genesis-state copy if another
                     // Context is already using it (concurrent test sharing a static `let testValue`).
@@ -2132,7 +2132,7 @@ class AnyContext: @unchecked Sendable {
                     // by the hierarchy lock we hold.
                     rootParent.setDependencyContext(child, for: depTypeID)
                     model.withContextAdded(context: child)
-                    model.modelContext = ModelContext(context: child)
+                    model.modelContext = _ModelContext(context: child)
                     rootParent.setCachedDependencyValue(model, for: cacheKey)
                     postSetups.append {
                         _ = child.onActivate()
@@ -2172,7 +2172,7 @@ class AnyContext: @unchecked Sendable {
                         }
                     }
                     model.withContextAdded(context: existing)
-                    model.modelContext = ModelContext(context: existing)
+                    model.modelContext = _ModelContext(context: existing)
                     if addDependencyContextIfAbsent(existing, for: depTypeID) {
                         if single {
                             holdInjectedDependency(existing, overrides: layerOverrides)
@@ -2194,7 +2194,7 @@ class AnyContext: @unchecked Sendable {
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     setDependencyContext(child, for: depTypeID)
                     model.withContextAdded(context: child)
-                    model.modelContext = ModelContext(context: child)
+                    model.modelContext = _ModelContext(context: child)
                     // No _linkedReference needed: all pre-anchor copies already hold child.reference
                     // (the single shared Reference). After setContext, ref._context = child.
                     rootParent.setCachedDependencyValue(child, for: pendingKey)

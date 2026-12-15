@@ -56,7 +56,7 @@ struct ExecutorDrainSettleTests {
         guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
         await underCPULoad {
             for _ in 0..<60 {
-                await withModelTesting(.off) {
+                await withModelTesting(exhaustivity: .off) {
                     let parent = DrainParent().withAnchor()
                     parent.items = (0..<4).map { DrainItem(id: $0) }
                     await settle()

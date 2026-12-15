@@ -2400,12 +2400,12 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
 // MARK: - LocalPrivatePathsCollector
 
-/// A `ModelVisitor` that collects the LOCAL (non-root-relative) key paths of all
+/// A `_ModelVisitor` that collects the LOCAL (non-root-relative) key paths of all
 /// `private`/`fileprivate` properties declared on a single `@Model` type.
 ///
 /// Plain-value private properties are recorded in `privatePaths`; model-typed and
 /// container-typed properties are skipped (their child hierarchies are still tracked).
-private struct LocalPrivatePathsCollector<State: Model>: ModelVisitor {
+private struct LocalPrivatePathsCollector<State: Model>: _ModelVisitor {
     var privatePaths: Set<AnyKeyPath> = []
     var excludedPaths: Set<AnyKeyPath> = []
 

@@ -545,7 +545,7 @@ internal final class ViewAccess: ModelAccess, ObservableObject, @unchecked Senda
         suppressObjectWillChange: Bool = false
     ) {
         // Resolve the context BEFORE taking `lock`. Context resolution takes other
-        // locks (the Reference lock today; the materializing `ModelContext.context`
+        // locks (the Reference lock today; the materializing `_ModelContext.context`
         // fallback even runs user `onActivate()` synchronously) — none of that may
         // run while `ViewAccess.lock` is held: user code that writes an observed
         // property re-enters this non-recursive lock on the same thread via the

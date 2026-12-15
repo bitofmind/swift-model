@@ -15,7 +15,7 @@ struct RunawayTaskTests {
     @Test func busyLoopFailsSettleNamingTheTask() async {
         guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
         await TestAccessOverrides.$settleRunawayFireBound.withValue(200) {
-            await withModelTesting(.off) {
+            await withModelTesting(exhaustivity: .off) {
                 let model = BusyLoopModel().withAnchor()
                 await withKnownIssue {
                     await guarded { await settle() }
@@ -32,7 +32,7 @@ struct RunawayTaskTests {
     @Test func busyLoopFailsUnmetExpectNamingTheTask() async {
         guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
         await TestAccessOverrides.$settleRunawayFireBound.withValue(200) {
-            await withModelTesting(.off) {
+            await withModelTesting(exhaustivity: .off) {
                 let model = BusyLoopModel().withAnchor()
                 await withKnownIssue {
                     await guarded { await expect(model.value == 1) }
@@ -49,7 +49,7 @@ struct RunawayTaskTests {
     /// A long but finite loop stays far below the default bound and settles normally.
     @Test func finiteLoopSettles() async {
         guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) else { return }
-        await withModelTesting(.off) {
+        await withModelTesting(exhaustivity: .off) {
             let model = FiniteLoopModel().withAnchor()
             await settle()
             #expect(model.passes == 2_000)

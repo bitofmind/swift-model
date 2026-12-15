@@ -1,7 +1,7 @@
 import Foundation
 import Dependencies
 
-extension ModelContext {
+extension _ModelContext {
     /// Returns the backing Reference unless this is a live/internal-access copy (isLive == true).
     var reference: Context<M>.Reference? {
         _source._isLive ? nil : _source.reference
@@ -145,7 +145,7 @@ extension Model {
     }
 }
 
-extension ModelContext {
+extension _ModelContext {
     /// Fires `activeAccess.willAccess` for the given path (AccessCollector / ViewAccess / TestAccess).
     /// ObservationRegistrar calls for _State paths are handled by `trackedRead` (in Context),
     /// and for synthetic paths (storage/preference/parents) by `willAccessSyntheticPath` (in Context).
@@ -193,7 +193,7 @@ extension ModelContext {
 
 }
 
-extension ModelContext {
+extension _ModelContext {
     func transaction<Value, T>(with model: M, at path: WritableKeyPath<M, Value>&Sendable, statePath: WritableKeyPath<M._ModelState, Value>&Sendable, modify: (inout Value) throws -> T, isSame: ((Value, Value) -> Bool)?) rethrows -> T {
         guard let context = modifyContext else {
             if let reference, reference.lifetime == .initial {
