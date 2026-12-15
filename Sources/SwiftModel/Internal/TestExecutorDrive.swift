@@ -276,6 +276,13 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
     private(set) var enqueuesWhileBusy = 0
     /// Closures that fire (at most once each) when `outstanding` hits 0.
     private var idleWaiters: [(id: UInt64, fire: @Sendable () -> Void)] = []
+    /// Jobs enqueued on this executor itself (model work, not routed global jobs) that
+    /// have not finished, and how many have finished in total.
+    private var ownOutstanding = 0
+    private var ownCompleted: UInt64 = 0
+    /// Low-priority routed jobs held back until this executor's own work is idle. Each
+    /// records `ownCompleted` when it was held, for the progress bound below.
+    private var heldLowPriority: [(heldAt: UInt64, dispatch: @Sendable () -> Void)] = []
     private var nextWaiterId: UInt64 = 0
     /// Set once the test (or `withModelTesting` scope) that owns this executor has ended.
     /// Work it leaves behind (a task that outlives its test, such as a loop in a model
@@ -403,6 +410,7 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
         lock.withLock {
             if outstanding > 0 { enqueuesWhileBusy += 1 }
             outstanding += 1
+            if !routed { ownOutstanding += 1 }
             _lastEnqueueNs = _drainMonotonicNs()
         }
         // Decided once per job, so a job enqueued before `retire()` and completed after
@@ -423,14 +431,21 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
                 unowned.runSynchronously(on: runOn ?? self.asUnownedTaskExecutor())
             }
             _ = _DrainTestExecutor.setRunningOnThisThread(previous)
-            let toFire: [@Sendable () -> Void] = self.lock.withLock {
+            let (toFire, released): ([@Sendable () -> Void], [@Sendable () -> Void]) = self.lock.withLock {
                 self.outstanding -= 1
                 self._lastCompletionNs = _drainMonotonicNs()
-                guard self.outstanding == 0 else { return [] }
+                var released: [@Sendable () -> Void] = []
+                if !routed {
+                    self.ownOutstanding -= 1
+                    self.ownCompleted &+= 1
+                    released = self.releaseHeldLowPriority()
+                }
+                guard self.outstanding == 0 else { return ([], released) }
                 let fns = self.idleWaiters.map(\.fire)
                 self.idleWaiters.removeAll()
-                return fns
+                return (fns, released)
             }
+            for dispatch in released { dispatch() }
             if countsGlobally {
                 Self._globalOutstanding.wrappingSubtract(1, ordering: .relaxed)
                 Self._globalLastActivityNs.store(_drainMonotonicNs(), ordering: .relaxed)
@@ -442,10 +457,51 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
             // executor it runs at its own priority (the background-call pump is
             // `.userInitiated`), on a queue that is neither above the cooperative pool nor
             // starved by it (see `_routedDrainQueue`).
-            _routedDrainQueue.async(qos: _dispatchQoS(for: unowned.priority), flags: .enforceQoS, execute: run)
+            let qos = _dispatchQoS(for: unowned.priority)
+            let dispatch: @Sendable () -> Void = { _routedDrainQueue.async(qos: qos, flags: .enforceQoS, execute: run) }
+            // A low-priority job waits for this test's own work first (see
+            // `releaseHeldLowPriority`).
+            let held = unowned.priority.rawValue < TaskPriority.medium.rawValue && lock.withLock {
+                guard ownOutstanding > 0 else { return false }
+                heldLowPriority.append((ownCompleted, dispatch))
+                return true
+            }
+            if !held { dispatch() }
         } else {
             _sharedDrainQueue.async(execute: run)
         }
+    }
+
+    /// How many of this executor's own jobs may finish while a low-priority routed job is
+    /// held before it runs anyway.
+    static let lowPriorityHoldLimit: UInt64 = 512
+
+    /// Releases held low-priority routed jobs once this executor's own work is idle, or once
+    /// `lowPriorityHoldLimit` of its jobs have finished since a job was held. Call with
+    /// `lock` held; run the returned closures after releasing it.
+    ///
+    /// A low-priority routed job is held because it runs *after* this test's own work on the
+    /// global executor: the pool runs higher-priority work first. `Task.megaYield`, which
+    /// `TestClock.advance` and `ImmediateClock` use between steps, relies on that. It yields
+    /// through `.background` detached tasks so that a sleeper the clock just woke can run and
+    /// sleep again before the clock looks for the next one. Run at default QoS (the floor in
+    /// `_dispatchQoS`) those yields could finish first, and `advance` then skipped the
+    /// timer's remaining ticks. Holding them until this test's work is idle makes the order
+    /// deterministic instead of a matter of thread scheduling. The limit counts progress, not
+    /// time: a busy loop of this test's own jobs can delay a held job, never starve it.
+    private func releaseHeldLowPriority() -> [@Sendable () -> Void] {
+        guard !heldLowPriority.isEmpty else { return [] }
+        if ownOutstanding == 0 {
+            defer { heldLowPriority.removeAll() }
+            return heldLowPriority.map(\.dispatch)
+        }
+        var released: [@Sendable () -> Void] = []
+        heldLowPriority.removeAll { entry in
+            guard ownCompleted &- entry.heldAt >= Self.lowPriorityHoldLimit else { return false }
+            released.append(entry.dispatch)
+            return true
+        }
+        return released
     }
 
     /// The drain executor whose job is running on the current thread, if any.
