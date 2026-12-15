@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **`node.setPreference(\.key, value)`** writes this node's contribution to a preference, next to the existing `node.removePreference(\.key)`. An overload takes a `PreferenceStorage` value directly.
+
+### Deprecated
+
+- **Assigning through `node.preference`** (`node.preference.badgeCount = 3`). Reading `node.preference.badgeCount` returns the aggregate over the node's subtree, but assigning set only this node's contribution, so `node.preference.badgeCount += 1` silently stored the aggregate plus one as this node's share. Write with `node.setPreference(\.badgeCount, 3)` instead. Reading is unchanged.
+
 ---
 
 ## [1.10.1] — Low-priority test work no longer starves

@@ -110,8 +110,8 @@ check("EnvironmentStorage<Double> inherited default", root.child.node.environmen
 root.node.environment.smokeEnvironmentDouble = 8.75
 check("EnvironmentStorage<Double> inherited write", root.child.node.environment.smokeEnvironmentDouble, 8.75)
 
-root.node.preference.smokeSum = 5
-root.child.node.preference.smokeSum = 6
+root.node.setPreference(\.smokeSum, 5)
+root.child.node.setPreference(\.smokeSum, 6)
 check("PreferenceStorage<UInt64> aggregate", root.node.preference.smokeSum, 11)
 
 check("[Row] with UInt64 ids", root.rows.map(\.id), [10, 20])

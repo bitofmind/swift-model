@@ -80,7 +80,7 @@ extension PreferenceKeys {
     func setShown(_ value: Int) { node.environment.exclShown = value }
     func bumpCounter() { node.local.exclCounter += 1 }
     func bumpPlain() { node.local.exclPlain += 1 }
-    func contribute(_ value: Int) { node.preference.exclTotal = value }
+    func contribute(_ value: Int) { node.setPreference(\.exclTotal, value) }
 }
 
 @Model struct ExclServiceModel {
@@ -604,7 +604,7 @@ struct ModelExcludedUndoTests {
     }
 
     func setEnvironment(_ value: Int) { node.environment.exclQuiet = value }
-    func setContribution(_ value: Int) { node.preference.exclQuietTotal = value }
+    func setContribution(_ value: Int) { node.setPreference(\.exclQuietTotal, value) }
     func setLoud(_ value: Int) { node.environment.exclShown = value }
 }
 

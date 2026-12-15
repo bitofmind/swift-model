@@ -164,13 +164,39 @@ public extension ModelNode {
     /// }
     ///
     /// // Each child sets its contribution:
-    /// childNode.preference.totalCount = 3
+    /// childNode.setPreference(\.totalCount, 3)
     ///
     /// // The parent reads the sum of all contributions:
     /// let total = parentNode.preference.totalCount  // 3 + contributions from other descendants
     /// ```
     var preference: PreferenceValues {
         PreferenceValues(context: _context, access: _$modelContext.activeAccess)
+    }
+
+    /// Sets this node's contribution for a preference key.
+    ///
+    /// Ancestors that read the key through `node.preference` see the aggregate of their
+    /// subtree's contributions, this one included. Reading `node.preference` on this node
+    /// returns that aggregate too, not the value written here.
+    ///
+    /// ```swift
+    /// node.setPreference(\.badgeCount, 3)
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - key: A key path on `PreferenceKeys` identifying the preference.
+    ///   - value: This node's contribution.
+    func setPreference<V>(_ key: KeyPath<PreferenceKeys, PreferenceStorage<V>>, _ value: V) {
+        setPreference(PreferenceKeys()[keyPath: key], value)
+    }
+
+    /// Sets this node's contribution for a preference storage descriptor.
+    ///
+    /// Same as the key-path form of `setPreference`, for a
+    /// `PreferenceStorage` value that isn't declared on `PreferenceKeys`.
+    func setPreference<V>(_ storage: PreferenceStorage<V>, _ value: V) {
+        guard let context = _context else { return }
+        usingActiveAccess(_$modelContext.activeAccess) { context[preference: storage] = value }
     }
 
     /// Removes this node's contribution for a preference key.

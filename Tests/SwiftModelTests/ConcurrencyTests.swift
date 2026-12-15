@@ -235,8 +235,8 @@ struct ConcurrencyTests {
             // Writer sets contributions on both parent and child.
             group.addTask {
                 for i in 0..<iterations {
-                    root.node.preference.concurrentSum = i
-                    root.child.node.preference.concurrentSum = i + 1
+                    root.node.setPreference(\.concurrentSum, i)
+                    root.child.node.setPreference(\.concurrentSum, i + 1)
                 }
             }
             // Reader aggregates from the root (walks self + descendants).
