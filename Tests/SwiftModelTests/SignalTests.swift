@@ -213,7 +213,7 @@ struct SignalTests {
 
 @Model private struct Cancelling {
     let calls: TestProbe
-    let registration = LockIsolated<(any Cancellable)?>(nil)
+    let registration = LockIsolated<(any ModelCancellable)?>(nil)
 
     func onActivate() {
         let calls = calls

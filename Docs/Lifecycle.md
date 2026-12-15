@@ -132,7 +132,7 @@ func catalogChanged() { revision += 1 }
 
 ### Cancellation
 
-Every task is cancelled automatically when the model deactivates. For earlier or grouped cancellation, `task` and `forEach` return a `Cancellable`:
+Every task is cancelled automatically when the model deactivates. For earlier or grouped cancellation, `task` and `forEach` return a `ModelCancellable`:
 
 ```swift
 let task = node.task { … }
@@ -187,7 +187,7 @@ func leave() async {
 }
 ```
 
-The `cause` tells a handler whether its model is still live (`.requested`: use `node` as usual) or already gone (`.removed`: it can still read through `node`, but can't start anything; see below). Runs of one handler never overlap: a new request waits for the running one, or with `cancelPrevious: true` cancels it first. `once: true` runs a handler at most once in total, on the first request or on removal. Cancelling the returned `Cancellable` unregisters the handler. Cancelling the task that called `signal` cancels the runs that call started, so a deadline around a signal reaches the handlers.
+The `cause` tells a handler whether its model is still live (`.requested`: use `node` as usual) or already gone (`.removed`: it can still read through `node`, but can't start anything; see below). Runs of one handler never overlap: a new request waits for the running one, or with `cancelPrevious: true` cancels it first. `once: true` runs a handler at most once in total, on the first request or on removal. Cancelling the returned `ModelCancellable` unregisters the handler. Cancelling the task that called `signal` cancels the runs that call started, so a deadline around a signal reaches the handlers.
 
 ### Reading a model after it is removed
 

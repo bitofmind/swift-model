@@ -9,7 +9,7 @@ import ConcurrencyExtras
 /// the model may be removed while it runs, or already be gone for the final `.removed`
 /// call: a plain task in production, `ModelAccess.signalWorkStore` under test. Runs of
 /// one handler are chained through `tail`, so they never overlap.
-final class SignalHandler: Cancellable, InternalCancellable, @unchecked Sendable {
+final class SignalHandler: ModelCancellable, InternalCancellable, @unchecked Sendable {
     enum Match { case any, key(CancellableKey), removalOnly }
 
     let id: Int

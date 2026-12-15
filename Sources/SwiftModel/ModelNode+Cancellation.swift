@@ -4,7 +4,7 @@ public extension ModelNode {
     ///  Register `perform` closure to be called when cancelled.
     /// - Returns: A cancellable to optionally allow cancelling before deactivation.
     @discardableResult
-    func onCancel(perform: @Sendable @escaping () -> Void) -> Cancellable {
+    func onCancel(perform: @Sendable @escaping () -> Void) -> ModelCancellable {
         guard let context = enforcedContext() else { return EmptyCancellable() }
 
         // Teardown runs `perform` after the model is removed; a write it makes to the
@@ -49,7 +49,7 @@ public extension ModelNode {
     /// ```
     ///
     /// Use the keyless `cancellationContext(perform:)` variant when you don't need to cancel
-    /// from outside — it returns a `Cancellable` you hold directly.
+    /// from outside — it returns a `ModelCancellable` you hold directly.
     func cancellationContext<T>(for key: some Hashable&Sendable, perform: () throws -> T) rethrows -> T {
         guard let cancellations = enforcedContext()?.cancellations else { return try perform() }
 
@@ -81,7 +81,7 @@ public extension ModelNode {
 }
 
 public extension ModelNode {
-    /// Groups activities under an anonymous key and returns a `Cancellable` that cancels all of them.
+    /// Groups activities under an anonymous key and returns a `ModelCancellable` that cancels all of them.
     ///
     /// Use this when you want to hold the cancellation handle directly rather than using a named key.
     /// A common pattern is to combine it with `cancelPrevious()` to ensure only one group of tasks
@@ -98,7 +98,7 @@ public extension ModelNode {
     ///
     /// Use `cancellationContext(for:perform:)` instead when you need to trigger cancellation from
     /// a different call site (e.g. a "Cancel" button).
-    func cancellationContext(perform: () throws -> Void) rethrows -> Cancellable {
+    func cancellationContext(perform: () throws -> Void) rethrows -> ModelCancellable {
         guard let cancellations = enforcedContext()?.cancellations else { return EmptyCancellable() }
 
         let key = ContextToken()   // one-shot: stays cancelled once cancelled
@@ -114,7 +114,7 @@ public extension ModelNode {
     /// Async variant of the keyless `cancellationContext(perform:)`.
     ///
     /// Identical semantics to the synchronous overload but accepts an `async` closure.
-    func cancellationContext(perform: () async throws -> Void) async rethrows -> Cancellable {
+    func cancellationContext(perform: () async throws -> Void) async rethrows -> ModelCancellable {
         guard let cancellations = enforcedContext()?.cancellations else { return EmptyCancellable() }
 
         let key = ContextToken()   // one-shot: stays cancelled once cancelled

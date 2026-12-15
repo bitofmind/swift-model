@@ -17,7 +17,7 @@ public extension ModelNode {
     /// }
     /// ```
     ///
-    /// The returned `Cancellable` lets you cancel the task before the model deactivates. If the
+    /// The returned `ModelCancellable` lets you cancel the task before the model deactivates. If the
     /// task throws and you need to handle the error, use the overload with a `catch:` parameter.
     ///
     /// - Parameters:
@@ -28,9 +28,9 @@ public extension ModelNode {
     ///   - priority: The priority of the task. Defaults to `nil` (inherits from caller).
     ///   - operation: The async work to perform.
     ///   - catch: Called if `operation` throws an error.
-    /// - Returns: A `Cancellable` to cancel the task before the model deactivates.
+    /// - Returns: A `ModelCancellable` to cancel the task before the model deactivates.
     @discardableResult
-    func task(_ name: String? = nil, function: StaticString = #function, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable () async throws -> Void, `catch`: @escaping @Sendable (Error) -> Void) -> Cancellable {
+    func task(_ name: String? = nil, function: StaticString = #function, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable () async throws -> Void, `catch`: @escaping @Sendable (Error) -> Void) -> ModelCancellable {
         guard let context = enforcedContext() else { return EmptyCancellable() }
 
         let fileAndLine = FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column)
@@ -60,9 +60,9 @@ public extension ModelNode {
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task. Defaults to `nil` (inherits from caller).
     ///   - operation: The async work to perform.
-    /// - Returns: A `Cancellable` to cancel the task before the model deactivates.
+    /// - Returns: A `ModelCancellable` to cancel the task before the model deactivates.
     @discardableResult
-    func task(_ name: String? = nil, function: StaticString = #function, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable () async -> Void) -> Cancellable {
+    func task(_ name: String? = nil, function: StaticString = #function, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable () async -> Void) -> ModelCancellable {
         task(name, function: function, isDetached: isDetached, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column, operation: operation, catch: { _ in })
     }
 
@@ -103,7 +103,7 @@ public extension ModelNode {
     ///   - priority: The priority of the task.
     ///   - operation: The async work to perform. Receives the emission-time value of `id`.
     ///   - catch: Called if `operation` throws an error.
-    /// - Returns: A `Cancellable` to stop the reactive task before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop the reactive task before the model deactivates.
     @discardableResult
     func task<Value: Equatable & Sendable>(
         id: @Sendable @autoclosure @escaping () -> Value,
@@ -120,7 +120,7 @@ public extension ModelNode {
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable (Value) async throws -> Void,
         `catch` onError: @escaping @Sendable (Error) -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         forEach(
             Observed(initial: initial, removeDuplicates: removeDuplicates, coalesceUpdates: coalesceUpdates) { id() },
             name: name,
@@ -150,7 +150,7 @@ public extension ModelNode {
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
     ///   - operation: The non-throwing async work to perform. Receives the emission-time value of `id`.
-    /// - Returns: A `Cancellable` to stop the reactive task before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop the reactive task before the model deactivates.
     @discardableResult
     func task<Value: Equatable & Sendable>(
         id: @Sendable @autoclosure @escaping () -> Value,
@@ -166,7 +166,7 @@ public extension ModelNode {
         line: UInt = #line,
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable (Value) async -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         forEach(
             Observed(initial: initial, removeDuplicates: removeDuplicates, coalesceUpdates: coalesceUpdates) { id() },
             name: name,
@@ -211,7 +211,7 @@ public extension ModelNode {
     ///   - priority: The priority of the task.
     ///   - operation: The async work. Receives the emission-time values as a tuple.
     ///   - catch: Called if `operation` throws.
-    /// - Returns: A `Cancellable` to stop the reactive task before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop the reactive task before the model deactivates.
     @discardableResult
     func task<each Value: Equatable & Sendable>(
         id: @Sendable @escaping () -> (repeat each Value),
@@ -228,7 +228,7 @@ public extension ModelNode {
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable ((repeat each Value)) async throws -> Void,
         `catch` onError: @escaping @Sendable (Error) -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         // Pass `operation` directly — no lambda wrapper. Wrapping would require calling a
         // pack-typed closure from inside a non-pack closure body, which triggers a Swift
         // SILGen crash (emitPackExpansionIntoPack). Passing by reference to forEach is safe:
@@ -262,7 +262,7 @@ public extension ModelNode {
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
     ///   - operation: The non-throwing async work. Receives the emission-time values as a tuple.
-    /// - Returns: A `Cancellable` to stop the reactive task before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop the reactive task before the model deactivates.
     @discardableResult
     func task<each Value: Equatable & Sendable>(
         id: @Sendable @escaping () -> (repeat each Value),
@@ -278,7 +278,7 @@ public extension ModelNode {
         line: UInt = #line,
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture operation: @escaping @Sendable ((repeat each Value)) async -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         // Coerce to throwing so we can pass directly to forEach without a lambda.
         let op: @Sendable ((repeat each Value)) async throws -> Void = operation
         return forEach(
