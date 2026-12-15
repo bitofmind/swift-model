@@ -961,7 +961,7 @@ struct DebugTests {
             model.node.debug(.init(changes: nil, name: "Model", printer: output)) {
                 model.node.preference.debugPreferenceScore
             }
-            model.node.preference.debugPreferenceScore = 3
+            model.node.setPreference(\.debugPreferenceScore, 3)
         } result: {
             """
             Model triggered update:
@@ -1017,7 +1017,7 @@ struct DebugTests {
                 kinds: .preferences,
                 debug: .init(changes: nil, name: "Observer", printer: output)
             )
-            model.node.preference.debugPreferenceScore = 3
+            model.node.setPreference(\.debugPreferenceScore, 3)
             withExtendedLifetime(stream) {}
         } result: {
             """
@@ -1235,7 +1235,7 @@ struct DebugTests {
             usingActiveAccess(access) {
                 _ = stamped.node.preference.debugPreferenceScore
             }
-            model.node.preference.debugPreferenceScore = 9
+            model.node.setPreference(\.debugPreferenceScore, 9)
         } result: {
             """
             View ← DebugContextModel.preference.debugPreferenceScore: 0 → 9
@@ -1257,7 +1257,7 @@ struct DebugTests {
             usingActiveAccess(access) {
                 _ = stamped.node.preference.debugPreferenceScore
             }
-            model.node.preference.debugPreferenceScore = 5
+            model.node.setPreference(\.debugPreferenceScore, 5)
         } result: {
             """
             View ← DebugContextModel.preference.debugPreferenceScore

@@ -5,7 +5,7 @@ import Dependencies
 /// A typed key + default value + reduce function for bottom-up aggregated preference storage.
 ///
 /// Preferences flow **upward**: each node writes its own contribution via
-/// `node.preference.myKey = value`, and any ancestor reads the aggregate of all contributions
+/// `node.setPreference(\.myKey, value)`, and any ancestor reads the aggregate of all contributions
 /// in its subtree via `node.preference.myKey`.
 ///
 /// ## Declaring a preference key
@@ -28,7 +28,7 @@ import Dependencies
 ///
 /// ```swift
 /// // Child writes its own contribution:
-/// node.preference.totalCount = 5
+/// node.setPreference(\.totalCount, 5)
 ///
 /// // Any ancestor reads the aggregate of the whole subtree:
 /// let total = node.preference.totalCount  // sum of self + all descendants
@@ -205,7 +205,7 @@ extension PreferenceStorage where Value: Equatable {
 /// Access values via `node.preference`:
 ///
 /// ```swift
-/// node.preference.totalCount = 3          // write this node's contribution
+/// node.setPreference(\.totalCount, 3)     // write this node's contribution
 /// let total = node.preference.totalCount  // read aggregate of self + descendants
 /// ```
 public struct PreferenceKeys: Sendable {
@@ -220,11 +220,12 @@ public struct PreferenceKeys: Sendable {
 /// Properties declared on `PreferenceKeys` are directly accessible as dynamic members.
 ///
 /// Reading a preference aggregates contributions from the current node **and all descendants**.
-/// Writing stores this node's own contribution, which is then included in any ancestor's read.
+/// Write this node's own contribution with `node.setPreference(_:_:)`; it is then included in
+/// any ancestor's read. (Assigning through `node.preference` is deprecated.)
 ///
 /// ```swift
-/// // Inside a model implementation (via node.preference):
-/// node.preference.totalCount = 3           // write this node's contribution
+/// // Inside a model implementation:
+/// node.setPreference(\.totalCount, 3)      // write this node's contribution
 /// let total = node.preference.totalCount   // aggregate: self + all descendants
 /// ```
 @dynamicMemberLookup
@@ -238,22 +239,31 @@ public struct PreferenceValues: Sendable {
         self.access = access
     }
 
-    /// Reads the aggregated preference value (self + all descendants) or writes this node's contribution.
+    /// Reads the aggregated preference value (self + all descendants).
+    ///
+    /// Assigning writes this node's contribution, but is deprecated: use `node.setPreference(_:_:)`.
     public subscript<V>(storage: PreferenceStorage<V>) -> V {
         get {
             guard let context else { return storage.defaultValue }
             return context.preferenceValue(for: storage)
         }
+        @available(*, deprecated, message: "Write a contribution with node.setPreference(\\.key, value). Reading node.preference returns the subtree's aggregate, so writing through it is easy to misread.")
         nonmutating set {
             guard let context else { return }
             usingActiveAccess(access) { context[preference: storage] = newValue }
         }
     }
 
-    /// Reads or writes a preference value using a key path on `PreferenceKeys`.
+    /// Reads the aggregated preference value for a key path on `PreferenceKeys`.
+    ///
+    /// Assigning writes this node's contribution, but is deprecated: use `node.setPreference(_:_:)`.
     public subscript<V>(dynamicMember path: KeyPath<PreferenceKeys, PreferenceStorage<V>>) -> V {
         get { self[PreferenceKeys()[keyPath: path]] }
-        nonmutating set { self[PreferenceKeys()[keyPath: path]] = newValue }
+        @available(*, deprecated, message: "Write a contribution with node.setPreference(\\.key, value). Reading node.preference returns the subtree's aggregate, so writing through it is easy to misread.")
+        nonmutating set {
+            guard let context else { return }
+            usingActiveAccess(access) { context[preference: PreferenceKeys()[keyPath: path]] = newValue }
+        }
     }
 }
 
