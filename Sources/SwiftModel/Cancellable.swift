@@ -1,7 +1,11 @@
 import Foundation
 
-/// A protocol indicating that an activity or action supports cancellation.
-public protocol Cancellable: Sendable {
+/// A handle to an activity or action that supports cancellation.
+///
+/// `node.task`, `forEach`, `onChange` and the other helpers that start work return one.
+/// It was named `Cancellable` before 1.11, which clashed with Combine's `Cancellable`
+/// in files that import both.
+public protocol ModelCancellable: Sendable {
     /// Cancel the activity.
     func cancel()
 
@@ -15,7 +19,7 @@ public protocol Cancellable: Sendable {
     func cancel(for key: some Hashable&Sendable, cancelInFlight: Bool) -> Self
 }
 
-public extension Cancellable {
+public extension ModelCancellable {
     /// Cancel the activity of a model when  when `model.cancelAll(for: key)` is called for the  provided `key`
     ///
     ///     model.task { ... }.cancel(for: myKey)
@@ -67,3 +71,7 @@ public extension Cancellable {
         return self
     }
 }
+
+/// The name `ModelCancellable` had before 1.11.
+@available(*, deprecated, renamed: "ModelCancellable", message: "Renamed to avoid the clash with Combine's Cancellable. The old name is removed in 2.0.")
+public typealias Cancellable = ModelCancellable

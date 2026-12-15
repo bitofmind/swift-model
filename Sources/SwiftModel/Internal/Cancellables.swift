@@ -1,14 +1,14 @@
 import Foundation
 import Dependencies
 
-struct EmptyCancellable: Cancellable {
+struct EmptyCancellable: ModelCancellable {
     func cancel() {}
 
     func cancel(for key: some Hashable & Sendable, cancelInFlight: Bool) -> EmptyCancellable { self }
 }
 
 
-final class AnyCancellable: Cancellable, InternalCancellable, @unchecked Sendable {
+final class AnyCancellable: ModelCancellable, InternalCancellable, @unchecked Sendable {
     weak var cancellations: Cancellations?
     let id: Int
     private let _onCancel: @Sendable () -> Void
@@ -38,7 +38,7 @@ final class AnyCancellable: Cancellable, InternalCancellable, @unchecked Sendabl
     @TaskLocal static var inheritedContexts: [CancellableKey] = []
 }
 
-final class TaskCancellable: Cancellable, InternalCancellable, @unchecked Sendable {
+final class TaskCancellable: ModelCancellable, InternalCancellable, @unchecked Sendable {
     let id: Int
     weak var cancellations: Cancellations?
     var task: Task<Void, Error>!

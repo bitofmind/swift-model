@@ -6,11 +6,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
-### Fixed
-
-- **`TestClock.advance` no longer skips a timer's ticks.** Since 1.10.1, `await clock.advance(by: .seconds(6))` could deliver only some of a 1-second timer's six ticks, because the clock moved on before the woken timer had slept again. The clock waits for that through `Task.megaYield`, whose background-priority yields 1.10.1 started running at default QoS, so they could finish first. Under `.modelTesting`, a low-priority task now waits until the test's own model work is idle, as it effectively did before, but by rule rather than by thread scheduling, so it holds on a loaded machine too. The Standups example's `RecordMeetingTests` failed about once in 700 runs.
-
 These deprecations prepare for 2.0, which only removes what 1.x has deprecated. Every deprecated spelling keeps working until then, and its warning offers a fix-it where Swift can.
+
+### Changed
+
+- **The API docs no longer list plumbing.** `ModelTester` (SwiftModel's own test harness, with no public initializer), `ContextStorage`, `StoragePropagation` and `ModelNode.init(_$modelContext:)` are hidden from the generated documentation. `ModelTester` becomes internal in 2.0; use `@Test(.modelTesting)` with `withAnchor()`.
+- **The docs explain when reactive helpers wait and when they restart.** By default `onChange` and `forEach` let a running closure finish before handling the next value; `task(id:)` and `cancelPrevious: true` cancel it instead. They also say why the several-value `onChange` passes only new values (a Swift compiler limit), and why `observeModifications()` is on the model rather than on `node`. `settle()`'s documentation no longer claims that `expect` waits for spawned tasks to start.
 
 ### Deprecated
 
@@ -19,11 +20,11 @@ These deprecations prepare for 2.0, which only removes what 1.x has deprecated. 
 - **`withAnchor(function:)` and `returningAnchor(function:)`**. The argument was never needed. Remove it. The plain `withAnchor()` and `returningAnchor()` no longer show it.
 - **`ContextStorage`'s public initializers**. Declare a `LocalStorage`, `EnvironmentStorage` or `PreferenceStorage` instead. `ContextStorage` and `StoragePropagation` are the machinery underneath them and become internal in 2.0.
 - **`ModelContext`, `ModelContextAccess`, `ModelContextUpdate`, `ModelVisitor` and `ContainerVisitor`** are renamed with a leading underscore (`_ModelContext` and so on). They exist only for code the `@Model` macro generates, which now uses the new names. The old names are deprecated aliases.
+- **`Cancellable` is renamed `ModelCancellable`**, in line with the library's other `Model…` types. `node.task`, `forEach`, `onChange` and the other helpers return one. The old name clashed with Combine's `Cancellable` in any file that imports both, so a stored handle had to be written `SwiftModel.Cancellable`. `Cancellable` stays as a deprecated alias with a fix-it, so existing stored properties and conformers keep compiling.
 
-### Changed
+### Fixed
 
-- **The API docs no longer list plumbing.** `ModelTester` (SwiftModel's own test harness, with no public initializer), `ContextStorage`, `StoragePropagation` and `ModelNode.init(_$modelContext:)` are hidden from the generated documentation. `ModelTester` becomes internal in 2.0; use `@Test(.modelTesting)` with `withAnchor()`.
-- **The docs explain when reactive helpers wait and when they restart.** By default `onChange` and `forEach` let a running closure finish before handling the next value; `task(id:)` and `cancelPrevious: true` cancel it instead. They also say why the several-value `onChange` passes only new values (a Swift compiler limit), and why `observeModifications()` is on the model rather than on `node`. `settle()`'s documentation no longer claims that `expect` waits for spawned tasks to start.
+- **`TestClock.advance` no longer skips a timer's ticks.** Since 1.10.1, `await clock.advance(by: .seconds(6))` could deliver only some of a 1-second timer's six ticks, because the clock moved on before the woken timer had slept again. The clock waits for that through `Task.megaYield`, whose background-priority yields 1.10.1 started running at default QoS, so they could finish first. Under `.modelTesting`, a low-priority task now waits until the test's own model work is idle, as it effectively did before, but by rule rather than by thread scheduling, so it holds on a loaded machine too. The Standups example's `RecordMeetingTests` failed about once in 700 runs.
 
 ---
 
