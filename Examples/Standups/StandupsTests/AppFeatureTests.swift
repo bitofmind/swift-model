@@ -48,10 +48,14 @@ struct AppFeatureTests {
         }
 
         let standup0 = standup
-        await expect(appFeature.standupsList.standupDetails.first?.standup == standup0)
         // The Observed fires once when StandupsList loads the data from the mock manager
-        // (standupDetails changes from [] to [standup0]). Consume that initial save.
-        await expect(saveStandup.wasCalled(with: [standup0]))
+        // (standupDetails changes from [] to [standup0]). Its debounced save runs on an
+        // ImmediateClock, so it can land before an assertion on the load alone resolves:
+        // assert both together.
+        await expect {
+            appFeature.standupsList.standupDetails.first?.standup == standup0
+            saveStandup.wasCalled(with: [standup0])
+        }
         let detail = try await require(appFeature.standupsList.standupDetails.first)
 
         appFeature.path.append(.detail(detail.id))
@@ -67,12 +71,12 @@ struct AppFeatureTests {
         await expect(edit.form.standup == editedStandup)
 
         edit.save(editedStandup)
+        // The debounced save can land in the same instant, so it belongs in the same expect.
         await expect {
             detail.destination == nil
             detail.standup == editedStandup
+            saveStandup.wasCalled(with: [editedStandup])
         }
-
-        await expect(saveStandup.wasCalled(with: [editedStandup]))
     }
 
     @Test(.modelTesting(exhaustivity: .off)) func testRecording() async throws {
