@@ -104,7 +104,7 @@ struct SyntheticPathGapShadowTests {
         #expect(model.total == 0)
 
         for i in 1...300 {
-            model.child.node.preference.gapTotal = i
+            model.child.node.setPreference(\.gapTotal, i)
             #expect(model.total == i, "preference contribution write \(i) was dropped")
         }
         await settle()

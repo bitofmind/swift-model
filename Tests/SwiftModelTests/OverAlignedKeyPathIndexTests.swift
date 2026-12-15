@@ -80,8 +80,8 @@ struct OverAlignedKeyPathIndexTests {
         let model = WideStorageModel().withAnchor()
         #expect(model.node.preference.wideSum == Wide(0, 0))
 
-        model.node.preference.wideSum = Wide(1, 1)
-        model.child.node.preference.wideSum = Wide(2, 3)
+        model.node.setPreference(\.wideSum, Wide(1, 1))
+        model.child.node.setPreference(\.wideSum, Wide(2, 3))
         await expect {
             model.node.preference.wideSum == Wide(3, 4)
             model.child.node.preference.wideSum == Wide(2, 3)

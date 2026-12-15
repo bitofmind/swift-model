@@ -8,6 +8,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 These deprecations prepare for 2.0, which only removes what 1.x has deprecated. Every deprecated spelling keeps working until then, and its warning offers a fix-it where Swift can.
 
+### Added
+
+- **`node.setPreference(\.key, value)`** writes this node's contribution to a preference, next to the existing `node.removePreference(\.key)`. An overload takes a `PreferenceStorage` value directly.
+
 ### Changed
 
 - **The API docs no longer list plumbing.** `ModelTester` (SwiftModel's own test harness, with no public initializer), `ContextStorage`, `StoragePropagation` and `ModelNode.init(_$modelContext:)` are hidden from the generated documentation. `ModelTester` becomes internal in 2.0; use `@Test(.modelTesting)` with `withAnchor()`.
@@ -21,6 +25,7 @@ These deprecations prepare for 2.0, which only removes what 1.x has deprecated. 
 - **`ContextStorage`'s public initializers**. Declare a `LocalStorage`, `EnvironmentStorage` or `PreferenceStorage` instead. `ContextStorage` and `StoragePropagation` are the machinery underneath them and become internal in 2.0.
 - **`ModelContext`, `ModelContextAccess`, `ModelContextUpdate`, `ModelVisitor` and `ContainerVisitor`** are renamed with a leading underscore (`_ModelContext` and so on). They exist only for code the `@Model` macro generates, which now uses the new names. The old names are deprecated aliases.
 - **`Cancellable` is renamed `ModelCancellable`**, in line with the library's other `Model…` types. `node.task`, `forEach`, `onChange` and the other helpers return one. The old name clashed with Combine's `Cancellable` in any file that imports both, so a stored handle had to be written `SwiftModel.Cancellable`. `Cancellable` stays as a deprecated alias with a fix-it, so existing stored properties and conformers keep compiling.
+- **Assigning through `node.preference`** (`node.preference.badgeCount = 3`). Reading `node.preference.badgeCount` returns the aggregate over the node's subtree, but assigning set only this node's contribution, so `node.preference.badgeCount += 1` silently stored the aggregate plus one as this node's share. Write with `node.setPreference(\.badgeCount, 3)` instead. Reading is unchanged.
 
 ### Fixed
 

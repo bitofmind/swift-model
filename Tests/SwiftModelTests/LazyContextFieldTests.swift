@@ -46,7 +46,7 @@ struct LazyContextFieldTests {
 
     @Test func preferenceStorageAllocatesOnFirstPreferenceWrite() async {
         let model = LeafForLazyTests().withAnchor()
-        model.node.preference.lazyTestCount = 5
+        model.node.setPreference(\.lazyTestCount, 5)
         #expect(model.context?.preferenceStorageStore != nil)
     }
 

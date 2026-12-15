@@ -35,7 +35,7 @@ extension PreferenceKeys {
 // TodoItem — reports upward whenever isDone changes
 func onActivate() {
     node.forEach(Observed { isDone }) { done in
-        node.preference.completedCount = done ? 1 : 0
+        node.setPreference(\.completedCount, done ? 1 : 0)
     }
 }
 

@@ -49,7 +49,7 @@ private struct ConcurrentWriterModel {
     var count: Int = 0
     func onActivate() {
         node.forEach(Observed { count }) { count in
-            node.preference.totalCount = count
+            node.setPreference(\.totalCount, count)
         }
     }
 }
@@ -127,13 +127,29 @@ struct PreferenceStorageTests {
 
     @Test func writeSelf() {
         let model = LeafModel().withAnchor()
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
         #expect(model.node.preference.totalCount == 5)
+    }
+
+    @Test func writeSelfThroughStorageValue() {
+        let model = LeafModel().withAnchor()
+        model.node.setPreference(PreferenceKeys().totalCount, 4)
+        #expect(model.node.preference.totalCount == 4)
+        model.node.removePreference(\.totalCount)
+        #expect(model.node.preference.totalCount == 0)
+    }
+
+    @Test func setPreferenceStoresOwnShareNotAggregate() {
+        let parent = BranchModel().withAnchor()
+        parent.leaf.node.setPreference(\.totalCount, 7)
+        parent.node.setPreference(\.totalCount, parent.node.preference.totalCount + 1)
+        // Parent's own share is 7 + 1 = 8; with the leaf's 7 the aggregate is 15.
+        #expect(parent.node.preference.totalCount == 15)
     }
 
     @Test func writeDoesNotAffectParent() {
         let parent = BranchModel().withAnchor()
-        parent.leaf.node.preference.totalCount = 7
+        parent.leaf.node.setPreference(\.totalCount, 7)
         // Parent should aggregate: includes self (0) + leaf (7) = 7
         #expect(parent.node.preference.totalCount == 7)
     }
@@ -142,8 +158,8 @@ struct PreferenceStorageTests {
 
     @Test func aggregatesDescendants() {
         let root = RootModel().withAnchor()
-        root.branch.leaf.node.preference.totalCount = 3
-        root.branch.node.preference.totalCount = 10
+        root.branch.leaf.node.setPreference(\.totalCount, 3)
+        root.branch.node.setPreference(\.totalCount, 10)
 
         // root aggregate: root(0) + branch(10) + leaf(3) = 13
         #expect(root.node.preference.totalCount == 13)
@@ -163,18 +179,18 @@ struct PreferenceStorageTests {
 
     @Test func aggregatesMultipleContributions() {
         let root = RootModel().withAnchor()
-        root.node.preference.totalCount = 1
-        root.branch.node.preference.totalCount = 2
-        root.branch.leaf.node.preference.totalCount = 4
+        root.node.setPreference(\.totalCount, 1)
+        root.branch.node.setPreference(\.totalCount, 2)
+        root.branch.leaf.node.setPreference(\.totalCount, 4)
 
         #expect(root.node.preference.totalCount == 7)
     }
 
     @Test func collectTags() {
         let root = RootModel().withAnchor()
-        root.node.preference.tags = ["root"]
-        root.branch.node.preference.tags = ["branch"]
-        root.branch.leaf.node.preference.tags = ["leaf"]
+        root.node.setPreference(\.tags, ["root"])
+        root.branch.node.setPreference(\.tags, ["branch"])
+        root.branch.leaf.node.setPreference(\.tags, ["leaf"])
 
         #expect(root.node.preference.tags.sorted() == ["branch", "leaf", "root"])
         #expect(root.branch.node.preference.tags.sorted() == ["branch", "leaf"])
@@ -185,7 +201,7 @@ struct PreferenceStorageTests {
         let root = RootModel().withAnchor()
         #expect(root.node.preference.anyActive == false)
 
-        root.branch.leaf.node.preference.anyActive = true
+        root.branch.leaf.node.setPreference(\.anyActive, true)
         #expect(root.node.preference.anyActive == true)
         #expect(root.branch.node.preference.anyActive == true)
         #expect(root.branch.leaf.node.preference.anyActive == true)
@@ -195,7 +211,7 @@ struct PreferenceStorageTests {
 
     @Test func preferenceDoesNotFlowDownward() {
         let root = RootModel().withAnchor()
-        root.node.preference.totalCount = 99
+        root.node.setPreference(\.totalCount, 99)
 
         // The leaf should only see its own contribution (0), not the ancestor's
         #expect(root.branch.leaf.node.preference.totalCount == 0)
@@ -205,7 +221,7 @@ struct PreferenceStorageTests {
 
     @Test func removeContributionFallsBackToDefault() {
         let model = LeafModel().withAnchor()
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
         #expect(model.node.preference.totalCount == 5)
 
         model.node.removePreference(\.totalCount)
@@ -214,8 +230,8 @@ struct PreferenceStorageTests {
 
     @Test func removeContributionReducesAncestorAggregate() {
         let parent = BranchModel().withAnchor()
-        parent.node.preference.totalCount = 10
-        parent.leaf.node.preference.totalCount = 5
+        parent.node.setPreference(\.totalCount, 10)
+        parent.leaf.node.setPreference(\.totalCount, 5)
         #expect(parent.node.preference.totalCount == 15)
 
         parent.leaf.node.removePreference(\.totalCount)
@@ -252,7 +268,7 @@ struct PreferenceStorageTests {
         #expect(values.value.first == 0)
 
         // Child writes contribution — root aggregate should update
-        root.branch.leaf.node.preference.totalCount = 7
+        root.branch.leaf.node.setPreference(\.totalCount, 7)
         try await waitUntil(values.value.contains(7))
         #expect(values.value.contains(7), "[\(path)] Child write should notify ancestor observer, got \(values.value)")
     }
@@ -277,7 +293,7 @@ struct PreferenceStorageTests {
         try await waitUntil(values.value.count >= 1)
         #expect(values.value.first == 0)
 
-        model.node.preference.totalCount = 42
+        model.node.setPreference(\.totalCount, 42)
         try await waitUntil(values.value.contains(42))
         #expect(values.value.contains(42), "[\(path)] Self write should notify self observer, got \(values.value)")
     }
@@ -286,7 +302,7 @@ struct PreferenceStorageTests {
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
     func removeNotifiesAncestorObserver(path: ObservationPath) async throws {
         let root = path.withOptions { RootModel().withAnchor() }
-        root.branch.leaf.node.preference.totalCount = 5
+        root.branch.leaf.node.setPreference(\.totalCount, 5)
 
         let observed = Observed(coalesceUpdates: path == .observationRegistrar) {
             root.node.preference.totalCount
@@ -311,20 +327,20 @@ struct PreferenceStorageTests {
 
     @Test func testerAssertPreference() async {
         let model = LeafModel().withAnchor()
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
         await expect(model.node.preference.totalCount == 5)
     }
 
     @Test func testerAssertAggregatedPreference() async {
         let model = BranchModel().withAnchor()
-        model.node.preference.totalCount = 10
-        model.leaf.node.preference.totalCount = 3
+        model.node.setPreference(\.totalCount, 10)
+        model.leaf.node.setPreference(\.totalCount, 3)
         await expect(model.node.preference.totalCount == 13 && model.leaf.node.preference.totalCount == 3)
     }
 
     @Test func testerAssertRemovePreference() async {
         let model = LeafModel().withAnchor()
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
         await expect(model.node.preference.totalCount == 5)
         model.node.removePreference(\.totalCount)
         await expect(model.node.preference.totalCount == 0)
@@ -337,7 +353,7 @@ struct PreferenceStorageTests {
         let model = LeafModel().withAnchor()
 
         // Write preference without asserting it.
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
 
         // Write a regular property and assert only it — exhaustion check runs but should
         // NOT complain about the unasserted preference write.
@@ -349,7 +365,7 @@ struct PreferenceStorageTests {
         // With .preference in exhaustivity, unasserted preference writes SHOULD be caught.
         let model = LeafModel().withAnchor()
 
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
         // Assert something unrelated — exhaustion should report "Preference not exhausted".
         await withKnownIssue {
             await expect(model.label == "leaf")
@@ -371,7 +387,7 @@ struct PreferenceStorageTests {
         // .preference exhaustivity catches unasserted preference writes.
         let model = LeafModel().withAnchor()
 
-        model.node.preference.totalCount = 5
+        model.node.setPreference(\.totalCount, 5)
         await withKnownIssue {
             await expect(model.label == "leaf")
         }
@@ -381,13 +397,13 @@ struct PreferenceStorageTests {
 
     @Test func preferenceOnDependencyModelIsAssertable() async {
         let model = CoordinatorModel().withAnchor()
-        model.worker.node.preference.totalCount = 3
+        model.worker.node.setPreference(\.totalCount, 3)
         await expect(model.worker.node.preference.totalCount == 3)
     }
 
     @Test(.modelTesting(exhaustivity: .preference)) func unassertedPreferenceOnDependencyModelIsCaught() async {
         let model = CoordinatorModel().withAnchor()
-        model.worker.node.preference.totalCount = 3
+        model.worker.node.setPreference(\.totalCount, 3)
         await withKnownIssue {
             await expect(model.worker.status == "idle")
         }
@@ -395,7 +411,7 @@ struct PreferenceStorageTests {
 
     @Test(.modelTesting(exhaustivity: .state)) func preferenceOnDependencyModelSeparateFromState() async {
         let model = CoordinatorModel().withAnchor()
-        model.worker.node.preference.totalCount = 3
+        model.worker.node.setPreference(\.totalCount, 3)
         model.worker.status = "running"
         await expect(model.worker.status == "running")
     }
@@ -404,10 +420,10 @@ struct PreferenceStorageTests {
     @Test(.modelTesting(exhaustivity: .off)) func assertOnPreferenceDoesNotDeadlock() async {
         let root = RootModel().withAnchor()
 
-        root.branch.node.preference.totalCount = 3
+        root.branch.node.setPreference(\.totalCount, 3)
         await expect(root.branch.node.preference.totalCount == 3)
 
-        root.branch.node.preference.totalCount = 7
+        root.branch.node.setPreference(\.totalCount, 7)
         await expect(root.branch.node.preference.totalCount == 7)
     }
 
@@ -417,12 +433,12 @@ struct PreferenceStorageTests {
         let root = RootModel().withAnchor()
 
         // Set contributions at multiple levels so preferenceValue must walk descendants.
-        root.branch.node.preference.totalCount = 10
-        root.branch.leaf.node.preference.totalCount = 3
+        root.branch.node.setPreference(\.totalCount, 10)
+        root.branch.leaf.node.setPreference(\.totalCount, 3)
         // Assert the aggregated value (root sees branch(10) + leaf(3) = 13).
         await expect(root.node.preference.totalCount == 13)
 
-        root.branch.leaf.node.preference.totalCount = 5
+        root.branch.leaf.node.setPreference(\.totalCount, 5)
         await expect(root.node.preference.totalCount == 15)
     }
 
@@ -514,7 +530,7 @@ struct PreferenceStorageTests {
 
     @Test(.modelTesting(exhaustivity: .preference)) func preferenceExhaustionMessageContainsKeyName() async {
         let model = RootModel().withAnchor()
-        model.branch.node.preference.totalCount = 5
+        model.branch.node.setPreference(\.totalCount, 5)
         // Assert something unrelated so exhaustion runs with the preference write pending.
         await withKnownIssue {
             await expect(model.branch.count == 0)
@@ -525,7 +541,7 @@ struct PreferenceStorageTests {
 
     @Test(.modelTesting(exhaustivity: .preference)) func preferenceExhaustionMessageOnDependencyModelContainsKeyName() async {
         let model = CoordinatorModel().withAnchor()
-        model.worker.node.preference.totalCount = 3
+        model.worker.node.setPreference(\.totalCount, 3)
         // Assert something unrelated so the preference write is unasserted and exhaustion fires.
         await withKnownIssue {
             await expect(model.worker.status == "idle")

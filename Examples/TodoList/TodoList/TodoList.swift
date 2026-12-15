@@ -39,7 +39,7 @@ extension EnvironmentKeys {
         // Report completion status upward as a preference contribution.
         // The root aggregates these without iterating the array directly.
         node.forEach(Observed { isDone }) { done in
-            node.preference.completedCount = done ? 1 : 0
+            node.setPreference(\.completedCount, done ? 1 : 0)
         }
     }
 
