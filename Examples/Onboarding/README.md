@@ -10,7 +10,7 @@ event-driven coordination, and async validation in SwiftModel.
 | `NavigationStack` path navigation | `SignUpModel.path` — credentials is the always-present root; profile and review steps are pushed/popped via `path: [Step]` |
 | `@ModelContainer enum Step` | `SignUpModel.Step` — the path element type; `@ModelContainer` synthesises `Hashable`, `Equatable`, `Identifiable`, and the `visit(with:)` traversal |
 | Preserved state on back navigation | `credentialsModel` lives outside the path and is never replaced, so entered data survives forward-and-back trips |
-| `node.send` / `node.event(fromType:)` | Each step model sends an event on success; `SignUpModel.onActivate()` listens with `node.forEach(node.event(fromType:))` and pushes the next step |
+| `node.send` / `node.events(from:)` | Each step model sends an event on success; `SignUpModel.onActivate()` listens with `node.forEach(node.events(from:))` and pushes the next step |
 | `cancelPrevious: true` for async validation | `ProfileStepModel.onActivate()` — cancels the in-flight username availability check whenever the user types, so only the last check completes |
 | `node.local` | `CredentialsStepModel` — `node.local.hasAttemptedSubmit` stores transient validation state not part of the model's persistent data |
 | `node.task` with `catch:` | `ReviewStepModel.submitTapped()` — async account creation with inline error handling |
@@ -73,7 +73,7 @@ NavigationStack(path: $model.path) {
 node.send(.continued(email: email, password: password))
 
 // Parent listens in onActivate() and pushes the next step:
-node.forEach(node.event(fromType: CredentialsStepModel.self)) { event, _ in
+node.forEach(node.events(from: CredentialsStepModel.self)) { event, _ in
     if case .continued(let e, let p) = event {
         email = e; password = p
         path.append(.profile(ProfileStepModel()))

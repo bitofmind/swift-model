@@ -213,7 +213,7 @@ private struct FeatureModel {
             node.testResult.add("task")
             taskDone = true
         }
-        node.forEach(node.event(fromType: ChildFeatureModel.self)) { event, _ in
+        node.forEach(node.events(from: ChildFeatureModel.self)) { event, _ in
             receivedEvents.append(event)
         }
     }

@@ -6,6 +6,19 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Deprecated
+
+- **The event streams are renamed `events(…)`, with labels that say what they filter.** They return a stream of many events, and `of:` (one event value) was easy to mix up with `ofType:` (a type). The old names are deprecated with fix-its:
+
+  | Before | After |
+  |---|---|
+  | `node.event()` | `node.events()` |
+  | `node.event(ofType: AppEvent.self)` | `node.events(ofType: AppEvent.self)` |
+  | `node.event(fromType: Child.self)` | `node.events(from: Child.self)` |
+  | `node.event(ofType: E.self, fromType: Child.self)` | `node.events(ofType: E.self, from: Child.self)` |
+  | `node.event(of: .saved)` | `node.events(matching: .saved)` |
+  | `node.event(of: .saved, fromType: Child.self)` | `node.events(matching: .saved, from: Child.self)` |
+
 ---
 
 ## [1.10.1] — Low-priority test work no longer starves

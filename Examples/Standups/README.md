@@ -18,7 +18,7 @@ AppFeature
         └── StandupForm     (sheet for add/edit)
 ```
 
-Child models communicate results back to parents using `node.send()` / `node.forEach(node.event(...))` rather than callbacks or shared references, keeping each feature independently testable.
+Child models communicate results back to parents using `node.send()` / `node.forEach(node.events(...))` rather than callbacks or shared references, keeping each feature independently testable.
 
 ### Async effects: timers and speech recognition
 

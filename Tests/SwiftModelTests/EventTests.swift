@@ -122,7 +122,7 @@ struct EventTests {
     var receivedIds: [Int] = []
 
     func onActivate() {
-        node.forEach(node.event(fromType: ChildModel.self)) { event, child in
+        node.forEach(node.events(from: ChildModel.self)) { event, child in
             if child.id == self.child.id {
                 receivedEvents.append(event)
                 receivedIds.append(10 + child.id)
@@ -174,7 +174,7 @@ struct EventTests {
     }
 
     func onActivate() {
-        node.forEach(node.event(fromType: Self.self)) {
+        node.forEach(node.events(from: Self.self)) {
             receivedEvents.append($0.0)
         }
 

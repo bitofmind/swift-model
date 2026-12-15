@@ -38,7 +38,7 @@ private enum HookEvent: Sendable, Equatable { case tapped(Int) }
     var lastTap = -1
     var total: Int { hooks.reduce(0) { $0 + $1.count } }
     func onActivate() {
-        node.forEach(node.event(ofType: HookEvent.self)) { event in
+        node.forEach(node.events(ofType: HookEvent.self)) { event in
             if case let .tapped(n) = event { lastTap = n }
         }
     }

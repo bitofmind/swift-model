@@ -31,7 +31,7 @@ func onLogoutTapped() {                 // in a deep child
 }
 
 func onActivate() {                     // in any ancestor
-    node.forEach(node.event(of: AppEvent.logout)) {
+    node.forEach(node.events(matching: AppEvent.logout)) {
         user = nil
     }
 }
@@ -47,7 +47,7 @@ A model can also declare its own `Event` type; listeners then receive both the e
 }
 
 // in the parent:
-node.forEach(node.event(fromType: StandupDetail.self)) { event, detail in
+node.forEach(node.events(from: StandupDetail.self)) { event, detail in
     switch event { case .deleteStandup: …; case .startMeeting: … }
 }
 ```

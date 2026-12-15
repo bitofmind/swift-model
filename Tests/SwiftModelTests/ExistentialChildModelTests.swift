@@ -80,7 +80,7 @@ protocol RequiredHook: Model {
     var hook: any RequiredHook
     var lastPing = 0
     func onActivate() {
-        node.forEach(node.event(ofType: HookEvent.self)) { event in
+        node.forEach(node.events(ofType: HookEvent.self)) { event in
             if case let .ping(n) = event { lastPing = n }
         }
     }
