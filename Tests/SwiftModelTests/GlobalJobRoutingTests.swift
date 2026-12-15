@@ -124,5 +124,15 @@ struct GlobalJobRoutingTests {
         let qos = await Task(priority: .medium) { qos_class_self() }.value
         #expect(qos.rawValue <= QOS_CLASS_DEFAULT.rawValue)
     }
+
+    /// A routed job must not run below default QoS either: the test waits on it, and
+    /// `.background` is the throttled darwinbg tier that a saturated CI runner can starve
+    /// for minutes (a downstream app's test hung 180 s with its only queued work on two
+    /// background threads that never ran).
+    @Test(arguments: [TaskPriority.background, .utility])
+    func routedLowPriorityTaskRunsAtDefaultQoS(_ priority: TaskPriority) async {
+        let qos = await Task(priority: priority) { qos_class_self() }.value
+        #expect(qos.rawValue >= QOS_CLASS_DEFAULT.rawValue)
+    }
     #endif
 }
