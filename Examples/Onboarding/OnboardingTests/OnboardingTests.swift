@@ -19,7 +19,7 @@ extension SignUpModel.Step {
 // own onActivate handlers (not by the test). Local state (hasAttemptedSubmit) is internal
 // validation bookkeeping, not the subject of these navigation tests.
 
-@Suite(.modelTesting(.removing([.state, .events, .local])) { $0.signUpClient = .previewValue })
+@Suite(.modelTesting(exhaustivity: .removing([.state, .events, .local])) { $0.signUpClient = .previewValue })
 struct SignUpTests {
 
     func makeModel(
@@ -235,7 +235,7 @@ struct SignUpTests {
 // test lifetime and are test infrastructure, not effects under test.
 // Local state (hasAttemptedSubmit) is internal to the model's validation bookkeeping.
 
-@Suite(.modelTesting(.removing([.state, .events, .local, .tasks])))
+@Suite(.modelTesting(exhaustivity: .removing([.state, .events, .local, .tasks])))
 struct CredentialsStepModelTests {
 
     func makeModel(
@@ -345,7 +345,7 @@ struct CredentialsStepModelTests {
 // sendsEventOnValidUsername installs a node.forEach(event(fromType:)) listener — a
 // long-lived test-infrastructure task that runs for the full test duration.
 
-@Suite(.modelTesting(.removing([.state, .events, .local, .tasks])))
+@Suite(.modelTesting(exhaustivity: .removing([.state, .events, .local, .tasks])))
 struct ProfileStepModelTests {
 
     // MARK: Username availability check

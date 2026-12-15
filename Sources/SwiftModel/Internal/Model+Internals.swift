@@ -18,9 +18,9 @@ var isOnMainThread: Bool {
 /// Internal bridge so all framework code can access the model context directly
 /// without going through the public `_context` access token.
 extension Model {
-    var modelContext: ModelContext<Self> {
+    var modelContext: _ModelContext<Self> {
         get { _context._$modelContext }
-        set { _updateContext(ModelContextUpdate(newValue)) }
+        set { _updateContext(_ModelContextUpdate(newValue)) }
     }
 }
 

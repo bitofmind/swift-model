@@ -91,7 +91,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.count)
                 }
 
@@ -128,17 +128,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -215,7 +215,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.handler)
                 }
 
@@ -254,17 +254,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -344,7 +344,7 @@ struct ModelMacroTests {
                     self.activateCount = activateCount
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.activateCount)
                 }
 
@@ -384,17 +384,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -465,7 +465,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.count)
                 }
 
@@ -510,17 +510,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -611,7 +611,7 @@ struct ModelMacroTests {
                 var computed: Int { 4711 }
                 var computedGet: Int { get { 4711 } }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(at: \.id)
                     visitor.visitStatically(statePath: \.count)
                 }
@@ -649,17 +649,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -730,7 +730,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.count)
                 }
 
@@ -767,17 +767,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -848,7 +848,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.animating, visibility: .private)
                 }
 
@@ -885,17 +885,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -1021,7 +1021,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.count)
                     visitor.visitStatically(statePath: \.label)
                     visitor.visitStatically(statePath: \.flag)
@@ -1065,17 +1065,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -1155,7 +1155,7 @@ struct ModelMacroTests {
                     ["id", "count"]
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(at: \.id)
                     visitor.visitStatically(statePath: \.count)
                 }
@@ -1193,17 +1193,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -1278,7 +1278,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitExistential(statePath: \.hook)
                 }
 
@@ -1318,17 +1318,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -1399,7 +1399,7 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.counter)
                 }
 
@@ -1436,17 +1436,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -1594,17 +1594,17 @@ struct ModelMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
 
                 }
 
-                var _$modelContext: ModelContext<Self> = .init()
+                var _$modelContext: _ModelContext<Self> = .init()
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelContext = update._$modelContext
                 }
             }
@@ -1678,7 +1678,7 @@ struct ModelMacroTests {
                 }
                 var description: String { "MyModel(\(count))" }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.count)
                 }
 
@@ -1715,17 +1715,17 @@ struct ModelMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }

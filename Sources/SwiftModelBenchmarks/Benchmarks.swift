@@ -54,7 +54,7 @@ func benchActivation() {
 // MARK: - 2. Property access
 
 /// Read / write on a live model with no active observers.
-/// Hot path: willAccessDirect → ModelContext.willAccess (nil-access fast path),
+/// Hot path: willAccessDirect → _ModelContext.willAccess (nil-access fast path),
 ///           lock→state[keyPath:], didModify → buildPostLockCallbacks (empty).
 func benchPropertyAccess() {
     printHeader("2. Property access (no observers)")

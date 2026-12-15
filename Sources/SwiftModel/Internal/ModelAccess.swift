@@ -38,7 +38,7 @@ class ModelAccessReference: @unchecked Sendable {
 ///
 /// # The three homes of access
 ///
-/// 1. **Model value** (`ModelContext._access: _ModelAccessBox`): Primary home. Carried
+/// 1. **Model value** (`_ModelContext._access: _ModelAccessBox`): Primary home. Carried
 ///    on the model struct. Read subscripts stamp access onto returned child model values
 ///    via `withAccessIfPropagateToChildren` — transiently at return time, NOT stored in
 ///    `_stateHolder.state`. Required so that test predicates and SwiftUI `body` closures

@@ -129,7 +129,7 @@ Scope a test to fewer categories with an absolute set or a relative modifier, at
 
 ```swift
 @Test(.modelTesting(exhaustivity: [.state, .events]))   // only these
-@Suite(.modelTesting(.removing(.events)))               // composes with enclosing suite
+@Suite(.modelTesting(exhaustivity: .removing(.events)))               // composes with enclosing suite
 
 await withExhaustivity(.off) { model.triggerSideEffects() }  // for part of a body
 ```
@@ -508,7 +508,7 @@ So you can freely restructure model internals and existing tests keep passing as
 When you *do* want step-by-step fidelity — asserting each transition in order — opt into `.adding(.transitions)` and use sequential `expect` blocks, each matched against the next recorded write:
 
 ```swift
-@Test(.modelTesting(.adding(.transitions))) func testFact() async {
+@Test(.modelTesting(exhaustivity: .adding(.transitions))) func testFact() async {
     model.factButtonTapped()
     await expect { model.isLoading == true }     // loading starts
     await expect {
