@@ -17,7 +17,7 @@ Attach `withDebug()` before anchoring to log changes for a model's whole lifetim
 AppModel().withDebug().withAnchor()   // logs which property triggered + a diff of the change
 ```
 
-To enable it temporarily on a live model, call `node.debug()` — it returns a `Cancellable` you turn off when done. A trailing-closure form scopes logging to a single sub-expression:
+To enable it temporarily on a live model, call `node.debug()` — it returns a `ModelCancellable` you turn off when done. A trailing-closure form scopes logging to a single sub-expression:
 
 ```swift
 let cancel = model.node.debug()        // ... do work ...

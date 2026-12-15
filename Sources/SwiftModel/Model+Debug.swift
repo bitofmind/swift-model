@@ -23,9 +23,9 @@ public extension ModelNode where M: Sendable {
     /// To track which specific properties triggered an update in a sub-expression,
     /// use the closure form: `node.debug(.triggers()) { expression }`
     ///
-    /// Only active in `DEBUG` builds. Returns a `Cancellable` you can cancel early.
+    /// Only active in `DEBUG` builds. Returns a `ModelCancellable` you can cancel early.
     @discardableResult
-    func debug(_ options: DebugOptions = .all) -> Cancellable {
+    func debug(_ options: DebugOptions = .all) -> ModelCancellable {
 #if DEBUG
         guard let context = enforcedContext() else { return EmptyCancellable() }
         let label = options.name ?? typeDescription
@@ -116,7 +116,7 @@ public extension ModelNode where M: Sendable {
     ///
     /// Only active in `DEBUG` builds.
     @discardableResult
-    func debug<T: Sendable>(_ options: DebugOptions = .all, _ access: @Sendable @escaping () -> T) -> Cancellable {
+    func debug<T: Sendable>(_ options: DebugOptions = .all, _ access: @Sendable @escaping () -> T) -> ModelCancellable {
 #if DEBUG
         guard let context = enforcedContext() else { return EmptyCancellable() }
         let label = options.name ?? typeDescription
