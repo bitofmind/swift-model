@@ -12,7 +12,7 @@ import IssueReporting
 struct _ExistentialChild<Value>: ModelContainer, _ExistentialChildView, @unchecked Sendable {
     var value: Value
 
-    public func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+    public func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
         if let child = value as? any Model {
             visitor._visitExistentialChild(child)
         } else if let dictionary = value as? any _ExistentialKeyedStorage {
@@ -83,7 +83,7 @@ struct ExistentialElementID: Hashable, @unchecked Sendable {
     var id: AnyHashable
 }
 
-extension ContainerVisitor {
+extension _ContainerVisitor {
     mutating func _visitExistentialChild<C: Model, Value>(_ child: C) where V.State == _ExistentialChild<Value> {
         let fallback = child
         // `Model.id` is `Hashable` but not necessarily `Sendable`; the cursor compares through
@@ -101,7 +101,7 @@ extension ContainerVisitor {
     }
 }
 
-extension ContainerVisitor {
+extension _ContainerVisitor {
     mutating func _visitExistentialElements<C: MutableCollection, Value>(of collection: C) where V.State == _ExistentialChild<Value> {
         for index in collection.indices {
             guard let child = collection[index] as? any Model else { continue }

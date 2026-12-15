@@ -102,7 +102,7 @@ struct CancellationTests {
                     // Signal that the cancellation handler is now registered, then sleep.
                     // Using a long sleep so the task cannot complete naturally before being cancelled.
                     await inHandler.send(())
-                    try await Task.sleep(nanoseconds: nanosPerSecond * 60)
+                    try await Task.sleep(nanoseconds: 60_000_000_000)
                 } onCancel: { [$count] in
                     $count.wrappedValue += 1
                 }

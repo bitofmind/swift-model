@@ -28,7 +28,6 @@ public extension Model {
     ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
     func withAnchor(
-        function: String = #function,
         options: ModelOption = [],
         withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in },
         fileID: StaticString = #fileID,
@@ -38,12 +37,12 @@ public extension Model {
     ) -> Self {
         if !options.isEmpty {
             return ModelOption.$current.withValue(ModelOption.current.union(options)) {
-                withAnchor(function: function, withDependencies: dependencies, fileID: fileID, filePath: filePath, line: line, column: column)
+                withAnchor(withDependencies: dependencies, fileID: fileID, filePath: filePath, line: line, column: column)
             }
         }
         // When called inside a @Test(.modelTesting) test, auto-connect to the test scope.
         if let slot = _ModelTestingLocals.scope as? _PendingModelTestScope {
-            assertInitialState(function: function)
+            assertInitialState(function: "withAnchor()")
             let fileAndLine = FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column)
             let slotDependencies = slot.dependencies
             let mergedDependencies: (inout ModelDependencies) -> Void = { deps in
@@ -65,7 +64,7 @@ public extension Model {
             slot.register(concrete, at: fileAndLine)
             return tester.model
         }
-        let (model, anchor) = returningAnchor(function: function, withDependencies: dependencies)
+        let (model, anchor) = _returningAnchor(function: "withAnchor()", withDependencies: dependencies)
         model.access!.retainedObject = anchor
         return model
     }
@@ -88,7 +87,31 @@ public extension Model {
     /// - Parameters:
     ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
-    func returningAnchor(function: String = #function, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
+    func returningAnchor(options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
+        _returningAnchor(function: "returningAnchor()", options: options, withDependencies: dependencies)
+    }
+
+    @available(*, deprecated, renamed: "withAnchor(options:withDependencies:fileID:filePath:line:column:)", message: "function: is no longer used; remove the argument.")
+    func withAnchor(
+        function: String,
+        options: ModelOption = [],
+        withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in },
+        fileID: StaticString = #fileID,
+        filePath: StaticString = #filePath,
+        line: UInt = #line,
+        column: UInt = #column
+    ) -> Self {
+        withAnchor(options: options, withDependencies: dependencies, fileID: fileID, filePath: filePath, line: line, column: column)
+    }
+
+    @available(*, deprecated, renamed: "returningAnchor(options:withDependencies:)", message: "function: is no longer used; remove the argument.")
+    func returningAnchor(function: String, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
+        returningAnchor(options: options, withDependencies: dependencies)
+    }
+}
+
+extension Model {
+    func _returningAnchor(function: String, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
         assertInitialState(function: function)
         let context = ModelOption.$current.withValue(ModelOption.current.union(options)) {
             Context(model: self, lock: NSRecursiveLock(), dependencies: dependencies, parent: nil)
@@ -99,7 +122,7 @@ public extension Model {
         // on context.model. Context.onActivate() uses allChildren directly and invokes
         // pendingActivation for the model's own onActivate() with correct let values.
         _ = context.onActivate()
-        model.modelContext = ModelContext(context: context)
+        model.modelContext = _ModelContext(context: context)
         model.modelContext.access = self.access ?? ModelAccess(useWeakReference: false)
         return (model, ModelAnchor(context: context))
     }

@@ -1,6 +1,6 @@
 import OrderedCollections
 
-public protocol ModelVisitor<State> {
+public protocol _ModelVisitor<State> {
     associatedtype State
     mutating func visit<T>(path: KeyPath<State, T>)
     mutating func visit<T>(path: WritableKeyPath<State, T>)
@@ -8,20 +8,20 @@ public protocol ModelVisitor<State> {
     mutating func visit<T: ModelContainer>(path: WritableKeyPath<State, T>)
     /// Called for plain-value properties that carry a `PropertyVisibility` annotation.
     /// The default implementation delegates to `visit(path:)`, preserving backward compatibility
-    /// for all existing `ModelVisitor` conformers that have no need for visibility information.
+    /// for all existing `_ModelVisitor` conformers that have no need for visibility information.
     mutating func visit<T>(path: WritableKeyPath<State, T>, visibility: PropertyVisibility)
     /// Called by `ModelContainer.visit` implementations **before** constructing a cursor for each
     /// element. When this returns `true` the container skips cursor construction entirely,
     /// eliminating the three heap allocations that `path(id:get:set:)` would otherwise produce.
     ///
     /// The default implementation returns `false`, preserving unchanged behaviour for all existing
-    /// `ModelVisitor` conformers. `AnchorVisitor` overrides this to implement the fast path for
+    /// `_ModelVisitor` conformers. `AnchorVisitor` overrides this to implement the fast path for
     /// already-registered container children during `updateContext` traversal.
     mutating func shouldSkipElement<T: Model>(element: T, id: AnyHashable) -> Bool
     /// Called for `MutableCollection` properties whose element type is `Model & Identifiable`
     /// but that do not necessarily conform to `ModelContainer`.
     ///
-    /// The default implementation is a no-op — existing `ModelVisitor` conformers are unaffected.
+    /// The default implementation is a no-op — existing `_ModelVisitor` conformers are unaffected.
     /// `AnchorVisitor`, `ModelTransformerVisitor`, and `ReduceValueVisitor` override this to
     /// handle such collections without constructing cursor key paths.
     mutating func visitCollection<C: MutableCollection>(path: WritableKeyPath<State, C>) where C: Sendable, C.Element: Model & Identifiable & Sendable, C.Index: Sendable, C.Element.ID: Sendable
@@ -30,7 +30,7 @@ public protocol ModelVisitor<State> {
     /// but that do not themselves conform to `ModelContainer`
     /// (e.g. `IdentifiedArray` whose element type is a `@ModelContainer` enum).
     ///
-    /// The default implementation is a no-op — existing `ModelVisitor` conformers are unaffected.
+    /// The default implementation is a no-op — existing `_ModelVisitor` conformers are unaffected.
     /// `AnchorVisitor`, `ModelTransformerVisitor`, and `ReduceValueVisitor` override this to
     /// traverse each element's model children and manage their contexts.
     mutating func visitContainerCollection<C: MutableCollection>(path: WritableKeyPath<State, C>) where C.Element: ModelContainer & Identifiable & Sendable, C: Sendable, C.Index: Sendable, C.Element.ID: Sendable
@@ -42,11 +42,11 @@ public protocol ModelVisitor<State> {
     /// `visit(statePath:)` composition.
     ///
     /// This replaces the former `modelVisitor as? any _ModelStateVisitor` runtime existential check
-    /// in `ContainerVisitor._dispatchStatePath`. That `as?` routed through
+    /// in `_ContainerVisitor._dispatchStatePath`. That `as?` routed through
     /// `swift_conformsToProtocol`, which has null-dereferenced inside `libswiftCore` on Linux when
     /// the runtime conformance cache races first-time instantiation (the `Linux (serial)` SIGSEGV in
     /// `swift_conformsToProtocolMaybeInstantiateSuperclasses`). A plain witness-table requirement is
-    /// dispatched directly off the conformance record `ContainerVisitor` already holds for `V`, so it
+    /// dispatched directly off the conformance record `_ContainerVisitor` already holds for `V`, so it
     /// never triggers a conformance-cache lookup — and is cheaper than a per-property `as?` scan.
     ///
     /// Default `false`; only `InstallUndoVisitor` returns `true`.
@@ -59,13 +59,13 @@ public protocol ModelVisitor<State> {
     mutating func _visitModelStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type)
     mutating func _visitModelStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type, visibility: PropertyVisibility)
     /// Visits the `_ModelState`-level path of a property whose declared type is an `any`
-    /// existential, which may hold a child model (see `ContainerVisitor.visitExistential`).
+    /// existential, which may hold a child model (see `_ContainerVisitor.visitExistential`).
     /// Default forwards to `_visitModelStatePath`.
     mutating func _visitModelExistentialStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type)
     mutating func _visitModelExistentialStatePath<M: Model, T>(_ statePath: WritableKeyPath<M._ModelState, T>, forState: M.Type, visibility: PropertyVisibility)
 }
 
-public extension ModelVisitor {
+public extension _ModelVisitor {
     mutating func visit<T>(path: KeyPath<State, T>) { }
     mutating func visit<T>(path: WritableKeyPath<State, T>) { }
     mutating func visit<T>(path: WritableKeyPath<State, T>, visibility: PropertyVisibility) {
@@ -86,10 +86,10 @@ public extension ModelVisitor {
     }
 }
 
-public extension ModelVisitor where State: Model {
+public extension _ModelVisitor where State: Model {
     /// Default implementation for `_State`-level paths: composes via `_modelStateKeyPath`
     /// and delegates to the existing `visit(path:)` overloads. This preserves backward
-    /// compatibility — existing `ModelVisitor` implementations that only implement
+    /// compatibility — existing `_ModelVisitor` implementations that only implement
     /// `visit(path:)` continue to work unchanged when the macro emits `visitStatically(statePath:)`.
     mutating func visit<T>(statePath: WritableKeyPath<State._ModelState, T>) {
         visit(path: State._modelStateKeyPath.appending(path: statePath))
@@ -115,7 +115,7 @@ protocol ModelTransformer {
     func transform<M: Model>(_ model: inout M)
 }
 
-struct ModelTransformerVisitor<Root, Child, Transformer: ModelTransformer>: ModelVisitor {
+struct ModelTransformerVisitor<Root, Child, Transformer: ModelTransformer>: _ModelVisitor {
     var root: Root
     let path: WritableKeyPath<Root, Child>
     let transformer: Transformer
@@ -193,7 +193,7 @@ protocol ValueReducer {
     static func reduce<M: Model>(value: inout Value, model: M) -> Void
 }
 
-struct ReduceValueVisitor<Root, Child, Reducer: ValueReducer>: ModelVisitor {
+struct ReduceValueVisitor<Root, Child, Reducer: ValueReducer>: _ModelVisitor {
     let root: Root
     let path: WritableKeyPath<Root, Child>
     let reducer: Reducer.Type
@@ -242,7 +242,7 @@ struct ReduceValueVisitor<Root, Child, Reducer: ValueReducer>: ModelVisitor {
     }
 }
 
-struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>: ModelVisitor {
+struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>: _ModelVisitor {
     var value: Value
     var didAttemptToReplaceWithAnchoredModel = false
     let context: Context<M>
@@ -324,7 +324,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             // For self (readModel in Context.init): leave .live source intact so key path access
             // reads directly from Reference._state without going through the context subscript.
             if !isSelf {
-                value[keyPath: path].modelContext = ModelContext(context: childContext)
+                value[keyPath: path].modelContext = _ModelContext(context: childContext)
             }
         }
     }
@@ -454,7 +454,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                     if childContext !== element.modelContext.context || element.modelContext._source._isLive {
                         var registered = element
                         registered.withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
-                        registered.modelContext = ModelContext(context: childContext)
+                        registered.modelContext = _ModelContext(context: childContext)
                         collection[index] = registered
                         didChange = true
                     }
@@ -524,7 +524,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
 /// `visit<U: ModelContainer>` is called — the uncommon path of nested `ModelContainer` inside
 /// a collection element. For the common case (`@Model` children inside a `@ModelContainer` enum)
 /// the cursor is never constructed, saving 3 heap allocations per element.
-struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: ModelContainer & Identifiable>: ModelVisitor
+struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: ModelContainer & Identifiable>: _ModelVisitor
     where C: Sendable, C.Element == T, T.ID: Sendable, C.Index: Sendable {
     typealias State = T
     var value: T
@@ -579,7 +579,7 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
             value[keyPath: path].withContextAdded(
                 context: childCtx, containerPath: \.self, elementPath: \.self,
                 includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
-            value[keyPath: path].modelContext = ModelContext(context: childCtx)
+            value[keyPath: path].modelContext = _ModelContext(context: childCtx)
             didChange = true
         }
     }

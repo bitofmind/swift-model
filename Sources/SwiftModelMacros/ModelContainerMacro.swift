@@ -32,7 +32,7 @@ public struct ModelContainerMacro: ExtensionMacro {
 
             let visit: DeclSyntax =
             """
-            public func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+            public func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                 \(raw: visits.joined(separator: "\n"))
             }
             """
@@ -145,7 +145,7 @@ public struct ModelContainerMacro: ExtensionMacro {
             let containerDecl: DeclSyntax =
             """
             extension \(raw: type.trimmedDescription): \(raw: protocolName) {
-                public func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     switch self {
                     \(raw: visits.joined(separator: ""))
                     }

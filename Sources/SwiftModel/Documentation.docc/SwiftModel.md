@@ -26,7 +26,7 @@ SwiftModel lets you build an app's logic as a hierarchy of plain Swift structs a
 Key properties:
 
 - **No retain cycles — ever.** Models are structs. `[weak self]` is a compile error, not a convention.
-- **Exhaustive testing.** `ModelTester` tracks every state change, event, task, and callback. Anything you don't assert fails the test.
+- **Exhaustive testing.** `@Test(.modelTesting)` tracks every state change, event, task, and callback. Anything you don't assert fails the test.
 - **Built-in async lifetime.** `node.task { }` starts work tied to the model — automatically cancelled when the model deactivates.
 - **Any-thread safe.** Structural locking means no `@MainActor` discipline required in model code.
 
@@ -93,7 +93,6 @@ import Testing
 
 - ``ModelContainer``
 - ``ModelContainer()``
-- ``ContainerVisitor``
 - ``ModelRef``
 - ``ModelRef()``
 
@@ -125,13 +124,17 @@ import Testing
 
 - ``ModelRelation``
 
-### Context and Preferences
+### Local, Environment and Preference Storage
 
-- ``ModelContext``
+- ``LocalStorage``
+- ``LocalKeys``
+- ``EnvironmentStorage``
+- ``EnvironmentKeys``
+- ``PreferenceStorage``
+- ``PreferenceKeys``
 
 ### Testing
 
-- ``ModelTester``
 - ``TestProbe``
 - ``Exhaustivity``
 - ``ModelTestingDiagnostics``

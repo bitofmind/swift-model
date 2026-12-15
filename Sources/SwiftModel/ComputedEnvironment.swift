@@ -49,7 +49,7 @@ public struct ComputedEnvironment<Value: Sendable>: Hashable, Sendable {
         column: UInt = #column
     ) {
         storage = ContextStorage(
-            defaultValue: defaultValue,
+            storageDefault: defaultValue,
             propagation: .environment,
             function: function,
             fileID: fileID,

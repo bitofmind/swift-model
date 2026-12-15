@@ -75,7 +75,7 @@ struct ModelRefMacroTests {
                     }
                 }
 
-                public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(statePath: \.hovered)
                     visitor.visitStatically(statePath: \.count)
                 }
@@ -117,17 +117,17 @@ struct ModelRefMacroTests {
                     \Self._modelState
                 }
 
-                private nonisolated var _$modelContext: ModelContext<Self> {
+                private nonisolated var _$modelContext: _ModelContext<Self> {
                     get {
-                        ModelContext(_access: _$modelAccess, _source: _$modelSource)
+                        _ModelContext(_access: _$modelAccess, _source: _$modelSource)
                     }
                 }
 
-                public nonisolated var _context: ModelContextAccess<Self> {
-                    ModelContextAccess(_$modelContext)
+                public nonisolated var _context: _ModelContextAccess<Self> {
+                    _ModelContextAccess(_$modelContext)
                 }
 
-                public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+                public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                     _$modelAccess = update._$modelContext._access
                     _$modelSource = update._$modelContext._source
                 }
@@ -226,7 +226,7 @@ struct ModelRefMacroTests {
             }
 
             extension Selection: SwiftModel.ModelContainer {
-                public func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+                public func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
                     visitor.visitStatically(at: \.owned)
                 }
             }

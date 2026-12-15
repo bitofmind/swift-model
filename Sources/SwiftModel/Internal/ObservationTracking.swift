@@ -319,7 +319,7 @@ internal func update<T: Sendable>(
         // (memoize sentinels, environment/local storage, preferences, the
         // parents relationship) dispatch it via `Context.willAccessGapShadow`
         // — those would otherwise register only in Apple's one-shot tracking
-        // (`willAccessSyntheticPath`; `ModelContext.willAccess` short-circuits
+        // (`willAccessSyntheticPath`; `_ModelContext.willAccess` short-circuits
         // on `isInsideMemoizeObserve` for the whole observe() body), leaving
         // Gaps A/B open for synthetic dependencies.
         //

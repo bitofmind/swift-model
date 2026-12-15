@@ -145,22 +145,22 @@ public extension ModelNode {
 /// - `only == nil, excluding == nil`:  install for all fields (zero-arg `trackUndo()`)
 /// - `only != nil`:                    install only for fields whose backing path is in `only`
 /// - `excluding != nil`:               install for all fields except those in `excluding`
-private struct InstallUndoVisitor<M: Model>: ModelVisitor {
+private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
     typealias State = M
 
-    // Opt into `_ModelState`-level witness-table dispatch from `ContainerVisitor`. See
-    // `ModelVisitor._isModelStateVisitor` for why this replaced the old `as? any _ModelStateVisitor`.
+    // Opt into `_ModelState`-level witness-table dispatch from `_ContainerVisitor`. See
+    // `_ModelVisitor._isModelStateVisitor` for why this replaced the old `as? any _ModelStateVisitor`.
     var _isModelStateVisitor: Bool { true }
 
     let context: Context<M>
     let backend: any UndoBackend
-    let modelContext: ModelContext<M>
+    let modelContext: _ModelContext<M>
     // When non-nil, only these backing state paths are installed.
     nonisolated(unsafe) let only: Set<PartialKeyPath<M._ModelState>>?
     // When non-nil, skip these backing state paths (all-except variant).
     nonisolated(unsafe) let excluding: Set<PartialKeyPath<M._ModelState>>?
 
-    init(context: Context<M>, backend: any UndoBackend, modelContext: ModelContext<M>,
+    init(context: Context<M>, backend: any UndoBackend, modelContext: _ModelContext<M>,
          only: Set<PartialKeyPath<M._ModelState>>?) {
         self.context = context
         self.backend = backend
@@ -169,7 +169,7 @@ private struct InstallUndoVisitor<M: Model>: ModelVisitor {
         self.excluding = nil
     }
 
-    init(context: Context<M>, backend: any UndoBackend, modelContext: ModelContext<M>,
+    init(context: Context<M>, backend: any UndoBackend, modelContext: _ModelContext<M>,
          excluding: Set<PartialKeyPath<M._ModelState>>) {
         self.context = context
         self.backend = backend
@@ -185,7 +185,7 @@ private struct InstallUndoVisitor<M: Model>: ModelVisitor {
     }
 
     mutating func _visitModelStatePath<N: Model, T>(_ statePath: WritableKeyPath<N._ModelState, T>, forState _: N.Type) {
-        // ContainerVisitor always calls with N == M (V.State == the model this visitor was
+        // _ContainerVisitor always calls with N == M (V.State == the model this visitor was
         // created for), so the unsafeDowncast from WritableKeyPath<N._ModelState, T> to
         // WritableKeyPath<M._ModelState, T> is safe.
         let typedPath = unsafeDowncast(statePath, to: WritableKeyPath<M._ModelState, T>.self)
@@ -233,13 +233,13 @@ private func installPropertyUndoUnchecked<M: Model, T>(
     statePath: WritableKeyPath<M._ModelState, T>,
     context: Context<M>,
     backend: any UndoBackend,
-    modelContext: ModelContext<M>,
+    modelContext: _ModelContext<M>,
     useInitialCopy: Bool = false,
     isExistential: Bool = false
 ) {
     // All @Model stored properties are Sendable in practice (the macro enforces this).
     // We use nonisolated(unsafe) / unsafeBitCast to satisfy the Swift concurrency checker
-    // without adding a T: Sendable constraint that the ModelVisitor protocol cannot provide.
+    // without adding a T: Sendable constraint that the _ModelVisitor protocol cannot provide.
     let sendableStatePath = unsafeBitCast(statePath, to: (WritableKeyPath<M._ModelState, T> & Sendable).self)
 
     // One coalescer is shared across all properties registered for the same context/backend.
@@ -360,7 +360,7 @@ private func snapshotValue<T>(_ value: T, useInitialCopy: Bool) -> T {
 /// lock and no ordering cycle is possible.
 ///
 /// `@unchecked Sendable` also stands in for a `T: Sendable` constraint that the
-/// ModelVisitor protocol cannot provide; all @Model stored properties are Sendable in
+/// _ModelVisitor protocol cannot provide; all @Model stored properties are Sendable in
 /// practice (the macro enforces this).
 private final class LockedSendableBox<T>: @unchecked Sendable {
     private let lock = NSLock()

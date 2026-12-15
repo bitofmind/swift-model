@@ -10,7 +10,7 @@ import Dependencies
 // the focus is on async behaviour, cancel-in-flight, and probe calls. Tasks and probes
 // remain exhaustive; only .state is removed.
 
-@Suite(.modelTesting(.removing(.state)))
+@Suite(.modelTesting(exhaustivity: .removing(.state)))
 struct SearchTests {
 
     // MARK: Cancel-in-flight
@@ -130,7 +130,7 @@ struct SearchTests {
     /// withActivation lets callers inject extra setup after onActivate() without
     /// modifying SearchModel itself. Here we pre-set the query so the search fires
     /// automatically during activation — useful for testing pre-populated states.
-    @Test(.modelTesting(.removing(.tasks))) func withActivationPrePopulatesResults() async {
+    @Test(.modelTesting(exhaustivity: .removing(.tasks))) func withActivationPrePopulatesResults() async {
         let model = SearchModel()
             .withActivation { $0.query = "swift" }
             .withAnchor {
@@ -147,7 +147,7 @@ struct SearchTests {
 // FilterModel uses observeModifications(kinds: .properties) to autosave on any property change,
 // creating tasks that the test doesn't need to track. State changes (sortBy, language) are incidental.
 
-@Suite(.modelTesting(.removing(.state)))
+@Suite(.modelTesting(exhaustivity: .removing(.state)))
 struct FilterModelTests {
 
     /// FilterModel uses observeModifications() to detect any property change.

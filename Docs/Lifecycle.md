@@ -65,6 +65,28 @@ The options differ per API:
 - `onChange` takes `initial`, `removeDuplicates`, `coalesceUpdates` and `cancelPrevious` (plus `name` and `priority`); pass `cancelPrevious: true` for "latest wins".
 - `forEach` takes `cancelPrevious` (plus `name` and `priority`). Observation options go on the sequence instead: `Observed(initial:coalesceUpdates:)`, which always removes duplicates.
 
+#### Wait or restart
+
+When a change arrives while the previous run is still working, a helper either **waits** or **restarts**:
+
+| | Waits for the previous run (default) | Restarts: cancels the previous run |
+|---|---|---|
+| `task(id:)` | n/a | always |
+| `onChange(of:)` | default | `cancelPrevious: true` |
+| `forEach(_:)` | default | `cancelPrevious: true` |
+
+**Wait** finishes the running closure, then runs the next value. Every distinct value is handled, in order; only rapid bursts are merged when `coalesceUpdates` is on. Use it when each change must take effect, such as saving a draft or appending to a log:
+
+```swift
+node.onChange(of: draft) { _, draft in
+    await save(draft)          // the next draft is saved after this one finishes
+}
+```
+
+**Restart** cancels the running closure, waits for it to unwind, then starts the new value. Use it when only the latest value matters, such as a search as you type. `task(id:)` is the restart form of `onChange`, without the old value; `onChange(of:cancelPrevious: true)` restarts too and keeps the old value.
+
+The several-value form, `onChange(of: { (a, b) })`, passes only the new values. Passing old values too would mean wrapping a closure over a parameter pack, which the Swift compiler cannot yet build (it crashes, still in Swift 6.4). Keep the previous values in a local if you need them.
+
 `initial` defaults to `true` on purpose, unlike SwiftUI's `onChange`: a model typically sets up `onChange` in `onActivate` to keep derived state in sync, so it needs the current value as well as later changes. Pass `initial: false` to react to changes only.
 
 `Observed` is also usable directly as an `AsyncSequence` (`for await x in Observed { model.x }`).
@@ -220,6 +242,8 @@ func onActivate() {
     }
 }
 ```
+
+`observeModifications()` is a method on the model, not on `node`, so a parent or a view can observe a child: `child.observeModifications()`. `node` is for a model's own implementation.
 
 The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; marking a volatile property `@ModelExcluded(.modifications)` (or a storage key `excluded: .modifications`) keeps it from triggering it (`node.excludeFromModifications` is deprecated in favour of the attribute). A single `node.transaction` produces a single emission.
 

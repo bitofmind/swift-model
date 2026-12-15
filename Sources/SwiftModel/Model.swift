@@ -91,10 +91,10 @@ public protocol Model: ModelContainer, Identifiable, Sendable {
     func onActivate()
 
     /// Framework internal. Do not use directly — use `node` instead.
-    var _context: ModelContextAccess<Self> { get }
+    var _context: _ModelContextAccess<Self> { get }
 
     /// Framework internal. Do not call directly.
-    mutating func _updateContext(_ update: ModelContextUpdate<Self>)
+    mutating func _updateContext(_ update: _ModelContextUpdate<Self>)
 
     /// Framework internal. Returns `\Self._modelState` formed in the **concrete** type's context.
     ///

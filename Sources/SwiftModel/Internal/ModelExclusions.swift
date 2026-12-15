@@ -35,7 +35,7 @@ private final class LockedBox<Value>: @unchecked Sendable {
 }
 
 /// Collects the `_ModelState`-level paths of the properties marked `.modifications`.
-private struct ModificationExclusionCollector<State: Model>: ModelVisitor {
+private struct ModificationExclusionCollector<State: Model>: _ModelVisitor {
     var paths: [AnyKeyPath] = []
 
     var _isModelStateVisitor: Bool { true }
