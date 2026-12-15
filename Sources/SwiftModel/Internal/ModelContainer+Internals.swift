@@ -1,8 +1,8 @@
 import Foundation
 
 extension ModelContainer {
-    func visit<V: ModelVisitor>(with visitor: inout V, includeSelf: Bool) where V.State == Self {
-        var containerVisitor = ContainerVisitor<V>(modelVisitor: visitor)
+    func visit<V: _ModelVisitor>(with visitor: inout V, includeSelf: Bool) where V.State == Self {
+        var containerVisitor = _ContainerVisitor<V>(modelVisitor: visitor)
         if includeSelf {
             containerVisitor.visitDynamically(with: self, at: \.self)
         } else {

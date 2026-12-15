@@ -11,6 +11,7 @@ private struct EnvironmentValueFound: Error {
 ///
 /// Use `.local` (the default) for node-private state. Use `.environment` when you want a
 /// value set on an ancestor to be visible to all of its descendants without explicit passing.
+@_documentation(visibility: internal)
 public enum StoragePropagation: Sendable {
     /// Read and write only on this context. Default behavior.
     case local
@@ -58,6 +59,7 @@ public enum StoragePropagation: Sendable {
 /// - `.local` (default): the value is read and written on this node only.
 /// - `.environment`: writes store on this node; reads walk up to the nearest ancestor
 ///   that has set the value, returning `defaultValue` if none has.
+@_documentation(visibility: internal)
 public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
     public func hash(into hasher: inout Hasher) { hasher.combine(key) }
@@ -89,8 +91,21 @@ public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
     /// - Parameters:
     ///   - defaultValue: The value returned when no entry has been set.
     ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
+    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
     public init(
         defaultValue: Value,
+        propagation: StoragePropagation = .local,
+        function: StaticString = #function,
+        fileID: StaticString = #fileID,
+        line: UInt = #line,
+        column: UInt = #column
+    ) {
+        self.init(storageDefault: defaultValue, propagation: propagation, function: function, fileID: fileID, line: line, column: column)
+    }
+
+    /// Internal designated form of the public initializer above.
+    init(
+        storageDefault defaultValue: Value,
         propagation: StoragePropagation = .local,
         function: StaticString = #function,
         fileID: StaticString = #fileID,
@@ -115,6 +130,7 @@ public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
     ///   - defaultValue: The value returned when no entry has been set.
     ///   - key: An explicit stable key. Must be `Hashable` and `Sendable`.
     ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
+    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
     public init<K: Hashable & Sendable>(
         defaultValue: Value,
         key: K,
@@ -177,8 +193,21 @@ extension ContextStorage where Value: Equatable {
     /// - Parameters:
     ///   - defaultValue: The value returned when no entry has been set.
     ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
+    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
     public init(
         defaultValue: Value,
+        propagation: StoragePropagation = .local,
+        function: StaticString = #function,
+        fileID: StaticString = #fileID,
+        line: UInt = #line,
+        column: UInt = #column
+    ) {
+        self.init(storageDefault: defaultValue, propagation: propagation, function: function, fileID: fileID, line: line, column: column)
+    }
+
+    /// Internal designated form of the public initializer above.
+    init(
+        storageDefault defaultValue: Value,
         propagation: StoragePropagation = .local,
         function: StaticString = #function,
         fileID: StaticString = #fileID,
@@ -200,6 +229,7 @@ extension ContextStorage where Value: Equatable {
     ///   - defaultValue: The value returned when no entry has been set.
     ///   - key: An explicit stable key. Must be `Hashable` and `Sendable`.
     ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
+    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
     public init<K: Hashable & Sendable>(
         defaultValue: Value,
         key: K,
@@ -293,7 +323,7 @@ public struct LocalStorage<Value: Sendable>: Hashable, Sendable {
         column: UInt = #column
     ) {
         var storage = ContextStorage(
-            defaultValue: defaultValue,
+            storageDefault: defaultValue,
             propagation: .local,
             function: function,
             fileID: fileID,
@@ -318,7 +348,7 @@ extension LocalStorage where Value: Equatable {
         column: UInt = #column
     ) {
         var storage = ContextStorage(
-            defaultValue: defaultValue,
+            storageDefault: defaultValue,
             propagation: .local,
             function: function,
             fileID: fileID,
@@ -373,7 +403,7 @@ public struct EnvironmentStorage<Value: Sendable>: Hashable, Sendable {
         column: UInt = #column
     ) {
         var storage = ContextStorage(
-            defaultValue: defaultValue,
+            storageDefault: defaultValue,
             propagation: .environment,
             function: function,
             fileID: fileID,
@@ -398,7 +428,7 @@ extension EnvironmentStorage where Value: Equatable {
         column: UInt = #column
     ) {
         var storage = ContextStorage(
-            defaultValue: defaultValue,
+            storageDefault: defaultValue,
             propagation: .environment,
             function: function,
             fileID: fileID,

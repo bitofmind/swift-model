@@ -4,13 +4,15 @@ import IssueReporting
 import CustomDump
 
 /// The number of nanoseconds in one second (1,000,000,000).
+@available(*, deprecated, message: "Use a Duration, such as Task.sleep(for: .seconds(1)), or write the constant 1_000_000_000. nanosPerSecond is removed in 2.0.")
 public let nanosPerSecond: UInt64 = 1_000_000_000
 
 /// Drives a model through a test, providing exhaustive checking of state, events, tasks, and callbacks.
 ///
-/// > Note: `ModelTester` is the lower-level testing API. Prefer `@Test(.modelTesting)` with
-///   `withAnchor()` and the global `expect { }` / `require(_:)` functions — they provide the
-///   same exhaustion checking with less boilerplate.
+/// `ModelTester` is SwiftModel's own test harness. It has no public initializer, so only
+/// SwiftModel's tests create one. Use `@Test(.modelTesting)` with `withAnchor()` and the global
+/// `expect { }` / `require(_:)` functions instead. It becomes internal in 2.0.
+@_documentation(visibility: internal)
 ///
 /// When the tester is deallocated at the end of the test, it verifies that every state change,
 /// event, async task, and probe invocation has been explicitly asserted — so unexpected side
@@ -46,7 +48,7 @@ public final class ModelTester<M: Model> {
             // tracked properties triggers trackedRead → TestAccess.willAccess, which is
             // required for exhaustivity tracking (consuming recorded valueUpdates).
             var m = access.lock { access.lastState }
-            m._updateContext(ModelContextUpdate(ModelContext(context: access.context)))
+            m._updateContext(_ModelContextUpdate(_ModelContext(context: access.context)))
             m.modelContext.access = access
             return m
         }
@@ -60,26 +62,6 @@ public final class ModelTester<M: Model> {
         access.releaseLastSeen()
     }
 }
-
-public extension Model {
-    /// Anchors the model and returns it together with a `ModelTester` for exhaustive testing.
-    ///
-    /// > Deprecated: Use `@Test(.modelTesting)` with `model.withAnchor()`
-    ///   and the global `expect { }` / `require(_:)` functions instead:
-    ///
-    /// ```swift
-    /// @Test(.modelTesting) func example() async {
-    ///     let model = AppModel().withAnchor()
-    ///     model.incrementTapped()
-    ///     await expect { model.count == 1 }
-    /// }
-    /// ```
-    ///
-    /// - Parameters:
-    ///   - exhaustivity: Which side-effect categories must be explicitly asserted. Defaults to `.full`.
-    ///   - withDependencies: A closure to override dependencies injected into the model.
-}
-
 
 public extension Model {
     /// Asserts — inside an `expect { }` block — that this model sent the given typed event.
@@ -117,6 +99,7 @@ public extension Model {
     }
 }
 
+@_documentation(visibility: internal)
 public extension ModelTester {
     /// Controls which categories of side effects must be explicitly asserted before the tester
     /// is deallocated.
@@ -199,9 +182,9 @@ extension _ExhaustivityBits: CustomStringConvertible {
 ///
 /// **Relative factories** compose on top of the inherited scope's exhaustivity:
 /// ```swift
-/// @Suite(.modelTesting(.removing(.events)))    // → inherited − .events
-/// @Suite(.modelTesting(.adding(.transitions))) // → inherited + .transitions
-/// @Suite(.modelTesting(.inherited))            // → inherited, unchanged (the default)
+/// @Suite(.modelTesting(exhaustivity: .removing(.events)))    // → inherited − .events
+/// @Suite(.modelTesting(exhaustivity: .adding(.transitions))) // → inherited + .transitions
+/// @Suite(.modelTesting(exhaustivity: .inherited))            // → inherited, unchanged (the default)
 /// ```
 ///
 /// Scopes nest, and a scope that states no opinion inherits the enclosing one — the
@@ -313,7 +296,7 @@ public struct Exhaustivity: Sendable, ExpressibleByArrayLiteral {
     /// Returns an exhaustivity that adds the given categories to the inherited exhaustivity.
     ///
     /// ```swift
-    /// @Suite(.modelTesting(.adding(.transitions)))  // → inherited + .transitions
+    /// @Suite(.modelTesting(exhaustivity: .adding(.transitions)))  // → inherited + .transitions
     /// ```
     ///
     /// In free-context positions (e.g. `settle(resetting:)`) the implicit base is `.off`,
@@ -326,7 +309,7 @@ public struct Exhaustivity: Sendable, ExpressibleByArrayLiteral {
     /// Returns an exhaustivity that removes the given categories from the inherited exhaustivity.
     ///
     /// ```swift
-    /// @Suite(.modelTesting(.removing(.events)))  // → inherited − .events
+    /// @Suite(.modelTesting(exhaustivity: .removing(.events)))  // → inherited − .events
     /// ```
     ///
     /// In free-context positions (e.g. `settle(resetting:)`) the implicit base is `.full`,

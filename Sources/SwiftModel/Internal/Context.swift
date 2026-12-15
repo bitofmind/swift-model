@@ -530,9 +530,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     // Using a subscript on _ModelState guarantees no collision with user-defined properties on M.
     private var parentsObservationPath: KeyPath<M._ModelState, [ModelID]>&Sendable { \M._ModelState[_parentsObservationKey: _ParentsObservationKey()] }
 
-    // A ModelContext wrapping this context, used to delegate to the shared
+    // A _ModelContext wrapping this context, used to delegate to the shared
     // willAccess/didModify helpers which handle all observation paths uniformly.
-    private var modelContext: ModelContext<M> { ModelContext(context: self) }
+    private var modelContext: _ModelContext<M> { _ModelContext(context: self) }
 
     override func willAccessParents() {
         // Every key path below is an autoclosure argument: they are generic key paths with
@@ -548,7 +548,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     }
 
     override func willModifyParents() {
-        // willSet is called as part of the didModify closure returned by ModelContext.didModify.
+        // willSet is called as part of the didModify closure returned by _ModelContext.didModify.
         // Nothing needed here — the modify closure captures willSet/didSet together.
     }
 
@@ -901,14 +901,14 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
     }
 
-    /// Returns a ModelContext for use in context storage willAccess/didModify notifications.
+    /// Returns a _ModelContext for use in context storage willAccess/didModify notifications.
     ///
     /// Access is derived from task-locals (`ModelAccess.active` or `ModelAccess.current`),
     /// which are set by callers that need TestAccess tracking (predicate evaluation,
     /// task execution, and direct model method calls via LocalValues/EnvironmentContext/
     /// PreferenceValues wrapping their subscripts in `usingActiveAccess`).
-    private func metadataModelContext() -> ModelContext<M> {
-        var mc = ModelContext(context: self)
+    private func metadataModelContext() -> _ModelContext<M> {
+        var mc = _ModelContext(context: self)
         mc.access = ModelAccess.active ?? ModelAccess.current
         return mc
     }
@@ -1294,7 +1294,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// The M-level `path` is used for value read/write (via `_modelSeed` live source, which
     /// routes Model/Container writes through `stateTransaction`). The `statePath` is used for
     /// explicit notifications for scalar writes that bypass `stateTransaction`.
-    func transaction<Value, T>(at path: WritableKeyPath<M, Value>&Sendable, statePath: WritableKeyPath<M._ModelState, Value>&Sendable, isSame: ((Value, Value) -> Bool)?, modelContext: ModelContext<M>, modify: (inout Value) throws -> T) rethrows -> T {
+    func transaction<Value, T>(at path: WritableKeyPath<M, Value>&Sendable, statePath: WritableKeyPath<M._ModelState, Value>&Sendable, isSame: ((Value, Value) -> Bool)?, modelContext: _ModelContext<M>, modify: (inout Value) throws -> T) rethrows -> T {
         // Lock-order inversion guard — see the matching comment in
         // `beginDirectWrite` and
         // the `transaction(_:)` variant below (line ~1201) for the full
@@ -1498,7 +1498,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///
     /// `willAccessSyntheticPath` registers synthetic dependencies (memoize sentinels,
     /// environment/local storage, preferences, the parents relationship) ONLY with Apple's
-    /// one-shot `withObservationTracking`, and `ModelContext.willAccess` short-circuits for
+    /// one-shot `withObservationTracking`, and `_ModelContext.willAccess` short-circuits for
     /// the whole `observe()` body (`isInsideMemoizeObserve`). Without this dispatch the
     /// shadow never sees synthetic reads, leaving the Gap A/B registration races open for
     /// them: a synthetic-path write landing between one-shot registration windows is
@@ -2111,7 +2111,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// - Parameter path: The public key path of the property whose observers should be notified.
     ///   Typically the user-visible property path (e.g. `\.document`), not the backing storage path.
     /// - Parameter modelContext: The model context used to invoke `@Observable` / TestAccess notifications.
-    func touch<V>(_ path: WritableKeyPath<M, V>&Sendable, modelContext: ModelContext<M>) {
+    func touch<V>(_ path: WritableKeyPath<M, V>&Sendable, modelContext: _ModelContext<M>) {
         // Use a PathCollector as the active access so that reading via the normal _read accessor
         // triggers willAccess with the @_ModelTracked backing storage path(s).
         // This avoids any frozen-copy issues that arise when writing through a computed setter.
@@ -2440,7 +2440,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     if childContext !== element.modelContext.context {
                         var registered = element
                         registered.withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: true)
-                        registered.modelContext = ModelContext(context: childContext)
+                        registered.modelContext = _ModelContext(context: childContext)
                         collection[index] = registered
                         changed.append(registered)
                     } else {
@@ -3288,13 +3288,13 @@ let lastSeenTimeToLive: TimeInterval = 2
 /// When `readModel[keyPath: publicPath]` is called inside `usingActiveAccess(collector)`, the
 /// `@_ModelTracked`-generated `_read` accessor invokes `willAccess(from:at:)` with
 /// the *backing* key path (e.g. `\._count`).  `PathCollector` records both the backing path and a
-/// type-erased closure that can later call `ModelContext.invokeDidModify` with the correct generic
+/// type-erased closure that can later call `_ModelContext.invokeDidModify` with the correct generic
 /// type, bypassing the need to open an existential.
 private final class PathCollector<M: Model>: ModelAccess, @unchecked Sendable {
     /// Backing storage paths (M._ModelState-level) discovered via `willAccess`.
     var paths: [PartialKeyPath<M._ModelState>] = []
-    /// Type-erased closures; each calls `ModelContext.invokeDidModify(at:)` for one path.
-    var invokers: [(ModelContext<M>) -> Void] = []
+    /// Type-erased closures; each calls `_ModelContext.invokeDidModify(at:)` for one path.
+    var invokers: [(_ModelContext<M>) -> Void] = []
 
     init() { super.init(useWeakReference: false) }
 

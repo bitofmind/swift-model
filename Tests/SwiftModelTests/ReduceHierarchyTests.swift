@@ -492,7 +492,7 @@ struct ReduceHierarchyTests {
         withObservationTracking {
             // Access ancestor name via reduceHierarchy inside the tracking block.
             // Because GrandparentModel is @Observable, its ObservationRegistrar receives
-            // the access() call (via ModelContext.willAccess → observable.access(path:from:)),
+            // the access() call (via _ModelContext.willAccess → observable.access(path:from:)),
             // and the withObservationTracking block captures it globally.
             _ = leaf.node.mapHierarchy(for: .ancestors) { ($0 as? GrandparentModel)?.name }
         } onChange: {

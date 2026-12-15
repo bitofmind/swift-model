@@ -25,7 +25,7 @@ final class ThreadLocals: @unchecked Sendable {
     /// Set by the public `withUntrackedModelReads { }` scope. While `true`, the
     /// `_ModelSourceBox` read subscripts skip `trackedRead` entirely (no
     /// ObservationRegistrar access, no `ModelAccess.willAccess` dispatch, no child
-    /// access stamping) and `willAccessSyntheticPath` / `ModelContext.willAccess`
+    /// access stamping) and `willAccessSyntheticPath` / `_ModelContext.willAccess`
     /// return early — so reads register no observation dependencies anywhere.
     ///
     /// Unlike `forceDirectAccess`, reads still route through the context subscript
@@ -40,7 +40,7 @@ final class ThreadLocals: @unchecked Sendable {
     var didReplaceModelWithDestructedOrFrozenCopy = false
     var includeImplicitIDInMirror = false
     var includeChildrenInMirror = false
-    /// When non-nil, `ModelContext.mirror(of:children:)` operates in shallow snapshot mode.
+    /// When non-nil, `_ModelContext.mirror(of:children:)` operates in shallow snapshot mode.
     /// `0` means this is the root model — show its direct properties.
     /// Any positive value means this is a descendant model — return an empty mirror (type name only).
     /// Set via `threadLocals.withValue(0 as Int?, at: \.shallowMirrorDepth)` to scope to one snapshot.

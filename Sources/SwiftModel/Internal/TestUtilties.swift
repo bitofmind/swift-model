@@ -129,7 +129,7 @@ func propertyName<M: Model>(from model: M, anyPath path: AnyKeyPath) -> String? 
 }
 
 /// `IndexVisitor` matching a type-erased path.
-struct AnyIndexVisitor<State>: ModelVisitor {
+struct AnyIndexVisitor<State>: _ModelVisitor {
     let path: AnyKeyPath
     var foundIndex: Int?
     var index = 0
@@ -157,7 +157,7 @@ extension ModelContainer {
     }
 }
 
-struct IndexVisitor<State, Child>: ModelVisitor {
+struct IndexVisitor<State, Child>: _ModelVisitor {
     let path: WritableKeyPath<State, Child>
     var foundIndex: Int?
     var index = 0

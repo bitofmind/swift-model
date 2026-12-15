@@ -247,7 +247,7 @@ extension ModelMacro: MemberMacro {
 
         result.append(
         """
-        public nonisolated func visit<V: ModelVisitor<Self>>(with visitor: inout ContainerVisitor<V>) {
+        public nonisolated func visit<V: _ModelVisitor<Self>>(with visitor: inout _ContainerVisitor<V>) {
             \(raw: visits.joined(separator: "\n"))
         }
         """
@@ -446,39 +446,39 @@ extension ModelMacro: MemberMacro {
             """)
         }
 
-        // Computed _$modelContext: assembles a ModelContext<Self> from the two stored properties.
+        // Computed _$modelContext: assembles a _ModelContext<Self> from the two stored properties.
         // For types with no tracked vars, it falls back to a simple stored context.
         if trackedMutableVars.isEmpty {
             result.append(
             """
-            var _$modelContext: ModelContext<Self> = .init()
+            var _$modelContext: _ModelContext<Self> = .init()
             """)
         } else {
             result.append(
             """
-            private nonisolated var _$modelContext: ModelContext<Self> {
-                get { ModelContext(_access: _$modelAccess, _source: _$modelSource) }
+            private nonisolated var _$modelContext: _ModelContext<Self> {
+                get { _ModelContext(_access: _$modelAccess, _source: _$modelSource) }
             }
             """)
         }
 
         result.append(
         """
-        public nonisolated var _context: ModelContextAccess<Self> { ModelContextAccess(_$modelContext) }
+        public nonisolated var _context: _ModelContextAccess<Self> { _ModelContextAccess(_$modelContext) }
         """)
 
         // _updateContext: sets both stored props from the update token.
         if trackedMutableVars.isEmpty {
             result.append(
             """
-            public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+            public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                 _$modelContext = update._$modelContext
             }
             """)
         } else {
             result.append(
             """
-            public nonisolated mutating func _updateContext(_ update: ModelContextUpdate<Self>) {
+            public nonisolated mutating func _updateContext(_ update: _ModelContextUpdate<Self>) {
                 _$modelAccess = update._$modelContext._access
                 _$modelSource = update._$modelContext._source
             }
