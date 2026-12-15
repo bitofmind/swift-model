@@ -40,7 +40,7 @@ public extension ModelNode {
     ///   - priority: The priority of the task.
     ///   - perform: Called for each change, receiving `(oldValue, newValue)`.
     ///   - catch: Called if `perform` throws an error.
-    /// - Returns: A `Cancellable` to stop observation before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop observation before the model deactivates.
     @discardableResult
     func onChange<Value: Equatable & Sendable>(
         of id: @Sendable @autoclosure @escaping () -> Value,
@@ -58,7 +58,7 @@ public extension ModelNode {
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable (Value, Value) async throws -> Void,
         `catch` onError: @escaping @Sendable (Error) -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         _onChangeImpl(id: id, initial: initial, removeDuplicates: removeDuplicates, coalesceUpdates: coalesceUpdates, cancelPrevious: cancelPrevious, name: name, function: function, isDetached: isDetached, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column, perform: operation, catch: onError)
     }
 
@@ -76,7 +76,7 @@ public extension ModelNode {
     ///   - isDetached: If `true`, starts the underlying task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
     ///   - perform: Called for each change, receiving `(oldValue, newValue)`.
-    /// - Returns: A `Cancellable` to stop observation before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop observation before the model deactivates.
     @discardableResult
     func onChange<Value: Equatable & Sendable>(
         of id: @Sendable @autoclosure @escaping () -> Value,
@@ -93,7 +93,7 @@ public extension ModelNode {
         line: UInt = #line,
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable (Value, Value) async -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         _onChangeImpl(id: id, initial: initial, removeDuplicates: removeDuplicates, coalesceUpdates: coalesceUpdates, cancelPrevious: cancelPrevious, name: name, function: function, isDetached: isDetached, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column, perform: operation, catch: { _ in })
     }
 
@@ -123,7 +123,7 @@ public extension ModelNode {
     ///   - priority: The priority of the task.
     ///   - perform: Called for each change, receiving the emission-time values.
     ///   - catch: Called if `perform` throws.
-    /// - Returns: A `Cancellable` to stop observation before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop observation before the model deactivates.
     @discardableResult
     func onChange<each Value: Equatable & Sendable>(
         of id: @Sendable @escaping () -> (repeat each Value),
@@ -141,7 +141,7 @@ public extension ModelNode {
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable ((repeat each Value)) async throws -> Void,
         `catch` onError: @escaping @Sendable (Error) -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         // Pass `operation` directly — no lambda wrapper. Same SILGen constraint as pack task(id:):
         // wrapping would require calling a pack-typed closure from a non-pack closure body, which
         // triggers a compiler crash. forEach receives it as (S.Element) async throws -> Void and
@@ -176,7 +176,7 @@ public extension ModelNode {
     ///   - isDetached: If `true`, starts the underlying task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
     ///   - perform: Called for each change, receiving the emission-time values.
-    /// - Returns: A `Cancellable` to stop observation before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop observation before the model deactivates.
     @discardableResult
     func onChange<each Value: Equatable & Sendable>(
         of id: @Sendable @escaping () -> (repeat each Value),
@@ -193,7 +193,7 @@ public extension ModelNode {
         line: UInt = #line,
         column: UInt = #column,
         @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable ((repeat each Value)) async -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         let op: @Sendable ((repeat each Value)) async throws -> Void = operation
         return forEach(
             Observed(initial: initial, removeDuplicates: removeDuplicates, coalesceUpdates: coalesceUpdates) { id() },
@@ -246,15 +246,15 @@ public extension ModelNode {
     ///   - catch: Called if the sequence throws, or if `operation` throws and
     ///     `abortIfOperationThrows` is `true`. When omitted, unhandled errors are reported via
     ///     `reportIssue` (failing tests in test mode, triggering an assertion in debug builds).
-    /// - Returns: A `Cancellable` to stop iteration before the model deactivates.
+    /// - Returns: A `ModelCancellable` to stop iteration before the model deactivates.
 #if swift(>=6.2)
     @discardableResult
-    func forEach<S: AsyncSequence&Sendable>(_ sequence: S, name: String? = nil, function: StaticString = #function, cancelPrevious: Bool = false, abortIfOperationThrows: Bool = false, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable (S.Element) async throws -> Void, `catch` onError: (@Sendable (Error) -> Void)? = nil) -> Cancellable where S.AsyncIterator: SendableMetatype, S.Element: Sendable {
+    func forEach<S: AsyncSequence&Sendable>(_ sequence: S, name: String? = nil, function: StaticString = #function, cancelPrevious: Bool = false, abortIfOperationThrows: Bool = false, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable (S.Element) async throws -> Void, `catch` onError: (@Sendable (Error) -> Void)? = nil) -> ModelCancellable where S.AsyncIterator: SendableMetatype, S.Element: Sendable {
         _forEachImpl(sequence, name: name, function: function, cancelPrevious: cancelPrevious, abortIfOperationThrows: abortIfOperationThrows, isDetached: isDetached, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column, perform: operation, catch: onError)
     }
 #else
     @discardableResult
-    func forEach<S: AsyncSequence&Sendable>(_ sequence: S, name: String? = nil, function: StaticString = #function, cancelPrevious: Bool = false, abortIfOperationThrows: Bool = false, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable (S.Element) async throws -> Void, `catch` onError: (@Sendable (Error) -> Void)? = nil) -> Cancellable where S.Element: Sendable {
+    func forEach<S: AsyncSequence&Sendable>(_ sequence: S, name: String? = nil, function: StaticString = #function, cancelPrevious: Bool = false, abortIfOperationThrows: Bool = false, isDetached: Bool = false, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, @_inheritActorContext @_implicitSelfCapture perform operation: @escaping @Sendable (S.Element) async throws -> Void, `catch` onError: (@Sendable (Error) -> Void)? = nil) -> ModelCancellable where S.Element: Sendable {
         _forEachImpl(sequence, name: name, function: function, cancelPrevious: cancelPrevious, abortIfOperationThrows: abortIfOperationThrows, isDetached: isDetached, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column, perform: operation, catch: onError)
     }
 #endif
@@ -275,7 +275,7 @@ public extension ModelNode {
         column: UInt,
         perform operation: @escaping @Sendable (Value, Value) async throws -> Void,
         catch onError: @escaping @Sendable (Error) -> Void
-    ) -> Cancellable {
+    ) -> ModelCancellable {
         guard let context = enforcedContext() else { return EmptyCancellable() }
 
         // Track the previous emission. Seed with the current value when `initial: false` so
@@ -387,7 +387,7 @@ public extension ModelNode {
         }
     }
 
-    private func _forEachImpl<S: AsyncSequence&Sendable>(_ sequence: S, name: String?, function: StaticString, cancelPrevious: Bool, abortIfOperationThrows: Bool, isDetached: Bool, priority: TaskPriority?, fileID: StaticString, filePath: StaticString, line: UInt, column: UInt, perform operation: @escaping @Sendable (S.Element) async throws -> Void, `catch` onError: (@Sendable (Error) -> Void)?) -> Cancellable where S.Element: Sendable {
+    private func _forEachImpl<S: AsyncSequence&Sendable>(_ sequence: S, name: String?, function: StaticString, cancelPrevious: Bool, abortIfOperationThrows: Bool, isDetached: Bool, priority: TaskPriority?, fileID: StaticString, filePath: StaticString, line: UInt, column: UInt, perform operation: @escaping @Sendable (S.Element) async throws -> Void, `catch` onError: (@Sendable (Error) -> Void)?) -> ModelCancellable where S.Element: Sendable {
         guard let context = enforcedContext() else { return EmptyCancellable() }
 
         // When no catch handler is provided, surface unhandled errors via reportIssue.

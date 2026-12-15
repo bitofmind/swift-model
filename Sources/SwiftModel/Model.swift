@@ -242,7 +242,7 @@ public extension Model {
     /// ```
     ///
     /// To enable debugging only temporarily on a live model, use `debug()` on the model
-    /// directly, which returns a `Cancellable` you can cancel when you're done:
+    /// directly, which returns a `ModelCancellable` you can cancel when you're done:
     ///
     /// ```swift
     /// let cancel = model.debug()

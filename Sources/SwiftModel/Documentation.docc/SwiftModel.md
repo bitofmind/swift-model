@@ -109,7 +109,7 @@ import Testing
 
 ### Async Work
 
-- ``Cancellable``
+- ``ModelCancellable``
 - ``SignalCause``
 
 ### Observation

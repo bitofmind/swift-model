@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Deprecated
+
+- **`Cancellable` is renamed `ModelCancellable`**, in line with the library's other `Model…` types. `node.task`, `forEach`, `onChange` and the other helpers return one. The old name clashed with Combine's `Cancellable` in any file that imports both, so a stored handle had to be written `SwiftModel.Cancellable`. `Cancellable` stays as a deprecated alias with a fix-it, so existing stored properties and conformers keep compiling.
+
 ---
 
 ## [1.10.1] — Low-priority test work no longer starves
