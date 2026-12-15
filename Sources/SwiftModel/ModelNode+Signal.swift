@@ -46,7 +46,7 @@ public extension ModelNode {
     ///   handlers always run concurrently.
     /// - With `once`, the handler runs at most one time in total — on the first request,
     ///   or on removal if no request reached it before.
-    /// - Cancelling the returned ``Cancellable`` (or ``cancelAll(for:)`` on a key it was
+    /// - Cancelling the returned ``ModelCancellable`` (or ``cancelAll(for:)`` on a key it was
     ///   registered under) unregisters the handler: it won't run again, not even on
     ///   removal.
     ///
@@ -63,9 +63,9 @@ public extension ModelNode {
     ///   - cancelPrevious: A new run cancels the running one instead of waiting for it.
     ///   - name: Optional name for diagnostics; synthesized from the call site if omitted.
     ///   - perform: The work, given the ``SignalCause``.
-    /// - Returns: A ``Cancellable`` that unregisters the handler.
+    /// - Returns: A ``ModelCancellable`` that unregisters the handler.
     @discardableResult
-    func onSignal(_ key: some Hashable & Sendable, once: Bool = false, cancelPrevious: Bool = false, name: String? = nil, function: StaticString = #function, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, perform: @escaping @Sendable (SignalCause) async -> Void) -> Cancellable {
+    func onSignal(_ key: some Hashable & Sendable, once: Bool = false, cancelPrevious: Bool = false, name: String? = nil, function: StaticString = #function, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, perform: @escaping @Sendable (SignalCause) async -> Void) -> ModelCancellable {
         _registerSignalHandler(match: .key(CancellableKey(key: key)), once: once, cancelPrevious: cancelPrevious, name: name, function: function, priority: priority, fileAndLine: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), perform: perform)
     }
 
@@ -74,7 +74,7 @@ public extension ModelNode {
     ///
     /// Same semantics as ``onSignal(_:once:cancelPrevious:name:function:priority:fileID:filePath:line:column:perform:)``.
     @discardableResult
-    func onSignal(once: Bool = false, cancelPrevious: Bool = false, name: String? = nil, function: StaticString = #function, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, perform: @escaping @Sendable (SignalCause) async -> Void) -> Cancellable {
+    func onSignal(once: Bool = false, cancelPrevious: Bool = false, name: String? = nil, function: StaticString = #function, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, perform: @escaping @Sendable (SignalCause) async -> Void) -> ModelCancellable {
         _registerSignalHandler(match: .any, once: once, cancelPrevious: cancelPrevious, name: name, function: function, priority: priority, fileAndLine: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), perform: perform)
     }
 
@@ -97,9 +97,9 @@ public extension ModelNode {
     ///
     /// It is a removal-only signal handler: never reached by ``signal(_:to:)``, run
     /// exactly once on removal. Capture what the work needs; don't touch `node` in it.
-    /// Cancelling the returned ``Cancellable`` unregisters it.
+    /// Cancelling the returned ``ModelCancellable`` unregisters it.
     @discardableResult
-    func onTeardown(_ name: String? = nil, function: StaticString = #function, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, operation: @escaping @Sendable () async -> Void) -> Cancellable {
+    func onTeardown(_ name: String? = nil, function: StaticString = #function, priority: TaskPriority? = nil, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, operation: @escaping @Sendable () async -> Void) -> ModelCancellable {
         _registerSignalHandler(match: .removalOnly, once: true, cancelPrevious: false, name: name, function: function, priority: priority, fileAndLine: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column)) { _ in
             await operation()
         }
@@ -133,7 +133,7 @@ public extension ModelNode {
 }
 
 private extension ModelNode {
-    func _registerSignalHandler(match: SignalHandler.Match, once: Bool, cancelPrevious: Bool, name: String?, function: StaticString, priority: TaskPriority?, fileAndLine: FileAndLine, perform: @escaping @Sendable (SignalCause) async -> Void) -> Cancellable {
+    func _registerSignalHandler(match: SignalHandler.Match, once: Bool, cancelPrevious: Bool, name: String?, function: StaticString, priority: TaskPriority?, fileAndLine: FileAndLine, perform: @escaping @Sendable (SignalCause) async -> Void) -> ModelCancellable {
         guard let context = enforcedContext() else { return EmptyCancellable() }
         // Resolved NOW, while the model is live: by the final `.removed` call the context
         // is sealed and its root may be gone.
