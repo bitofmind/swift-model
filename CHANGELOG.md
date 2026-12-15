@@ -26,6 +26,16 @@ These deprecations prepare for 2.0, which only removes what 1.x has deprecated. 
 - **`ModelContext`, `ModelContextAccess`, `ModelContextUpdate`, `ModelVisitor` and `ContainerVisitor`** are renamed with a leading underscore (`_ModelContext` and so on). They exist only for code the `@Model` macro generates, which now uses the new names. The old names are deprecated aliases.
 - **`Cancellable` is renamed `ModelCancellable`**, in line with the library's other `Model…` types. `node.task`, `forEach`, `onChange` and the other helpers return one. The old name clashed with Combine's `Cancellable` in any file that imports both, so a stored handle had to be written `SwiftModel.Cancellable`. `Cancellable` stays as a deprecated alias with a fix-it, so existing stored properties and conformers keep compiling.
 - **Assigning through `node.preference`** (`node.preference.badgeCount = 3`). Reading `node.preference.badgeCount` returns the aggregate over the node's subtree, but assigning set only this node's contribution, so `node.preference.badgeCount += 1` silently stored the aggregate plus one as this node's share. Write with `node.setPreference(\.badgeCount, 3)` instead. Reading is unchanged.
+- **The event streams are renamed `events(…)`, with labels that say what they filter.** They return a stream of many events, and `of:` (one event value) was easy to mix up with `ofType:` (a type). The old names are deprecated with fix-its:
+
+  | Before | After |
+  |---|---|
+  | `node.event()` | `node.events()` |
+  | `node.event(ofType: AppEvent.self)` | `node.events(ofType: AppEvent.self)` |
+  | `node.event(fromType: Child.self)` | `node.events(from: Child.self)` |
+  | `node.event(ofType: E.self, fromType: Child.self)` | `node.events(ofType: E.self, from: Child.self)` |
+  | `node.event(of: .saved)` | `node.events(matching: .saved)` |
+  | `node.event(of: .saved, fromType: Child.self)` | `node.events(matching: .saved, from: Child.self)` |
 
 ### Fixed
 

@@ -281,7 +281,7 @@ extension SimpleDep: DependencyKey {
 /// A dependency that listens for HostEvent.ping sent to it explicitly.
 @Model private struct ListeningDep {
     func onActivate() {
-        node.forEach(node.event(ofType: HostEvent.self)) { event in
+        node.forEach(node.events(ofType: HostEvent.self)) { event in
             switch event {
             case .ping:
                 node.testResult.add("ping-received")
@@ -322,7 +322,7 @@ extension SendingDep: DependencyKey {
     @ModelDependency var dep: SendingDep
 
     func onActivate() {
-        node.forEach(node.event(ofType: DepEvent.self)) { event in
+        node.forEach(node.events(ofType: DepEvent.self)) { event in
             switch event {
             case .fired:
                 node.testResult.add("dep-event-received")

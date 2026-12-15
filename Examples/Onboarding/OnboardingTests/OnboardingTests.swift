@@ -49,7 +49,7 @@ struct SignUpTests {
     // MARK: Credentials → Profile
 
     /// Valid credentials: CredentialsStepModel sends .continued(email:password:) via
-    /// node.send(). SignUpModel receives it via node.event(fromType:) and pushes .profile
+    /// node.send(). SignUpModel receives it via node.events(from:) and pushes .profile
     /// onto the NavigationStack path.
     @Test func validCredentialsAdvancesToProfile() async {
         let model = makeModel()
@@ -231,7 +231,7 @@ struct SignUpTests {
 // the interesting assertions are the error properties and probe calls.
 // Events are sent by continueTapped() and consumed by probes in the tests below, so
 // removing .events avoids duplicating the assertion via didSend().
-// Tests install node.forEach(event(fromType:)) listeners — these tasks run for the full
+// Tests install node.forEach(events(from:)) listeners — these tasks run for the full
 // test lifetime and are test infrastructure, not effects under test.
 // Local state (hasAttemptedSubmit) is internal to the model's validation bookkeeping.
 
@@ -257,7 +257,7 @@ struct CredentialsStepModelTests {
         let probe = TestProbe("continued event")
         let model = makeModel()
 
-        model.node.forEach(model.node.event(fromType: CredentialsStepModel.self)) { event, _ in
+        model.node.forEach(model.node.events(from: CredentialsStepModel.self)) { event, _ in
             if case .continued(let email, _) = event {
                 probe.call(email)
             }
@@ -279,7 +279,7 @@ struct CredentialsStepModelTests {
             e.contains("@") ? nil : "Enter a valid email address."
         })
 
-        model.node.forEach(model.node.event(fromType: CredentialsStepModel.self)) { _, _ in
+        model.node.forEach(model.node.events(from: CredentialsStepModel.self)) { _, _ in
             probe.call("event")
         }
 
@@ -300,7 +300,7 @@ struct CredentialsStepModelTests {
         let probe = TestProbe("continued event")
         let model = makeModel()
 
-        model.node.forEach(model.node.event(fromType: CredentialsStepModel.self)) { _, _ in
+        model.node.forEach(model.node.events(from: CredentialsStepModel.self)) { _, _ in
             probe.call("event")
         }
 
@@ -342,7 +342,7 @@ struct CredentialsStepModelTests {
 // Availability-check behaviour: username field changes drive async network calls;
 // state changes on username are input and isCheckingAvailability is a transient loading flag.
 // Events are consumed via probes, so .events is also removed to avoid duplication.
-// sendsEventOnValidUsername installs a node.forEach(event(fromType:)) listener — a
+// sendsEventOnValidUsername installs a node.forEach(events(from:)) listener — a
 // long-lived test-infrastructure task that runs for the full test duration.
 
 @Suite(.modelTesting(exhaustivity: .removing([.state, .events, .local, .tasks])))
@@ -391,7 +391,7 @@ struct ProfileStepModelTests {
             $0.signUpClient = .previewValue
         }
 
-        model.node.forEach(model.node.event(fromType: ProfileStepModel.self)) { event, _ in
+        model.node.forEach(model.node.events(from: ProfileStepModel.self)) { event, _ in
             if case .continued(let username, _) = event {
                 probe.call(username)
             }

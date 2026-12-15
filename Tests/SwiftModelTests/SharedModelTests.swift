@@ -160,7 +160,7 @@ private struct EventParent {
     }
 
     func onActivate() {
-        node.forEach(node.event(ofType: String.self)) {
+        node.forEach(node.events(ofType: String.self)) {
             node.testResult.add("P" + $0)
         }
     }
@@ -175,7 +175,7 @@ private struct EventChild: Equatable {
     }
 
     func onActivate() {
-        node.forEach(node.event(ofType: String.self)) {
+        node.forEach(node.events(ofType: String.self)) {
             node.testResult.add("C" + $0)
         }
     }

@@ -35,7 +35,7 @@ import IdentifiedCollections
     enum Event: Sendable { case childUpdated }
 
     func onActivate() {
-        node.forEach(node.event(fromType: BenchChild.self)) { event, _ in
+        node.forEach(node.events(from: BenchChild.self)) { event, _ in
             count += 1
         }
     }

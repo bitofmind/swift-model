@@ -228,7 +228,7 @@ public extension ModelNode {
     ///     }
     ///
     ///     // React to child events
-    ///     node.forEach(node.event(fromType: ChildModel.self)) { event, child in
+    ///     node.forEach(node.events(from: ChildModel.self)) { event, child in
     ///         handleEvent(event, from: child)
     ///     }
     /// }

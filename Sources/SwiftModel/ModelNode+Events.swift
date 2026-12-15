@@ -14,7 +14,7 @@ public extension ModelNode {
     /// node.send(.reset, to: .descendants)
     /// ```
     ///
-    /// Parent models receive the event via `node.event(fromType:)` or `node.forEach(node.event(...))`.
+    /// Parent models receive the event via `node.events(from:)` or `node.forEach(node.events(...))`.
     ///
     /// - Parameters:
     ///   - event: The event value to send.
@@ -29,7 +29,7 @@ public extension ModelNode {
     /// Sends a typed event that is not the model's own `Event` type.
     ///
     /// Use this overload to send events of an arbitrary type — for example, a shared event enum
-    /// defined outside the model. Recipients use `node.event(ofType:)` to receive it.
+    /// defined outside the model. Recipients use `node.events(ofType:)` to receive it.
     ///
     /// - Parameters:
     ///   - event: The event value to send.
@@ -45,9 +45,9 @@ public extension ModelNode {
 public extension ModelNode {
     /// Returns a stream of all events sent from this model or any of its descendants, typed as `Any`.
     ///
-    /// Prefer the typed overloads (`event(ofType:)`, `event(fromType:)`) over this one.
+    /// Prefer the typed overloads (`events(ofType:)`, `events(from:)`) over this one.
     /// Use this only when the event type is not known at compile time.
-    func event() -> AsyncStream<Any&Sendable> {
+    func events() -> AsyncStream<Any&Sendable> {
         guard let context = enforcedContext() else { return .never }
         return context.events().map(\.event).eraseToStream()
     }
@@ -55,11 +55,11 @@ public extension ModelNode {
     /// Returns a stream of events of type `Event` sent from this model or any of its descendants.
     ///
     /// ```swift
-    /// node.forEach(node.event(ofType: AppEvent.self)) { event in
+    /// node.forEach(node.events(ofType: AppEvent.self)) { event in
     ///     handleAppEvent(event)
     /// }
     /// ```
-    func event<Event: Sendable>(ofType eventType: Event.Type) -> AsyncStream<Event> {
+    func events<Event: Sendable>(ofType eventType: Event.Type) -> AsyncStream<Event> {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let e = $0.event as? Event else { return nil }
@@ -74,14 +74,14 @@ public extension ModelNode {
     ///
     /// ```swift
     /// func onActivate() {
-    ///     node.forEach(node.event(fromType: CounterModel.self)) { event, counter in
+    ///     node.forEach(node.events(from: CounterModel.self)) { event, counter in
     ///         switch event {
     ///         case .incrementTapped: totalCount += 1
     ///         }
     ///     }
     /// }
     /// ```
-    func event<FromModel: Model>(fromType modelType: FromModel.Type) -> AsyncStream<(event: FromModel.Event, model: FromModel)> where FromModel.Event: Sendable {
+    func events<FromModel: Model>(from modelType: FromModel.Type) -> AsyncStream<(event: FromModel.Event, model: FromModel)> where FromModel.Event: Sendable {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let event = $0.event as? FromModel.Event, let model = $0.model as? FromModel else { return nil }
@@ -91,18 +91,18 @@ public extension ModelNode {
 
     /// Returns a stream of events of type `Event` sent by models of type `FromModel` within this subtree.
     ///
-    /// Combines the filters of `event(ofType:)` and `event(fromType:)`: only events whose type
+    /// Combines the filters of `events(ofType:)` and `events(from:)`: only events whose type
     /// matches `eventType` **and** whose sender matches `fromType` are emitted.
     ///
     /// Use this when a model type sends more than one event type (e.g. a shared generic event enum)
     /// and you want to narrow by both the event type and the sender type:
     ///
     /// ```swift
-    /// node.forEach(node.event(ofType: NetworkEvent.self, fromType: FeedModel.self)) { event, feed in
+    /// node.forEach(node.events(ofType: NetworkEvent.self, from: FeedModel.self)) { event, feed in
     ///     handleNetworkEvent(event, from: feed)
     /// }
     /// ```
-    func event<Event: Sendable, FromModel: Sendable>(ofType eventType: Event.Type, fromType modelType: FromModel.Type) -> AsyncStream<(event: Event, model: FromModel)> {
+    func events<Event: Sendable, FromModel: Sendable>(ofType eventType: Event.Type, from modelType: FromModel.Type) -> AsyncStream<(event: Event, model: FromModel)> {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let event = $0.event as? Event, let model = $0.model as? FromModel else { return nil }
@@ -114,15 +114,15 @@ public extension ModelNode {
 public extension ModelNode {
     /// Returns a stream that emits `()` each time the specified event is sent from this model.
     ///
-    /// Filters to exactly this sender (not descendants). Use `event(of:)` on a parent node if
+    /// Filters to exactly this sender (not descendants). Use `events(matching:)` on a parent node if
     /// you want to match from any descendant.
     ///
     /// ```swift
-    /// node.forEach(node.event(of: .saveTapped)) {
+    /// node.forEach(node.events(matching: .saveTapped)) {
     ///     await save()
     /// }
     /// ```
-    func event(of event: M.Event) -> AsyncStream<()> where M.Event: Equatable&Sendable {
+    func events(matching event: M.Event) -> AsyncStream<()> where M.Event: Equatable&Sendable {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let e = $0.event as? M.Event, e == event, $0.context === context else { return nil }
@@ -132,16 +132,16 @@ public extension ModelNode {
 
     /// Returns a stream that emits `()` each time the specified event value is sent from this model or any descendant.
     ///
-    /// Unlike `event(of:)` with no type parameter (which filters to this sender only), this
+    /// Unlike `events(matching:)` with no type parameter (which filters to this sender only), this
     /// generic overload matches the event value anywhere in the subtree regardless of sender type.
     ///
     /// ```swift
     /// // React whenever any descendant sends .loggedOut:
-    /// node.forEach(node.event(of: AppEvent.loggedOut)) {
+    /// node.forEach(node.events(matching: AppEvent.loggedOut)) {
     ///     showLoginScreen()
     /// }
     /// ```
-    func event<Event: Equatable&Sendable>(of event: Event) -> AsyncStream<()> {
+    func events<Event: Equatable&Sendable>(matching event: Event) -> AsyncStream<()> {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let e = $0.event as? Event, e == event else { return nil }
@@ -155,11 +155,11 @@ public extension ModelNode {
     /// instance that sent the event, useful when you need to act on the specific sender:
     ///
     /// ```swift
-    /// node.forEach(node.event(of: .deleteRequested, fromType: ItemModel.self)) { item in
+    /// node.forEach(node.events(matching: .deleteRequested, from: ItemModel.self)) { item in
     ///     items.removeAll { $0 === item }
     /// }
     /// ```
-    func event<FromModel: Model>(of event: FromModel.Event, fromType modelType: FromModel.Type) -> AsyncStream<FromModel> where FromModel.Event: Equatable&Sendable {
+    func events<FromModel: Model>(matching event: FromModel.Event, from modelType: FromModel.Type) -> AsyncStream<FromModel> where FromModel.Event: Equatable&Sendable {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let e = $0.event as? FromModel.Event, e == event, let model = $0.model as? FromModel else { return nil }
@@ -173,17 +173,43 @@ public extension ModelNode {
     /// shared event enum that is not their own associated `Event` type:
     ///
     /// ```swift
-    /// node.forEach(node.event(of: SharedEvent.logout, fromType: SessionModel.self)) { session in
+    /// node.forEach(node.events(matching: SharedEvent.logout, from: SessionModel.self)) { session in
     ///     handleLogout(from: session)
     /// }
     /// ```
-    func event<Event: Equatable&Sendable, FromModel: Sendable>(of event: Event, fromType modelType: FromModel.Type) -> AsyncStream<FromModel> {
+    func events<Event: Equatable&Sendable, FromModel: Sendable>(matching event: Event, from modelType: FromModel.Type) -> AsyncStream<FromModel> {
         guard let context = enforcedContext() else { return .never }
         return context.events().compactMap {
             guard let e = $0.event as? Event, e == event, let model = $0.model as? FromModel else { return nil }
             return model
         }.eraseToStream()
     }
+}
+
+public extension ModelNode {
+    @available(*, deprecated, renamed: "events()")
+    func event() -> AsyncStream<Any&Sendable> { events() }
+
+    @available(*, deprecated, renamed: "events(ofType:)")
+    func event<Event: Sendable>(ofType eventType: Event.Type) -> AsyncStream<Event> { events(ofType: eventType) }
+
+    @available(*, deprecated, renamed: "events(from:)")
+    func event<FromModel: Model>(fromType modelType: FromModel.Type) -> AsyncStream<(event: FromModel.Event, model: FromModel)> where FromModel.Event: Sendable { events(from: modelType) }
+
+    @available(*, deprecated, renamed: "events(ofType:from:)")
+    func event<Event: Sendable, FromModel: Sendable>(ofType eventType: Event.Type, fromType modelType: FromModel.Type) -> AsyncStream<(event: Event, model: FromModel)> { events(ofType: eventType, from: modelType) }
+
+    @available(*, deprecated, renamed: "events(matching:)")
+    func event(of event: M.Event) -> AsyncStream<()> where M.Event: Equatable&Sendable { events(matching: event) }
+
+    @available(*, deprecated, renamed: "events(matching:)")
+    func event<Event: Equatable&Sendable>(of event: Event) -> AsyncStream<()> { events(matching: event) }
+
+    @available(*, deprecated, renamed: "events(matching:from:)")
+    func event<FromModel: Model>(of event: FromModel.Event, fromType modelType: FromModel.Type) -> AsyncStream<FromModel> where FromModel.Event: Equatable&Sendable { events(matching: event, from: modelType) }
+
+    @available(*, deprecated, renamed: "events(matching:from:)")
+    func event<Event: Equatable&Sendable, FromModel: Sendable>(of event: Event, fromType modelType: FromModel.Type) -> AsyncStream<FromModel> { events(matching: event, from: modelType) }
 }
 
 /// Describes which models relative to a given node are visited or targeted by an operation.

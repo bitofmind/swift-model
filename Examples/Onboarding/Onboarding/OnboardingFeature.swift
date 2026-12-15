@@ -180,7 +180,7 @@ extension LocalKeys {
 
     func onActivate() {
         // Credentials → profile: capture email + password, push profile marker
-        node.forEach(node.event(fromType: CredentialsStepModel.self)) { event, _ in
+        node.forEach(node.events(from: CredentialsStepModel.self)) { event, _ in
             if case .continued(let e, let p) = event {
                 email = e
                 password = p
@@ -191,7 +191,7 @@ extension LocalKeys {
         }
 
         // Profile → review: capture username + bio, push review step
-        node.forEach(node.event(fromType: ProfileStepModel.self)) { event, _ in
+        node.forEach(node.events(from: ProfileStepModel.self)) { event, _ in
             if case .continued(let u, let b) = event {
                 username = u
                 path.append(.review(ReviewStepModel(email: email, username: u, bio: b, password: password)))
@@ -199,7 +199,7 @@ extension LocalKeys {
         }
 
         // Review → complete: mark flow as done
-        node.forEach(node.event(fromType: ReviewStepModel.self)) { event, _ in
+        node.forEach(node.events(from: ReviewStepModel.self)) { event, _ in
             if case .accountCreated = event {
                 isComplete = true
             }

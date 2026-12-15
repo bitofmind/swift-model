@@ -13,7 +13,7 @@ import ConcurrencyExtras
     private(set) var standupsList = StandupsList()
 
     func onActivate() {
-        node.forEach(node.event(fromType: StandupDetail.self)) { event, standupDetail in
+        node.forEach(node.events(from: StandupDetail.self)) { event, standupDetail in
             switch event {
             case .deleteStandup:
                 standupsList.standupDetails.remove(id: standupDetail.id)
