@@ -37,6 +37,10 @@ These deprecations prepare for 2.0, which only removes what 1.x has deprecated. 
   | `node.event(of: .saved)` | `node.events(matching: .saved)` |
   | `node.event(of: .saved, fromType: Child.self)` | `node.events(matching: .saved, from: Child.self)` |
 
+---
+
+## [1.10.2] — TestClock.advance delivers every tick
+
 ### Fixed
 
 - **`TestClock.advance` no longer skips a timer's ticks.** Since 1.10.1, `await clock.advance(by: .seconds(6))` could deliver only some of a 1-second timer's six ticks, because the clock moved on before the woken timer had slept again. The clock waits for that through `Task.megaYield`, whose background-priority yields 1.10.1 started running at default QoS, so they could finish first. Under `.modelTesting`, a low-priority task now waits until the test's own model work is idle, as it effectively did before, but by rule rather than by thread scheduling, so it holds on a loaded machine too. The Standups example's `RecordMeetingTests` failed about once in 700 runs.
