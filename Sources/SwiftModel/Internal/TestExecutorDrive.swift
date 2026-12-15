@@ -234,15 +234,20 @@ private let _routedDrainQueue: DispatchQueue = {
     return _sharedDrainQueue
 }()
 
-/// The dispatch QoS matching a job's priority, so a routed job runs as it would have on the
-/// global executor.
+/// The dispatch QoS a routed job runs at: its own priority, as on the global executor,
+/// but never below default.
+///
+/// The floor exists because the test waits on every routed job: the drive won't settle and
+/// the trait's inactivity watchdog counts the test as active while one is queued. A
+/// `.utility` or `.background` job would keep its QoS under `.enforceQoS`, and
+/// `.background` is the throttled darwinbg tier, which a saturated machine can starve for
+/// minutes. That hung a downstream app's test on a loaded CI runner: the process was idle,
+/// its only queued work sat on two background threads that never ran for 180 s, and the
+/// runner's per-test allowance killed it before the trait reported anything. Raising
+/// low-priority work to default puts it level with the cooperative pool, never above it.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
 private func _dispatchQoS(for priority: JobPriority) -> DispatchQoS {
-    let raw = priority.rawValue
-    if raw >= TaskPriority.userInitiated.rawValue { return .userInitiated }
-    if raw >= TaskPriority.medium.rawValue { return .default }
-    if raw >= TaskPriority.utility.rawValue { return .utility }
-    return .background
+    priority.rawValue >= TaskPriority.userInitiated.rawValue ? .userInitiated : .default
 }
 
 private let _runningExecutorKey: pthread_key_t = {
