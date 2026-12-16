@@ -8,6 +8,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.10.3] — A stall watchdog for hung test processes
+
+### Added
+
+- **A stall watchdog for test processes that hang.** With `SWIFT_MODEL_STALL_SAMPLE_DIR=<directory>` set (macOS), a thread outside the Swift concurrency pool runs `/usr/bin/sample` on the test process and writes the call stacks of every thread to that directory when a `.modelTesting` test has run for `SWIFT_MODEL_STALL_SAMPLE_SECONDS` (default 90), or the cooperative pool or the main queue has stopped answering. A `[TRAIT timeout]` also writes one. It gives a hang that something outside kills (xcodebuild's per-test allowance, a CI step timeout) the stack capture it would otherwise lack. Off by default. See "Tests that hang" in `Docs/Testing.md`.
+
+---
+
 ## [1.10.2] — TestClock.advance delivers every tick
 
 ### Fixed
