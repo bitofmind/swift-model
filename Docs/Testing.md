@@ -536,8 +536,10 @@ it runs `/usr/bin/sample` on the process and writes `swiftmodel-stall-<pid>-<n>.
 looked stalled, the `.modelTesting` tests running and for how long, whether the pool and main
 queue are answering, and the call stacks of every thread. A `[TRAIT timeout]` writes one too.
 At most 3 are written per process. Pick a threshold below the allowance that kills the
-process, with room for `sample` to run (a few seconds). The watchdog only captures: it fails
-no test. Without the variable it does not start.
+process, with room for `sample` to run (a few seconds). `sample` pauses the process's threads
+while it walks them, so a report slows every test running in that process; a stalled process
+loses nothing by it. The watchdog only captures: it fails no test. Without the variable it does
+not start.
 
 ### Xcodeproj Setup
 
