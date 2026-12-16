@@ -84,13 +84,13 @@ extension TestAccess {
     /// diagnostic is on.
     func _noteRacyCandidateRead<M: Model, Value>(context: Context<M>, path: WritableKeyPath<M._ModelState, Value>) {
         guard !_RacyReads.inAssertion, let exec = _racyExecutorState(), exec.isTestBody else { return }
-        let afterSettle = _readsAfterSettleEnabled ? lock({ racyReadState.settleSite }) : nil
+        let afterSettle = _readsAfterSettleEnabled ? racyLock({ racyReadState.settleSite }) : nil
         let inFlight = afterSettle == nil && !(exec.isIdle() && backgroundCall.isIdle && self.context.mainCallQueue.isIdle)
         guard afterSettle != nil || inFlight else { return }
 
         let key = RacyReadKey(context: ObjectIdentifier(context), path: path)
-        if inFlight, lock({ racyReadState.inFlightReads[key] != nil || racyReadState.changed[key] != nil }) { return }
-        if afterSettle != nil, lock({ racyReadState.afterSettle[key] != nil }) { return }
+        if inFlight, racyLock({ racyReadState.inFlightReads[key] != nil || racyReadState.changed[key] != nil }) { return }
+        if afterSettle != nil, racyLock({ racyReadState.afterSettle[key] != nil }) { return }
 
         let stack = _racyCallStack()
         let testModule = _racyCurrentTest()?.module
@@ -99,7 +99,7 @@ extension TestAccess {
 
         // Note the read before naming it, so a write by the model's work in the meantime is
         // still seen as coming after.
-        let noted: Bool = lock {
+        let noted: Bool = racyLock {
             if let write = racyReadState.lastTestWrite,
                _RacyStackClassifier.isSameCall(stack, write, modelTypes: [modelType, _RacyStackClassifier.modelType(write)], testModule: testModule) {
                 // An action reading after its own write.
@@ -123,7 +123,7 @@ extension TestAccess {
             if M._ModelState.self == _EmptyModelState.self { return "?" }
             return propertyName(from: context._modelSeed, path: M._modelStateKeyPath.appending(path: path)) ?? "?"
         }()
-        lock {
+        racyLock {
             racyReadState.inFlightReads[key]?.model = model
             racyReadState.inFlightReads[key]?.property = property
             racyReadState.changed[key]?.model = model
@@ -137,7 +137,7 @@ extension TestAccess {
     func _noteRacyWrite<M: Model, Value>(context: Context<M>, path: WritableKeyPath<M._ModelState, Value>) {
         let byTestBody = _racyExecutorState()?.isTestBody ?? false
         guard byTestBody else {
-            lock {
+            racyLock {
                 // After a settle the model is quiet, so any write is the test acting again.
                 racyReadState.settleSite = nil
                 guard !racyReadState.inFlightReads.isEmpty else { return }
@@ -150,7 +150,7 @@ extension TestAccess {
         }
 
         let stack = _racyCallStack()
-        let pendingAfterSettle: [RacyReadKey: (candidate: RacyReadState.Candidate, site: FileAndLine)] = lock {
+        let pendingAfterSettle: [RacyReadKey: (candidate: RacyReadState.Candidate, site: FileAndLine)] = racyLock {
             racyReadState.settleSite = nil
             // The test acted after its reads: later changes may be its own doing.
             racyReadState.inFlightReads.removeAll()
@@ -166,7 +166,7 @@ extension TestAccess {
             _RacyStackClassifier.isSameCall(entry.candidate.stack, stack, modelTypes: [entry.candidate.modelType, modelType], testModule: testModule)
         }
         guard !actionReads.isEmpty else { return }
-        lock {
+        racyLock {
             for key in actionReads.keys { racyReadState.afterSettle.removeValue(forKey: key) }
         }
     }
@@ -176,8 +176,8 @@ extension TestAccess {
     /// test querying the model, even when the action writes nothing itself.
     func _noteRacyModelWorkStarted() {
         guard let exec = _racyExecutorState(), exec.isTestBody else { return }
-        let pending: [RacyReadKey: RacyReadState.Candidate] = lock { racyReadState.inFlightReads }
-        let pendingAfterSettle = lock { racyReadState.afterSettle }
+        let pending: [RacyReadKey: RacyReadState.Candidate] = racyLock { racyReadState.inFlightReads }
+        let pendingAfterSettle = racyLock { racyReadState.afterSettle }
         guard !pending.isEmpty || !pendingAfterSettle.isEmpty else { return }
         let stack = _racyCallStack()
         let testModule = _racyCurrentTest()?.module
@@ -187,7 +187,7 @@ extension TestAccess {
         let actionReads = pending.filter { sameCall($0.value) }.map(\.key)
         let actionReadsAfterSettle = pendingAfterSettle.filter { sameCall($0.value.candidate) }.map(\.key)
         guard !actionReads.isEmpty || !actionReadsAfterSettle.isEmpty else { return }
-        lock {
+        racyLock {
             for key in actionReads { racyReadState.inFlightReads.removeValue(forKey: key) }
             for key in actionReadsAfterSettle { racyReadState.afterSettle.removeValue(forKey: key) }
         }
@@ -198,7 +198,7 @@ extension TestAccess {
     /// right after a settle. Reads still in flight stay watched until the model is quiet
     /// (`quiet`) or the test writes.
     func _racyCheckpoint(at fileAndLine: FileAndLine, quiet: Bool = false, endsSettle: Bool = true) {
-        let (changed, afterSettle) = lock {
+        let (changed, afterSettle) = racyLock {
             defer {
                 racyReadState.changed.removeAll()
                 racyReadState.afterSettle.removeAll()
@@ -209,7 +209,7 @@ extension TestAccess {
         }
         for candidate in changed {
             let dedupe = "changed|\(fileAndLine)|\(candidate.model).\(candidate.property)"
-            guard lock({ racyReadState.reported.insert(dedupe).inserted }) else { continue }
+            guard racyLock({ racyReadState.reported.insert(dedupe).inserted }) else { continue }
             let caller = _RacyStackClassifier.readerName(candidate.stack, modelType: candidate.modelType)
             _reportRacyRead(
                 rule: "changed_afterwards", model: candidate.model, property: candidate.property, caller: caller,
@@ -224,7 +224,7 @@ extension TestAccess {
         }
         for (candidate, site) in afterSettle {
             let dedupe = "settle|\(site)|\(candidate.model).\(candidate.property)"
-            guard lock({ racyReadState.reported.insert(dedupe).inserted }) else { continue }
+            guard racyLock({ racyReadState.reported.insert(dedupe).inserted }) else { continue }
             let caller = _RacyStackClassifier.readerName(candidate.stack, modelType: candidate.modelType)
             _reportRacyRead(
                 rule: "after_settle", model: candidate.model, property: candidate.property, caller: caller,
@@ -244,7 +244,7 @@ extension TestAccess {
     func _racyNoteSettled(at fileAndLine: FileAndLine) {
         _racyCheckpoint(at: fileAndLine, quiet: true)
         guard _readsAfterSettleEnabled, !_racySettleIsInHelper() else { return }
-        lock { racyReadState.settleSite = fileAndLine }
+        racyLock { racyReadState.settleSite = fileAndLine }
     }
 
     private func _reportRacyRead(rule: String, model: String, property: String, caller: String, message: String, at fileAndLine: FileAndLine) {

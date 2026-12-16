@@ -165,8 +165,15 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     let _racyReadsEnabled: Bool
     /// Whether `.readsAfterSettle` is on. Fixed at init.
     let _readsAfterSettleEnabled: Bool
-    /// `.racyReads` bookkeeping. Guarded by `lock`.
+    /// `.racyReads` bookkeeping. Guarded by `racyLock`, not `lock`.
     var racyReadState = RacyReadState()
+    /// Guards `racyReadState`. A leaf lock: nothing else is locked while it is held, apart
+    /// from the racy-read caches' own leaf locks. It must not be `lock`: the racy-read hooks
+    /// run with the model tree's lock held (`modelTaskCreated` from an `onActivate` that a
+    /// dependency's setup runs under `AnyContext.dependency(for:)`'s lock), and writers take
+    /// `lock` before the tree's lock (`acquireWriteLock`), so taking `lock` there inverted
+    /// the order and deadlocked the test (1.10.0–1.10.3).
+    let racyLock = NSLock()
     var showSkippedAssertions: Bool {
         get { diagnostics.contains(.skippedAssertions) }
         set { if newValue { diagnostics.insert(.skippedAssertions) } else { diagnostics.remove(.skippedAssertions) } }
