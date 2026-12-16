@@ -39,6 +39,14 @@ These deprecations prepare for 2.0, which only removes what 1.x has deprecated. 
 
 ---
 
+## [1.10.4] — Racy-read check no longer deadlocks tests
+
+### Fixed
+
+- **Tests no longer hang when a dependency model starts a task as it activates.** Since 1.10.0, the `.racyReads` check (on by default) took the test's lock whenever a model task started. A dependency model is set up and activated with the model tree's lock held, so a task started in its `onActivate` took the test's lock after the tree's lock. The model's own writes take them the other way round, and the test body and those writes could each wait for the other forever. The test then hung until something outside killed it (xcodebuild's 180 s per-test allowance in a downstream app). The racy-read bookkeeping now has a lock of its own that nothing else waits behind. Turning the check off (`SWIFT_MODEL_DIAGNOSTICS=-racyReads`) was the workaround and is no longer needed.
+
+---
+
 ## [1.10.3] — A stall watchdog for hung test processes
 
 ### Added
