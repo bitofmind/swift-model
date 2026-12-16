@@ -110,14 +110,27 @@ private let stubSample: @Sendable (pid_t, Int, String) -> Int32 = { _, _, path i
         #expect(report.contains("Main queue: probe in flight for 91.0 s, has not run yet"))
     }
 
-    /// The real `sample` can attach to the test process and its stacks land in the report.
-    @Test func realSampleCapturesThisProcess() throws {
+    /// The real `sample`, run the way the watchdog runs it, captures a process's stacks. It
+    /// samples a child process: sampling this one would pause every thread of the test run
+    /// while `sample` walks them, which under TSan pushed parallel tests past their timeouts.
+    @Test func realSampleCapturesAProcess() throws {
         let directory = scratchDirectory()
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: directory) }
-        let watchdog = _StallWatchdog(directory: directory, thresholdNs: 90 * second, sampleSeconds: 1, probes: false)
-        watchdog.requestReport(reason: "test")
-        let path = try #require(watchdog.tick())
+        var child: pid_t = 0
+        let arguments = ["/bin/sleep", "30"]
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
+        defer { for pointer in argv { free(pointer) } }
+        try #require(posix_spawn(&child, arguments[0], nil, nil, &argv, environ) == 0)
+        defer {
+            kill(child, SIGKILL)
+            var status: Int32 = 0
+            waitpid(child, &status, 0)
+        }
+        let path = (directory as NSString).appendingPathComponent("child.sample")
+        let status = _StallWatchdog.runSample(pid: child, seconds: 1, outputPath: path)
         let report = try String(contentsOfFile: path, encoding: .utf8)
+        #expect(status == 0)
         #expect(report.contains("Call graph:"), "\(report.prefix(2_000))")
     }
 }
