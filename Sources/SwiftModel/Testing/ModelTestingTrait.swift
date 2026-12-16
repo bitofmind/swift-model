@@ -660,6 +660,10 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         // Give each test its own BackgroundCallQueue so parallel tests cannot observe
         // each other's in-flight Observed pipeline updates.
         let testTag = test.name
+        // With SWIFT_MODEL_STALL_SAMPLE_DIR set, a test still running past the threshold gets
+        // the process's stacks sampled (see `_StallWatchdog`).
+        let stallToken = _StallWatchdog.shared?.testStarted(name: ExhaustivityAudit.TestInfo(test).id)
+        defer { if let stallToken { _StallWatchdog.shared?.testEnded(stallToken) } }
         let execBox = _makeTestExecutorBox()
         defer { _retireTestExecutorBox(execBox) }
         var testQueue = BackgroundCallQueue()
@@ -867,6 +871,7 @@ package func _withTestTimeout<R: Sendable>(
             throw CancellationError()   // unreachable: filtered above
         case .timeout(let kind):
             if reportIssueOnTimeout {
+                _StallWatchdog.shared?.requestReport(reason: "[TRAIT timeout] test=\"\(testTag)\"")
                 switch kind {
                 case .window:
                     reportIssue(
