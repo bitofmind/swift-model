@@ -520,6 +520,25 @@ When you *do* want step-by-step fidelity — asserting each transition in order 
 
 > Architectures that test against an ordered action sequence (such as TCA's `send`/`receive`) make this trade-off everywhere on purpose: encoding each step gives precise control, at the cost of tests that must change when those steps are refactored. With SwiftModel it's opt-in, per test.
 
+### Tests that hang
+
+When a test process stops making progress, the run that kills it from outside (xcodebuild's
+per-test allowance, a CI step timeout) usually leaves no trace of where it was stuck. Set
+`SWIFT_MODEL_STALL_SAMPLE_DIR=<directory>` to have the process sample itself first (macOS
+only). A thread outside the Swift concurrency pool checks once a second, and when one of
+these lasts `SWIFT_MODEL_STALL_SAMPLE_SECONDS` (default 90):
+
+- a `.modelTesting` test is still running,
+- a job sent to the Swift cooperative pool has not run,
+- a block sent to the main queue has not run,
+
+it runs `/usr/bin/sample` on the process and writes `swiftmodel-stall-<pid>-<n>.txt`: why it
+looked stalled, the `.modelTesting` tests running and for how long, whether the pool and main
+queue are answering, and the call stacks of every thread. A `[TRAIT timeout]` writes one too.
+At most 3 are written per process. Pick a threshold below the allowance that kills the
+process, with room for `sample` to run (a few seconds). The watchdog only captures: it fails
+no test. Without the variable it does not start.
+
 ### Xcodeproj Setup
 
 > **App target prerequisite:** any Xcode app target using SwiftModel must add `OTHER_LDFLAGS = $(inherited) -weak_framework Testing` to its build settings for the app to launch, independently of whether you have tests. See [Install](../README.md#install).
