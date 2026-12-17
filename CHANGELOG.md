@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.12.0] — One internal observation tracker, undo backend and child-binding fixes
+
 ### Changed
 
 - **`Observed`, `onChange`, `memoize` and the other internal observers use one tracking mechanism on every OS.** On iOS 17, macOS 14 and later they used to track through Apple's `withObservationTracking`, with a second tracker running beside it to cover what that one missed. They now track through SwiftModel's own access tracking only, as they already did on earlier OS versions and with `.disableObservationRegistrar`. The observation registrar is still updated on every write, so SwiftUI views (and your own `withObservationTracking`) see changes as before. In the release benchmarks, setting up an observer takes about half as long, and a write to a property with an `onChange` observer went from about 5.7 µs to 2.0 µs. One behaviour goes with the old path: an observer's closure no longer tracks plain `@Observable` objects (ones that aren't `@Model`). That mix was never supported, and only worked on the newer OS versions.
