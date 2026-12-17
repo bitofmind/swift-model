@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.11.0] — Deprecations ahead of 2.0
+
 These deprecations prepare for 2.0, which only removes what 1.x has deprecated. Every deprecated spelling keeps working until then, and its warning offers a fix-it where Swift can.
 
 ### Added
