@@ -6,6 +6,15 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- **An undo backend set after anchoring now works.** The `UndoManager` recipe in `Undo.md` sets `model.node.undoSystem.backend` from a view's `.task`, after the model is active. That line didn't compile, and setting the backend some other way after activation recorded nothing, because `trackUndo()` and `canUndo`/`canRedo` read the backend only once, when they activated. `backend` is now an observed property: set it when anchoring or later, and replace it whenever. Undo history starts when a backend is set (changes made before that are not recorded), later changes go to the current backend, `canUndo` and `canRedo` follow it, and setting `nil` stops recording.
+- **Docs that described behaviour the library doesn't have.** `Dependencies.md` said `@ModelDependency` puts the dependency in the memberwise initializer (it is a computed property, so it can't), and that a dependency model deactivates when its last reader goes (a default one lives until the root goes; an injected one goes with the model it was injected into, which tests now pin). Also fixed: stale `model.cancelAll(for:)` and `model.task` examples, a link to a removed `onChange(capture:perform:)`, and two comments on `ObservedModel.debug` that disagreed about what stays after the call is removed.
+
+### Deprecated
+
+- **Setting `ModelUndoSystem.canUndo` and `canRedo`.** They follow the backend's stack, and a write was overwritten by its next change. Read them as before; set the backend instead.
+
 ---
 
 ## [1.11.0] — Deprecations ahead of 2.0

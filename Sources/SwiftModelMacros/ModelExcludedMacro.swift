@@ -62,7 +62,7 @@ public struct ModelExcludedMacro: PeerMacro {
             report(.requiresStoredVar)
             return []
         }
-        for other in ["ModelRef", "ModelDependency", "_ModelIgnored", "ModelIgnored"] where property.hasMacroApplication(other) {
+        for other in ["ModelRef", "ModelDependency", "_ModelIgnored"] where property.hasMacroApplication(other) {
             report(.conflictsWith(other))
             return []
         }

@@ -20,11 +20,11 @@ public extension ModelNode {
     ///
     ///     let key = UUID()
     ///
-    ///     model.task {
+    ///     node.task {
     ///        // work...
     ///     }.cancel(for: key)
     ///
-    ///     model.cancelAll(for: key)
+    ///     node.cancelAll(for: key)
     func cancelAll(for key: some Hashable&Sendable) {
         guard let context = enforcedContext() else { return }
         context.cancellations.cancelAll(for: key)

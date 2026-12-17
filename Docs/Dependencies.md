@@ -37,7 +37,7 @@ let fact = try await node.factClient.fetch(count)
 
 > `node` is the model's own interface to the runtime — dependencies, tasks, events, memoization, hierarchy queries. Use it from inside the model's implementation (`onActivate()`, methods, extensions), not from external consumers.
 
-If you want a dependency to appear in the memberwise initialiser, declare it on the struct with `@ModelDependency` (pass a keypath when the type has no `DependencyKey` of its own):
+To read a dependency as a property of the model, declare it with `@ModelDependency` (pass a key path when the type has no `DependencyKey` of its own). It is a computed property that resolves the dependency on each read, so it is not a parameter of the memberwise initialiser; override it with `withDependencies` or `withAnchor { }` as usual:
 
 ```swift
 @Model struct TimerModel {
@@ -93,7 +93,7 @@ func onActivate() {
 }
 ```
 
-Its `onActivate()` runs once when first accessed and it deactivates when the last host is removed; all hosts share the same context. A couple of routing notes follow from it being off the normal parent chain: events *to* a dependency need `.dependencies` in the relation (`node.send(.refresh, to: [.self, .children, .dependencies])`), and `mapHierarchy` / `reduceHierarchy` only visit dependency models when you include `.dependencies`. See [The model hierarchy](Hierarchy.md).
+Its `onActivate()` runs once, when it is first accessed, and all hosts share the same context. A default one (not overridden) lives at the root: it stays active after its last reader is removed and deactivates with the root. One injected with `withDependencies` deactivates when the model it was injected into is removed. A couple of routing notes follow from it being off the normal parent chain: events *to* a dependency need `.dependencies` in the relation (`node.send(.refresh, to: [.self, .children, .dependencies])`), and `mapHierarchy` / `reduceHierarchy` only visit dependency models when you include `.dependencies`. See [The model hierarchy](Hierarchy.md).
 
 ### Swift 6.2 — `defaultIsolation: MainActor`
 

@@ -62,10 +62,6 @@ public struct ModelDependencyMacro: AccessorMacro {
             return []
         }
 
-        if property.hasMacroApplication("ModelIgnored") {
-            return []
-        }
-
         // Warn if the property has an initializer — it will be discarded when the accessor is added.
         if property.bindings.contains(where: { $0.initializer != nil }) {
             context.diagnose(Diagnostic(node: node, message: ModelDependencyDiagnostic.initializerIgnored))
