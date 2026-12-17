@@ -75,8 +75,10 @@ public struct ObservedModel<M: Model>: DynamicProperty, Equatable {
         // access (Option B: zero cost on the registrar path until debug is in use).
         //
         // Once the sticky flag is set the access is re-installed on every render
-        // for the lifetime of the `@StateObject` — even if the user later removes
-        // the `$model.debug(...)` line. Rebuilding the view (Cmd-R) resets it. On
+        // for the lifetime of the `@StateObject`, even if the user later removes
+        // the `$model.debug(...)` line. Only the access stays: its debug options
+        // are cleared each render, so output stops as `debug(_:)` documents.
+        // Rebuilding the view (Cmd-R) resets it. On
         // the registrar path the access runs purely for debug emission and passes
         // `suppressObjectWillChange: true` so the registrar's invalidation isn't
         // doubled by a redundant `objectWillChange.send()`.
@@ -141,10 +143,11 @@ public struct ObservedModel<M: Model>: DynamicProperty, Equatable {
     /// Pass a custom `name` (e.g. the View's type name) when you want a stable,
     /// human-readable identifier.
     ///
-    /// The debug state is cleared at the start of each render — removing this
-    /// line from `body` automatically disables emission on the next render. Set
-    /// once-and-forget is not supported; this matches the lifetime of a SwiftUI
-    /// view body.
+    /// The debug state is cleared at the start of each render, so removing this
+    /// line from `body` stops the output on the next render. Set once-and-forget is
+    /// not supported; this matches the lifetime of a SwiftUI view body. In `DEBUG`
+    /// builds the view keeps the access that `debug` installed (without output)
+    /// until the view is rebuilt.
     ///
     /// In release builds the call compiles to nothing — leave it in place when
     /// shipping, no `#if DEBUG` wrapping required at call sites.

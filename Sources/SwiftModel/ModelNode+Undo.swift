@@ -1,5 +1,6 @@
 @preconcurrency import Foundation
 import Dependencies
+import ConcurrencyExtras
 
 // MARK: - Context storage keys for undo state
 
@@ -36,11 +37,11 @@ public extension ModelNode {
             return
         }
         let undoSystem: ModelUndoSystem = self[dynamicMember: \.undoSystem]
-        guard let backend = undoSystem.backend else { return }
-
-        context[_isTrackingUndoStorage] = true
-        var visitor = InstallUndoVisitor(context: context, backend: backend, modelContext: _$modelContext, only: nil)
-        context._modelSeed.visit(with: &visitor, includeSelf: false)
+        let modelContext = _$modelContext
+        beginUndoTracking(context: context, undoSystem: undoSystem) {
+            var visitor = InstallUndoVisitor(context: context, undoSystem: undoSystem, modelContext: modelContext, only: nil)
+            context._modelSeed.visit(with: &visitor, includeSelf: false)
+        }
     }
 
     /// Registers one or more writable key paths for undo/redo tracking.
@@ -68,7 +69,6 @@ public extension ModelNode {
             return
         }
         let undoSystem: ModelUndoSystem = self[dynamicMember: \.undoSystem]
-        guard let backend = undoSystem.backend else { return }
 
         // The user-provided paths are computed properties (e.g. \.items), but the @Model
         // macro generates accessors that read/write private backing storage (e.g. \._items).
@@ -85,11 +85,13 @@ public extension ModelNode {
             }
             repeat collect(each paths)
         }
-        let trackedBackingPaths = collector.paths
+        nonisolated(unsafe) let trackedBackingPaths = collector.paths
 
-        context[_isTrackingUndoStorage] = true
-        var visitor = InstallUndoVisitor(context: context, backend: backend, modelContext: _$modelContext, only: trackedBackingPaths)
-        context._modelSeed.visit(with: &visitor, includeSelf: false)
+        let modelContext = _$modelContext
+        beginUndoTracking(context: context, undoSystem: undoSystem) {
+            var visitor = InstallUndoVisitor(context: context, undoSystem: undoSystem, modelContext: modelContext, only: trackedBackingPaths)
+            context._modelSeed.visit(with: &visitor, includeSelf: false)
+        }
     }
 
     /// Registers all tracked properties **except** the listed ones for undo/redo tracking.
@@ -120,7 +122,6 @@ public extension ModelNode {
             return
         }
         let undoSystem: ModelUndoSystem = self[dynamicMember: \.undoSystem]
-        guard let backend = undoSystem.backend else { return }
 
         let collector = BackingPathCollector<M>()
         usingActiveAccess(collector) {
@@ -129,12 +130,35 @@ public extension ModelNode {
             }
             repeat collect(each paths)
         }
-        let excludedBackingPaths = collector.paths
+        nonisolated(unsafe) let excludedBackingPaths = collector.paths
 
-        context[_isTrackingUndoStorage] = true
-        var visitor = InstallUndoVisitor(context: context, backend: backend, modelContext: _$modelContext, excluding: excludedBackingPaths)
-        context._modelSeed.visit(with: &visitor, includeSelf: false)
+        let modelContext = _$modelContext
+        beginUndoTracking(context: context, undoSystem: undoSystem) {
+            var visitor = InstallUndoVisitor(context: context, undoSystem: undoSystem, modelContext: modelContext, excluding: excludedBackingPaths)
+            context._modelSeed.visit(with: &visitor, includeSelf: false)
+        }
     }
+}
+
+/// Marks `context` as tracking undo and runs `install` now if the undo system has a
+/// backend, or else once a backend is first set. Undo history starts at that point.
+/// Entries go to whichever backend is current when they are pushed (see `UndoCoalescer`).
+private func beginUndoTracking<M: Model>(context: Context<M>, undoSystem: ModelUndoSystem, install: @escaping @Sendable () -> Void) {
+    context[_isTrackingUndoStorage] = true
+    if withUntrackedModelReads({ undoSystem.backend }) != nil {
+        install()
+        return
+    }
+    let isInstalled = LockIsolated(false)
+    let stopWatching = undoSystem._onBackendChange { backend in
+        guard backend != nil, context.lifetime == .active else { return }
+        let shouldInstall = isInstalled.withValue { installed in
+            defer { installed = true }
+            return !installed
+        }
+        if shouldInstall { install() }
+    }
+    _ = AnyCancellable(cancellations: context.cancellations, onCancel: stopWatching)
 }
 
 // MARK: - InstallUndoVisitor
@@ -153,26 +177,26 @@ private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
     var _isModelStateVisitor: Bool { true }
 
     let context: Context<M>
-    let backend: any UndoBackend
+    let undoSystem: ModelUndoSystem
     let modelContext: _ModelContext<M>
     // When non-nil, only these backing state paths are installed.
     nonisolated(unsafe) let only: Set<PartialKeyPath<M._ModelState>>?
     // When non-nil, skip these backing state paths (all-except variant).
     nonisolated(unsafe) let excluding: Set<PartialKeyPath<M._ModelState>>?
 
-    init(context: Context<M>, backend: any UndoBackend, modelContext: _ModelContext<M>,
+    init(context: Context<M>, undoSystem: ModelUndoSystem, modelContext: _ModelContext<M>,
          only: Set<PartialKeyPath<M._ModelState>>?) {
         self.context = context
-        self.backend = backend
+        self.undoSystem = undoSystem
         self.modelContext = modelContext
         self.only = only
         self.excluding = nil
     }
 
-    init(context: Context<M>, backend: any UndoBackend, modelContext: _ModelContext<M>,
+    init(context: Context<M>, undoSystem: ModelUndoSystem, modelContext: _ModelContext<M>,
          excluding: Set<PartialKeyPath<M._ModelState>>) {
         self.context = context
-        self.backend = backend
+        self.undoSystem = undoSystem
         self.modelContext = modelContext
         self.only = nil
         self.excluding = excluding
@@ -193,7 +217,7 @@ private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
         // Model/ModelContainer-typed properties need initialCopy so restored values can be
         // re-anchored by the context assignment path (frozenCopy would be rejected by the setter).
         let useInitialCopy = T.self is any Model.Type || T.self is any ModelContainer.Type
-        installPropertyUndoUnchecked(statePath: typedPath, context: context, backend: backend, modelContext: modelContext, useInitialCopy: useInitialCopy)
+        installPropertyUndoUnchecked(statePath: typedPath, context: context, undoSystem: undoSystem, modelContext: modelContext, useInitialCopy: useInitialCopy)
     }
 
     // Private properties are recorded like any other: privacy is about what a test asserts on,
@@ -213,7 +237,7 @@ private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
     mutating func _visitModelExistentialStatePath<N: Model, T>(_ statePath: WritableKeyPath<N._ModelState, T>, forState _: N.Type) {
         let typedPath = unsafeDowncast(statePath, to: WritableKeyPath<M._ModelState, T>.self)
         guard shouldInstall(statePath: typedPath) else { return }
-        installPropertyUndoUnchecked(statePath: typedPath, context: context, backend: backend, modelContext: modelContext, isExistential: true)
+        installPropertyUndoUnchecked(statePath: typedPath, context: context, undoSystem: undoSystem, modelContext: modelContext, isExistential: true)
     }
 }
 
@@ -232,7 +256,7 @@ private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
 private func installPropertyUndoUnchecked<M: Model, T>(
     statePath: WritableKeyPath<M._ModelState, T>,
     context: Context<M>,
-    backend: any UndoBackend,
+    undoSystem: ModelUndoSystem,
     modelContext: _ModelContext<M>,
     useInitialCopy: Bool = false,
     isExistential: Bool = false
@@ -242,8 +266,8 @@ private func installPropertyUndoUnchecked<M: Model, T>(
     // without adding a T: Sendable constraint that the _ModelVisitor protocol cannot provide.
     let sendableStatePath = unsafeBitCast(statePath, to: (WritableKeyPath<M._ModelState, T> & Sendable).self)
 
-    // One coalescer is shared across all properties registered for the same context/backend.
-    let coalescer = UndoCoalescer.forContext(context, backend: backend)
+    // One coalescer is shared across all properties registered for the same context.
+    let coalescer = UndoCoalescer.forContext(context, undoSystem: undoSystem)
 
     // Per-property baseline: last committed value, used to build undo entries.
     // Wrapped in a class box so @Sendable closures can capture it without a T: Sendable constraint.
@@ -379,13 +403,14 @@ private final class LockedSendableBox<T>: @unchecked Sendable {
 /// Collects all property-change restore closures that arrive during a single transaction
 /// (one `postLockCallbacks` flush) and merges them into a single ``ModelUndoEntry``.
 ///
-/// One coalescer is shared per `(context, backend)` pair. When the first property change
+/// One coalescer is shared per context. When the first property change
 /// arrives in a batch, the coalescer registers a flush callback via `context.onPostTransaction`;
 /// subsequent changes in the same batch append to the accumulator. The flush runs after all
 /// per-property callbacks have fired, building and pushing one merged entry.
 private final class UndoCoalescer: @unchecked Sendable {
     private let lock = NSLock()
-    private let backend: any UndoBackend
+    // Resolved at each flush, so entries go to the backend that is current then.
+    private let undoSystem: ModelUndoSystem
     // Accumulated restore/captureReverse pairs for the current transaction batch.
     private var pending: [PendingChange] = []
     private var isFlushScheduled = false
@@ -395,8 +420,8 @@ private final class UndoCoalescer: @unchecked Sendable {
         let captureReverse: @Sendable () -> @Sendable () -> Void
     }
 
-    init(backend: any UndoBackend) {
-        self.backend = backend
+    init(undoSystem: ModelUndoSystem) {
+        self.undoSystem = undoSystem
     }
 
     // MARK: - Shared instance lookup
@@ -405,12 +430,12 @@ private final class UndoCoalescer: @unchecked Sendable {
     // address-reuse bug: two concurrent tests can allocate Context<M> at the same memory
     // address, causing a global-dict lookup keyed by ObjectIdentifier to return the wrong
     // (still-live) coalescer from the other test and push undo entries to the wrong backend.
-    static func forContext<M: Model>(_ context: Context<M>, backend: any UndoBackend) -> UndoCoalescer {
+    static func forContext<M: Model>(_ context: Context<M>, undoSystem: ModelUndoSystem) -> UndoCoalescer {
         return context.lock {
             if let existing = context[_undoCoalescerStorage] {
                 return existing
             }
-            let new = UndoCoalescer(backend: backend)
+            let new = UndoCoalescer(undoSystem: undoSystem)
             context[_undoCoalescerStorage] = new
             return new
         }
@@ -460,6 +485,8 @@ private final class UndoCoalescer: @unchecked Sendable {
             return pending
         }
         guard !changes.isEmpty else { return }
+        // No backend (it was set to nil): the change is not recorded.
+        guard let backend = withUntrackedModelReads({ undoSystem.backend }) else { return }
 
         let entry = makeEntry(for: changes)
         backend.push(entry)

@@ -1,5 +1,6 @@
 @preconcurrency import Foundation
 import Dependencies
+import ConcurrencyExtras
 
 // MARK: - UndoAvailability
 
@@ -43,7 +44,8 @@ public struct ModelUndoEntry: Sendable {
 /// - ``ModelUndoStack``: An in-memory stack you drive directly.
 /// - ``UndoManagerBackend``: Bridges to a Foundation `UndoManager`.
 ///
-/// Set the backend on the ``ModelUndoSystem`` dependency before anchoring:
+/// Set the backend on the ``ModelUndoSystem`` dependency, when anchoring or later
+/// (see ``ModelUndoSystem/backend``):
 ///
 /// ```swift
 /// let stack = ModelUndoStack()
@@ -202,9 +204,9 @@ extension ModelUndoStack: _SyncAvailabilityObservable {
 
 /// The undo/redo dependency injected into the model hierarchy.
 ///
-/// Set a ``backend`` before anchoring the model to enable undo/redo.
-/// ``canUndo`` and ``canRedo`` are observable model properties that update
-/// reactively as the backend's stack changes.
+/// Set a ``backend`` to enable undo/redo, either when anchoring or later on the live
+/// model. ``canUndo`` and ``canRedo`` are observable model properties that follow the
+/// current backend's stack.
 ///
 /// ```swift
 /// let stack = ModelUndoStack()
@@ -231,14 +233,31 @@ extension ModelUndoStack: _SyncAvailabilityObservable {
 @Model public struct ModelUndoSystem {
     /// The backend that stores undo/redo entries.
     ///
-    /// Set this before anchoring. Changes after activation are not observed;
-    /// use ``UndoManagerBackend`` for system UndoManager integration.
-    @_ModelIgnored public var backend: (any UndoBackend)? = nil
+    /// Set it when anchoring (`withAnchor { $0.undoSystem.backend = stack }`) or later on
+    /// the live model (`model.node.undoSystem.backend = stack`), for example once a view
+    /// has an `UndoManager`. Undo history starts when a backend is set: changes made while
+    /// there is none are not recorded. Replacing the backend sends later changes to the
+    /// new one, and ``canUndo`` and ``canRedo`` follow it. Setting `nil` stops recording.
+    public var backend: (any UndoBackend)? = nil
+
+    // The stored availability. `canUndo` and `canRedo` are the public read side; only the
+    // backend's availability updates should write them.
+    var undoAvailable = false
+    var redoAvailable = false
 
     /// Whether there is at least one undoable action available.
-    public var canUndo = false
+    public var canUndo: Bool {
+        get { undoAvailable }
+        @available(*, deprecated, message: "canUndo follows the backend; set the backend instead of writing it.")
+        nonmutating set { undoAvailable = newValue }
+    }
+
     /// Whether there is at least one redoable action available.
-    public var canRedo = false
+    public var canRedo: Bool {
+        get { redoAvailable }
+        @available(*, deprecated, message: "canRedo follows the backend; set the backend instead of writing it.")
+        nonmutating set { redoAvailable = newValue }
+    }
 
     public init() {}
 
@@ -248,22 +267,57 @@ extension ModelUndoStack: _SyncAvailabilityObservable {
     public func redo() { backend?.redo() }
 
     public func onActivate() {
-        guard let backend else { return }
-        if let syncBackend = backend as? any _SyncAvailabilityObservable {
-            // Fast path: update canUndo/canRedo synchronously on the calling thread,
-            // ensuring they are always current immediately after undo()/redo() returns.
-            let cancel = syncBackend._addSyncObserver { [self] avail in
-                canUndo = avail.canUndo
-                canRedo = avail.canRedo
+        // The current backend's availability observer. Replaced whenever the backend is.
+        let observer = LockIsolated<(@Sendable () -> Void)?>(nil)
+
+        @Sendable func observe(_ backend: (any UndoBackend)?) {
+            observer.withValue { cancel in
+                cancel?()
+                cancel = nil
             }
-            node.onCancel(perform: cancel)
-        } else {
-            // Fallback for custom UndoBackend implementations that don't conform to
-            // _SyncAvailabilityObservable: use the async stream path.
-            node.forEach(backend.availability) { [self] avail in
-                canUndo = avail.canUndo
-                canRedo = avail.canRedo
+            guard let backend else {
+                undoAvailable = false
+                redoAvailable = false
+                return
             }
+            let cancel: @Sendable () -> Void
+            if let syncBackend = backend as? any _SyncAvailabilityObservable {
+                // Fast path: update the availability synchronously on the calling thread,
+                // so it is current as soon as undo()/redo() returns.
+                cancel = syncBackend._addSyncObserver { [self] avail in
+                    undoAvailable = avail.canUndo
+                    redoAvailable = avail.canRedo
+                }
+            } else {
+                // Custom UndoBackend implementations that don't conform to
+                // _SyncAvailabilityObservable use the async stream.
+                let task = node.forEach(backend.availability) { [self] avail in
+                    undoAvailable = avail.canUndo
+                    redoAvailable = avail.canRedo
+                }
+                cancel = { task.cancel() }
+            }
+            observer.withValue { $0 = cancel }
+        }
+
+        observe(backend)
+        let stopWatching = _onBackendChange(observe)
+        node.onCancel {
+            stopWatching()
+            observer.withValue { cancel in
+                cancel?()
+                cancel = nil
+            }
+        }
+    }
+
+    /// Calls `body` with the new backend after each write to ``backend``, synchronously
+    /// once the write's lock is released. Returns a closure that stops it.
+    func _onBackendChange(_ body: @escaping @Sendable ((any UndoBackend)?) -> Void) -> @Sendable () -> Void {
+        guard let context = node._context else { return {} }
+        return context.onModify(for: \_State.backend) { finished, _ in
+            guard !finished else { return nil }
+            return { body(withUntrackedModelReads { self.backend }) }
         }
     }
 }

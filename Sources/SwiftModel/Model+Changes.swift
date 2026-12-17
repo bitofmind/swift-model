@@ -12,8 +12,8 @@ public extension Model {
     ///
     /// - **Dirty tracking**: detect unsaved changes to show a "modified" indicator
     /// - **Debounced autosave**: debounce rapid changes before persisting to disk
-    /// - **Undo/redo stacks**: use ``ModelNode/onChange(capture:perform:)`` which skips
-    ///   restore notifications automatically and provides lazy snapshot capture
+    /// - **Undo/redo**: use ``ModelNode/trackUndo()`` instead, which records each change as an
+    ///   undoable entry and skips the changes an undo or redo itself makes
     ///
     /// ```swift
     /// func onActivate() {

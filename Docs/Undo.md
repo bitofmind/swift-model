@@ -6,7 +6,7 @@ SwiftModel has built-in undo/redo via `node.trackUndo()`. Call it from `onActiva
 
 ### Setup and scope
 
-Inject a backend (`ModelUndoStack`, or any `UndoBackend`) as the `undoSystem` dependency, then track:
+Set a backend (`ModelUndoStack`, or any `UndoBackend`) on the `undoSystem` dependency, then track:
 
 ```swift
 @Model struct EditorModel {
@@ -43,3 +43,5 @@ To hook into the system Edit menu (Cmd-Z / Cmd-Shift-Z) on macOS and iOS, use `U
     model.node.undoSystem.backend = undoManager.map(UndoManagerBackend.init)
 }
 ```
+
+The backend can be set when anchoring or later, as here, and replaced at any time. Undo history starts when a backend is set: changes made before that are not recorded. Later changes go to the current backend, `canUndo` and `canRedo` follow it, and setting `nil` stops recording.
