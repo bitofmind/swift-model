@@ -245,7 +245,7 @@ struct MemoizePerformanceTests {
         var allResults: [String: [(computes: Int, durationMs: Double)]] = [:]
         
         // Test all combinations:
-        // - AccessCollector vs ObservationTracking
+        // - Registrar disabled (AC) vs enabled (Reg)
         // - Coalescing vs No Coalescing
         // - DirtyTracking vs No DirtyTracking
         // - Transaction vs No Transaction
@@ -257,11 +257,9 @@ struct MemoizePerformanceTests {
             ("AC + Coal + NoTxn", [.disableObservationRegistrar], false),
             ("AC + Coal + Txn", [.disableObservationRegistrar], true),
             
-            // ObservationTracking - always uses coalescing (async execution required to avoid recursion)
-            // Note: Cannot test "OT + NoCoal" - withObservationTracking fundamentally requires
-            // async execution via backgroundCall, which inherently batches updates
-            ("OT + Coal + NoTxn", [], false),
-            ("OT + Coal + Txn", [], true),
+            // Registrar enabled (the default)
+            ("Reg + Coal + NoTxn", [], false),
+            ("Reg + Coal + Txn", [], true),
         ]
         
         for config in configurations {
@@ -340,11 +338,11 @@ struct MemoizePerformanceTests {
             print("    🎯 Reduction: \(String(format: "%.1fx", reduction))")
         }
         
-        // Compare observation mechanisms
-        let otCoalTxn = results.first { $0.name == "OT + Coal + Txn" }!
-        print("\n  Observation Mechanism Comparison (Coal + Txn):")
-        print("    AccessCollector:       \(acCoalTxn.computes) computes")
-        print("    ObservationTracking:   \(otCoalTxn.computes) computes")
+        // Compare registrar on/off
+        let regCoalTxn = results.first { $0.name == "Reg + Coal + Txn" }!
+        print("\n  Registrar Comparison (Coal + Txn):")
+        print("    Registrar disabled:    \(acCoalTxn.computes) computes")
+        print("    Registrar enabled:     \(regCoalTxn.computes) computes")
         
         print("\n💡 SUMMARY:")
         print("  - Dirty tracking (always enabled) prevents redundant recomputes in transactions")

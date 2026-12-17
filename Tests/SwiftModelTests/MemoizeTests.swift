@@ -196,7 +196,7 @@ struct MemoizeTests {
         #expect(afterReset == firstAccess + 2)
     }
 
-    @Test(arguments: [UpdatePath.withObservationTracking])
+    @Test(arguments: [UpdatePath.observationRegistrar])
     func testMemoizeWithChangingDependencies(updatePath: UpdatePath) async throws {
         // Only test withObservationTracking - AccessCollector + coalescing has known issues with dynamic dependencies
         // (tested separately in _WithAnchor variant without coalescing)
@@ -340,7 +340,7 @@ struct MemoizeTests {
     // Note: With withObservationTracking's async onChange callbacks, we cannot guarantee
     // that untracked dependencies won't trigger extra recomputes during re-establishment.
     // The test focuses on value correctness rather than exact compute counts.
-    @Test(arguments: [UpdatePath.withObservationTracking])
+    @Test(arguments: [UpdatePath.observationRegistrar])
     func testMemoizeWithBranchingDependencies(updatePath: UpdatePath) async throws {
         // Only test withObservationTracking - AccessCollector + coalescing has known issues with dynamic dependencies
         // (tested separately in _WithAnchor variant without coalescing)
@@ -390,7 +390,7 @@ struct MemoizeTests {
     // without intermediate expects) create a race where performUpdate reads partial
     // state, clears isDirty via isSame, and the subscription for the branch condition
     // is lost — causing the memoize to return stale values.
-    @Test(arguments: [UpdatePath.withObservationTracking])
+    @Test(arguments: [UpdatePath.observationRegistrar])
     func testMemoizeWithBranchingDependencies_WithAnchor(updatePath: UpdatePath) async throws {
         let model = updatePath.withOptions { DynamicDependencyModel().withAnchor() }
 

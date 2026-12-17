@@ -44,8 +44,11 @@ extension Model {
 /// Internal update function for testing with explicit path control.
 ///
 /// This function establishes observation tracking for a value accessed via the `access` closure
-/// and calls `onUpdate` whenever the dependencies change. It supports both AccessCollector
-/// (default, works on all OS versions) and withObservationTracking (macOS 14+, opt-in) observation paths.
+/// and calls `onUpdate` whenever the dependencies change. Dependencies are tracked by an
+/// `AccessCollector`: one `context.onModify` subscription per property the `access` closure
+/// reads, kept across re-evaluations. The closure's reads don't reach the observation
+/// registrar, which serves SwiftUI only, so a reader's own `withObservationTracking` never
+/// takes this observer's dependencies as its own.
 ///
 /// ## Coalescing Behavior
 ///
@@ -85,20 +88,6 @@ extension Model {
 /// - Background updates don't block the calling thread
 /// - Coalescing benefits (100x fewer updates) apply in both scenarios
 ///
-/// ## Observation Paths
-///
-/// ### withObservationTracking (default on supported platforms)
-/// - Requires macOS 14.0+, iOS 17.0+, watchOS 10.0+, tvOS 17.0+
-/// - Uses Swift's native `@Observable` and `withObservationTracking`
-/// - Better integration with SwiftUI's observation system
-/// - Completely rebuilds tracking on each update (by design of Swift's API)
-///
-/// ### AccessCollector (fallback and opt-in via `.disableObservationRegistrar`)
-/// - Works on all OS versions (no macOS 14+ requirement)
-/// - Uses custom dependency tracking with incremental updates
-/// - **Optimization**: Reuses subscriptions when dependencies remain stable
-/// - More efficient for high-frequency updates with stable observation patterns
-///
 /// ## Coalescing
 ///
 /// When `useCoalescing` is enabled, the `update` mechanism uses two techniques to reduce redundant recomputations:
@@ -129,7 +118,6 @@ extension Model {
 /// - Parameters:
 ///   - initial: Whether to call `onUpdate` with the initial value immediately
 ///   - isSame: Optional equality check to skip duplicate updates (nil = always update)
-///   - useWithObservationTracking: Which observation path to use (true = withObservationTracking [default], false = AccessCollector)
 ///   - useCoalescing: Enable update coalescing (default: false for backward compatibility)
 ///   - didModify: Optional callback fired immediately when ANY dependency changes (before coalescing). Receives `true` when the change was forced (e.g. via `node.touch()`). Used by memoize for dirty tracking.
 ///   - access: Closure that accesses the value and establishes dependencies
@@ -150,7 +138,6 @@ extension Model {
 /// let cancel = update(
 ///     initial: true,
 ///     isSame: { $0 == $1 },
-///     useWithObservationTracking: false,
 ///     useCoalescing: true,
 ///     access: { model.computedValue },
 ///     onUpdate: { value in
@@ -168,7 +155,6 @@ extension Model {
 internal func update<T: Sendable>(
     initial: Bool,
     isSame: (@Sendable (T, T) -> Bool)?,
-    useWithObservationTracking: Bool,
     useCoalescing: Bool = false,
     didModify: (@Sendable (Bool) -> Void)? = nil,
     backgroundCallQueue: BackgroundCallQueue = backgroundCall,
@@ -192,9 +178,9 @@ internal func update<T: Sendable>(
     // when multiple threads trigger updates simultaneously
     let updateLock = NSRecursiveLock()
 
-    // Shared force flag for this observer. Set to true by node.touch() (via either the
-    // threadLocals.forceObservation thread-local for the synchronous AccessCollector path,
-    // or the forceNext flag for the asynchronous withObservationTracking path).
+    // Shared force flag for this observer. Set when node.touch() fires one of its
+    // subscriptions; a synchronous (uncoalesced) update also sees the
+    // threadLocals.forceObservation thread-local, a coalesced one only this flag.
     let forceNext = LockedValue(false)
     
     /// Core update logic that:
@@ -217,7 +203,7 @@ internal func update<T: Sendable>(
                 // isSame check: skip if value hasn't actually changed.
                 // Bypass when:
                 // - threadLocals.forceObservation is set (synchronous AccessCollector path)
-                // - forceNext is set (asynchronous withObservationTracking path, set by touch)
+                // - forceNext is set (by touch, read by a coalesced update)
                 let forced = threadLocals.forceObservation || forceNext.withValue { force in
                     defer { force = false }
                     return force
@@ -275,401 +261,110 @@ internal func update<T: Sendable>(
         }
     }
 
-    if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *), useWithObservationTracking {
-        // withObservationTracking path (opt-in)
-        // Uses Swift's native Observable tracking with main thread bridging for SwiftUI compatibility
-        let hasBeenCancelled = LockedValue(false)
-        let hasPendingUpdate = LockedValue(false)
+    let hasPendingUpdate = LockedValue(false)
+    
+    let collector = AccessCollector { collector, force in
+        // A subscription firing while cancellation is racing must not schedule
+        // further work into a finished consumer.
+        if collector.isCancelled { return nil }
 
-        // Box for performUpdate so observe()'s onChange closure can reference it
-        let performUpdateBox = LockedValue<(@Sendable () -> Void)?>(nil)
-
-        // ── Registration-gap race fix ──────────────────────────────────────────
-        // PERSISTENT shadow `AccessCollector` that lives for the observer's full
-        // lifetime, dispatched via `threadLocals.gapShadowCollector` inside the
-        // observe()-time WOT closure. Closes two complementary gap-races on the
-        // `withObservationTracking` path:
-        //
-        //   Gap A — *intra-observe()*: between the WOT closure returning and
-        //   `onChange` installation. A write that lands here finds no Apple
-        //   listener; the shadow's per-(context, path) `context.onModify`
-        //   subscription, registered synchronously inside `willAccess`, catches
-        //   it.
-        //
-        //   Gap B — *inter-observe()*: between performUpdate clearing
-        //   `hasPendingUpdate` (the previous onChange has already fired and
-        //   consumed itself; it's a one-shot) and the next observe()'s WOT
-        //   installing a fresh onChange. The shadow's subscriptions PERSIST
-        //   across observe() calls, so any write in this window still fires
-        //   them. Without persistence, this window leaks the same way Apple's
-        //   one-shot does.
-        //
-        // The shadow's `onModify` closure feeds `onObservedChange()` directly —
-        // same coalescing dedup (`hasPendingUpdate`) as Apple's `onChange`, so
-        // a write that fires both listeners only triggers one performUpdate.
-        //
-        // Per-(context, path) precision matters: a global counter approach
-        // falsely fires for writes to unrelated properties anywhere in the
-        // process. The shadow only subscribes to properties the user's
-        // `access` closure *actually reads*, so unrelated writes (and writes
-        // to the same context's untracked properties) are correctly ignored.
-        //
-        // Coverage spans BOTH read families: real `_State` reads dispatch the
-        // shadow in `Context.trackedRead`, and synthetic-path reads
-        // (memoize sentinels, environment/local storage, preferences, the
-        // parents relationship) dispatch it via `Context.willAccessGapShadow`
-        // — those would otherwise register only in Apple's one-shot tracking
-        // (`willAccessSyntheticPath`; `_ModelContext.willAccess` short-circuits
-        // on `isInsideMemoizeObserve` for the whole observe() body), leaving
-        // Gaps A/B open for synthetic dependencies.
-        //
-        // The shadow is dispatched via `threadLocals.gapShadowCollector` (not
-        // via `usingActiveAccess`) because the existing `usingActiveAccess(nil)`
-        // + `isInsideMemoizeObserve` machinery must be preserved inside
-        // observe(): setting shadow as the active access would inadvertently
-        // suppress Apple's `registrar.access(...)` via the
-        // `!(isInsideAsyncPerformUpdate && cachedActive != nil)` guard in
-        // `Context.trackedRead`, breaking ALL observation.
-        //
-        // Each `observe()` call wraps its WOT in `shadow.reset { ... }` so the
-        // collector diffs the newly-accessed (context, path) set against the
-        // previous one: re-accessed properties keep their existing subscription
-        // (no churn), newly-accessed properties get fresh subscriptions, and
-        // properties no longer accessed have their subscriptions cancelled.
-        // This matches the AccessCollector path's own steady-state behaviour.
-        //
-        // Idea adapted from Apple's `Observation.Observations` AsyncSequence
-        // (SE-0475), which closes the same gap with a `dirty` tombstone bit
-        // checked atomically with iterator-continuation parking. We use a
-        // per-property AccessCollector because our pipeline schedules a
-        // re-run rather than resuming an iterator, and we need per-(context,
-        // path) precision to avoid false positives in observers that read a
-        // subset of a context's properties.
-        //
-        // See `TaskIdSerializationTests.taskIdBodiesNeverRunConcurrently` for
-        // the regression test, and the `_accessCollector` variant for the
-        // diagnostic baseline that demonstrates AccessCollector is naturally
-        // race-free.
-        let shadow = AccessCollector { _, _ in
-            return { onObservedChange() }
+        // Call didModify immediately when dependency changes (for dirty tracking).
+        // `force` is true when the change was triggered by node.touch().
+        didModify?(force)
+        if force {
+            forceNext.setValue(true)
         }
 
-        // Shared change handler used by withObservationTracking.onChange AND by the
-        // shadow's `onModify` post-callback. Three deferral tiers determine when
-        // `performUpdate` is enqueued onto the background drain queue:
-        //
-        // 1. Inside a `node.transaction { … }`: append to `threadLocals.postTransactions`.
-        //    Drained when the transaction defer runs (still under the context lock,
-        //    before `lock.unlock()`).
-        //
-        // 2. Inside a single-write lock-held window (`threadLocals.isLockHeldBackgroundCallsScopeOpen`):
-        //    append to `threadLocals.lockHeldBackgroundCalls`. Drained on the SAME thread after the
-        //    writer's `lock.unlock()` and `runPostLockCallbacks` finish. This matches
-        //    what `AccessCollector` already does naturally — it returns the
-        //    `backgroundCallQueue(performUpdate)` as a post-callback rather than
-        //    enqueuing it inline.
-        //
-        // 3. Outside both (e.g. a touch-driven force fire, a memoize initial
-        //    activation): enqueue inline.
-        //
-        // Why tier 2 matters: `performUpdate`'s `last.withValue` clears
-        // `hasPendingUpdate = false` BEFORE calling `observe()` (must clear before
-        // observe() to avoid losing notifications — see performUpdate's comment).
-        // If `performUpdate` starts running on the cooperative pool while the writer
-        // still holds the context lock, it can clear the flag in that "between" gap.
-        // A subsequent shadow `onModify` post-callback for the same write — running
-        // on the writer thread immediately after lock release — then reads the
-        // just-cleared flag and schedules a duplicate `performUpdate`. Deferring the
-        // enqueue until after the writer's lock-held + post-callback phases ensures
-        // both Apple's onChange schedule and the shadow's schedule have completed
-        // their dedup against the SAME hasPendingUpdate snapshot before
-        // `performUpdate` can start touching it.
-        @Sendable func onObservedChange() {
-            if hasBeenCancelled.value { return }
-            didModify?(false)
-
+        // Coalescing: skip if update already pending
+        if useCoalescing {
             let shouldSchedule = hasPendingUpdate.withValue { pending in
                 if pending {
-                    return false
+                    return false  // Already have pending update
                 } else {
                     pending = true
                     return true
                 }
             }
 
-            guard shouldSchedule, let performUpdate = performUpdateBox.value else { return }
-
-            // Schedule the enqueue, choosing the most-deferred tier available.
-            // The closure that actually calls `backgroundCallQueue(performUpdate)`
-            // re-checks `lockHeldBackgroundCalls` AT INVOCATION TIME so that the
-            // postTransactions tier (drained UNDER LOCK before the outer
-            // `lockHeldBackgroundCalls` drain) still routes through the
-            // lock-held deferral — otherwise the postTx-tier enqueue races
-            // against the writer's outer post-callback drain.
-            let enqueue: @Sendable () -> Void = {
-                let tl = threadLocals
-                if tl.isLockHeldBackgroundCallsScopeOpen {
-                    // The array is materialised lazily: an open scope with nothing deferred
-                    // yet holds `nil` (see `ThreadLocals.isLockHeldBackgroundCallsScopeOpen`).
-                    if tl.lockHeldBackgroundCalls == nil { tl.lockHeldBackgroundCalls = [] }
-                    tl.lockHeldBackgroundCalls!.append {
-                        backgroundCallQueue(performUpdate)
-                    }
-                } else {
-                    backgroundCallQueue(performUpdate)
-                }
-            }
-            if threadLocals.postTransactions != nil {
-                threadLocals.postTransactions!.append { _ in enqueue() }
-            } else {
-                enqueue()
-            }
-        }
-
-        /// `initial`: the first evaluation, run inline on the reading thread. Its model reads
-        /// are tracked by the shadow only, so they can't leak into an enclosing
-        /// `withObservationTracking` (see `ThreadLocals.tracksModelReadsByShadowOnly`).
-        @Sendable func observe(initial: Bool = false) -> T {
-            // Two-pronged isolation for the memoize body against outer observers:
-            //
-            //   1. `usingActiveAccess(nil)` clears swift-model's `ModelAccess.$active`
-            //      task-local. That alone is **not enough** — `Context.trackedRead`
-            //      falls through to the model value's stamped access
-            //      (`accessBox._reference?.access`), which is set by `@ObservedModel.update`
-            //      at the calling view boundary. The stamped access path still fires
-            //      the outer `ViewAccess.willAccess` and accumulates deps on the
-            //      calling view.
-            //
-            //   2. `isInsideMemoizeObserve` short-circuits `ViewAccess.willAccess`
-            //      (and `TestAccess` / `DebugAccessCollector` via the same dispatch)
-            //      so the stamped-access fall-through becomes a no-op for the duration
-            //      of `access()`. Apple's `withObservationTracking` upstream still sees
-            //      every read (it uses its own task-local `_AccessList`, untouched by
-            //      either of the above), so memoize's own dependency tracking is intact.
-            //
-            // Together these close the swift-model side of the memoize observation
-            // barrier. The Apple side is nesting: Observation merges a nested
-            // `withObservationTracking`'s accesses into the enclosing one. Only the
-            // first observe() can be nested in a reader's tracking (a SwiftUI body,
-            // an outer Observed or memoize): later ones run from performUpdate on the
-            // background queue. So the first one leaves model reads to the shadow
-            // (`tracksModelReadsByShadowOnly`) and nothing reaches the reader. Reads
-            // of plain `@Observable` objects inside `access()` still register with
-            // Apple and so still merge outward on that first call.
-            //
-            // Shadow gap-race detector: see the long doc-comment above the
-            // `let shadow = …` declaration at the top of this branch. The
-            // shadow is dispatched via `threadLocals.gapShadowCollector`
-            // inside `Context.trackedRead`, registering a synchronous
-            // per-(context, path) `context.onModify` subscription for every
-            // accessed property. Subscriptions persist across `observe()`
-            // calls via `shadow.reset { … }` semantics so writes in the
-            // inter-observe gap (between previous onChange consuming itself
-            // and the next observe() re-installing) are also caught.
-            return shadow.reset {
-                threadLocals.withValue(shadow, at: \.gapShadowCollector) {
-                    withObservationTracking {
-                        usingActiveAccess(nil) {
-                            threadLocals.withValue(true, at: \.isInsideMemoizeObserve) {
-                                threadLocals.withValue(initial, at: \.tracksModelReadsByShadowOnly) {
-                                    access()
-                                }
-                            }
-                        }
-                    } onChange: {
-                        // Call didModify immediately when dependency changes (for dirty tracking).
-                        // onChange fires on the withObservationTracking path, which is always asynchronous,
-                        // so threadLocals.forceObservation is never set here. Pass false for now;
-                        // the async path uses ForceObserver + forceNext for touch propagation.
-                        onObservedChange()
-                    }
-                }
-            }
+            guard shouldSchedule else { return nil }
         }
 
         let performUpdate: @Sendable () -> Void = {
-            // Guard against executing after cancellation (e.g. when the model has been
-            // removed from the hierarchy). The onChange handler also checks this flag,
-            // but there is a race window where:
-            //   1. onChange fires and sees hasBeenCancelled=false → schedules performUpdate
-            //   2. Model is deactivated → cancellable() sets hasBeenCancelled=true
-            //   3. drainLoop executes the already-queued performUpdate
-            // Without this guard, step 3 would call access() on a deactivated model,
-            // potentially walking freed ancestor contexts (use-after-free in reduceHierarchy).
-            if hasBeenCancelled.value { return }
+            // A performUpdate already queued on the background call queue (or as
+            // a writer's post-lock callback) when cancel lands must not call
+            // access() on a possibly deactivated model, and must not recompute
+            // into a finished consumer. Re-registration after cancel is blocked
+            // independently — willAccess drops registrations once cancelled.
+            if collector.isCancelled { return }
 
             let (value, index) = last.withValue { last in
                 last.index = last.index &+ 1
 
-                // Clear hasPendingUpdate BEFORE observe() re-registers tracking.
-                // Holding last's lock here ensures only one performUpdate runs at
-                // a time, so clearing here is safe. Any mutation that fires onChange
-                // during observe() will see hasPendingUpdate=false and schedule a new
-                // performUpdate, which will block on last's lock until we finish.
-                // Without this, the following race loses updates:
-                //   1. observe() re-registers tracking
-                //   2. Mutation fires the newly registered onChange
-                //   3. onChange sees hasPendingUpdate=true (stale) → skips scheduling
-                //   4. This performUpdate clears hasPendingUpdate → no new performUpdate
-                //   5. Observer never gets the update
-                hasPendingUpdate.setValue(false)
-
-                // Signal to memoize's inner access closure that this observe() call is
-                // coming from performUpdate. The closure uses this to always call produce()
-                // and re-register withObservationTracking — even when isDirty=false — to
-                // prevent the race where onUpdate clears isDirty before observe() runs,
-                // which would cause withObservationTracking to track nothing (lost subscription).
-                let v = threadLocals.withValue(true, at: \.isInsideAsyncPerformUpdate) {
-                    observe()
-                }
-                return (v, last.index)
-            }
-
-            // update() compares value to last.value using isSame, which catches
-            // any changes that happened during the gap between observations
-            update(with: value, index: index)
-        }
-        performUpdateBox.setValue(performUpdate)
-
-        updateInitial(with: observe(initial: true))
-
-        // node.touch() support for the withObservationTracking path:
-        // withObservationTracking's onChange fires only on actual value changes and is
-        // not triggered by touch(). We register secondary onModify callbacks (via a
-        // ForceObserver) that react only to force=true, set forceNext, and schedule
-        // performUpdate so the observer fires even without a value change.
-        // Run AFTER updateInitial so that any cache-based access() is warm and
-        // does not trigger extra recomputation in memoized properties.
-        let forceObserver = ForceObserver(onForce: { [weak performUpdateBox] in
-            forceNext.setValue(true)
-            guard let performUpdate = performUpdateBox?.value else { return }
-            backgroundCallQueue(performUpdate)
-        })
-        usingActiveAccess(forceObserver) { _ = access() }
-
-        return (
-            cancel: {
-                hasBeenCancelled.withValue { $0 = true }
-                // Nil out the box so no new performUpdate can be scheduled by
-                // onObservedChange, and so the box no longer retains the
-                // performUpdate closure. Any already-queued performUpdate on the
-                // GCD backgroundCallQueue will early-return via hasBeenCancelled
-                // and release its captured references on the GCD thread alone —
-                // no concurrent release from _memoizeCache.removeAll().
-                performUpdateBox.setValue(nil)
-                forceObserver.cancel()
-                // Cancel the gap-detector shadow's persistent per-(context, path)
-                // subscriptions. Sticky: an in-flight performUpdate that slipped
-                // past the hasBeenCancelled check cannot re-register through its
-                // shadow.reset once cancelled. See the shadow doc-comment at the
-                // top of this branch for the full rationale.
-                shadow.cancel()
-            },
-            forceNextUpdate: {
-                forceNext.setValue(true)
-            }
-        )
-    } else {
-        // AccessCollector path (default, works on all OS versions and threads)
-        let hasPendingUpdate = LockedValue(false)
-        
-        let collector = AccessCollector { collector, force in
-            // Mirror the withObservationTracking path's hasBeenCancelled check: a
-            // subscription firing while cancellation is racing must not schedule
-            // further work into a finished consumer.
-            if collector.isCancelled { return nil }
-
-            // Call didModify immediately when dependency changes (for dirty tracking).
-            // `force` is true when the change was triggered by node.touch().
-            didModify?(force)
-            if force {
-                forceNext.setValue(true)
-            }
-
-            // Coalescing: skip if update already pending
-            if useCoalescing {
-                let shouldSchedule = hasPendingUpdate.withValue { pending in
-                    if pending {
-                        return false  // Already have pending update
-                    } else {
-                        pending = true
-                        return true
-                    }
+                // Clear hasPendingUpdate BEFORE collector.reset() re-registers callbacks.
+                // Holding last's lock ensures only one performUpdate runs at a time.
+                // Any mutation firing onModify during re-registration sees hasPendingUpdate=false
+                // and schedules a new performUpdate, which blocks on last's lock until we finish.
+                // Clearing it afterwards would lose that mutation: its callback would see the
+                // stale `true` and skip scheduling, and nothing would run again.
+                if useCoalescing {
+                    hasPendingUpdate.setValue(false)
                 }
 
-                guard shouldSchedule else { return nil }
-            }
-
-            let performUpdate: @Sendable () -> Void = {
-                // Same post-cancellation guard as the withObservationTracking path:
-                // a performUpdate already queued on the background call queue (or as
-                // a writer's post-lock callback) when cancel lands must not call
-                // access() on a possibly deactivated model, and must not recompute
-                // into a finished consumer. Re-registration after cancel is blocked
-                // independently — willAccess drops registrations once cancelled.
-                if collector.isCancelled { return }
-
-                let (value, index) = last.withValue { last in
-                    last.index = last.index &+ 1
-
-                    // Clear hasPendingUpdate BEFORE collector.reset() re-registers callbacks.
-                    // Holding last's lock ensures only one performUpdate runs at a time.
-                    // Any mutation firing onModify during re-registration sees hasPendingUpdate=false
-                    // and schedules a new performUpdate, which blocks on last's lock until we finish.
-                    // Same race as the withObservationTracking path — see comment there.
-                    if useCoalescing {
-                        hasPendingUpdate.setValue(false)
-                    }
-
-                    // Signal to memoize's inner access closure that this access() call is coming
-                    // from a coalesced performUpdate. See the withObservationTracking path for
-                    // the full explanation — the same race (isDirty cleared before performUpdate's
-                    // access() runs) applies here with the AccessCollector coalescing path.
-                    let value = collector.reset {
-                        usingActiveAccess(collector) {
-                            threadLocals.withValue(true, at: \.isInsideAsyncPerformUpdate) {
+                // Tell memoize's access closure that this evaluation re-tracks, so it always
+                // runs produce() rather than returning its cached value. A dirty read can have
+                // stored a fresh value (clearing isDirty) before this runs; returning that
+                // value without reading anything would make reset() cancel every subscription.
+                let value = collector.reset {
+                    usingActiveAccess(collector) {
+                        threadLocals.withValue(true, at: \.isInsideAsyncPerformUpdate) {
+                            threadLocals.withValue(true, at: \.skipsObservationRegistrar) {
                                 access()
                             }
                         }
                     }
-
-                    return (value, last.index)
                 }
 
-                update(with: value, index: index)
+                return (value, last.index)
             }
 
-            if useCoalescing {
-                // backgroundCallQueue schedules on next runloop iteration, allowing multiple
-                // mutations to coalesce into a single update callback.
-                return {
-                    backgroundCallQueue(performUpdate)
-                }
-            } else {
-                // Coalescing disabled: return callback to execute via context
-                // The callback will be deferred if inside a transaction, or executed
-                // immediately otherwise, based on context.onModify behavior
-                return performUpdate
-            }
+            update(with: value, index: index)
         }
 
-        let value = collector.reset {
-            usingActiveAccess(collector) {
+        if useCoalescing {
+            // backgroundCallQueue schedules on next runloop iteration, allowing multiple
+            // mutations to coalesce into a single update callback.
+            return {
+                backgroundCallQueue(performUpdate)
+            }
+        } else {
+            // Coalescing disabled: return callback to execute via context
+            // The callback will be deferred if inside a transaction, or executed
+            // immediately otherwise, based on context.onModify behavior
+            return performUpdate
+        }
+    }
+
+    // The collector tracks the reads; they must not also reach the registrar, or a
+    // reader's own `withObservationTracking` (a SwiftUI body that reads a cold memoize)
+    // would take this observer's dependencies as its own.
+    let value = collector.reset {
+        usingActiveAccess(collector) {
+            threadLocals.withValue(true, at: \.skipsObservationRegistrar) {
                 access()
             }
         }
-
-        updateInitial(with: value)
-
-        return (
-            cancel: {
-                collector.cancel()
-            },
-            forceNextUpdate: {
-                forceNext.setValue(true)
-            }
-        )
     }
+
+    updateInitial(with: value)
+
+    return (
+        cancel: {
+            collector.cancel()
+        },
+        forceNextUpdate: {
+            forceNext.setValue(true)
+        }
+    )
 }
 
 private final class AccessCollector: ModelAccess, @unchecked Sendable {
@@ -779,44 +474,6 @@ private final class AccessCollector: ModelAccess, @unchecked Sendable {
         }
         stale?()
 
-        return nil
-    }
-}
-
-/// A `ModelAccess` subclass used by the `withObservationTracking` path to support
-/// `node.touch()`. Registers `onModify` callbacks for each accessed path, but only
-/// invokes `onForce` when the callback is called with `force=true`. Normal writes
-/// (force=false) are ignored — they are already handled by `withObservationTracking`.
-private final class ForceObserver: ModelAccess, @unchecked Sendable {
-    let onForce: @Sendable () -> Void
-    let cancels = LockedValue<[@Sendable () -> Void]>([])
-
-    init(onForce: @Sendable @escaping () -> Void) {
-        self.onForce = onForce
-        super.init(useWeakReference: false)
-    }
-
-    deinit { cancel() }
-
-    func cancel() {
-        let cs = cancels.withValueInPlace { cs in
-            defer { cs = [] }
-            return cs
-        }
-        for c in cs { c() }
-    }
-
-    override var shouldPropagateToChildren: Bool { false }
-
-    override func willAccess<M: Model, T>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, T> & Sendable)) -> (() -> Void)? {
-        let path = path()
-        let cancellation = context.onModify(for: path) { [weak self] finished, force in
-            if finished { return {} }
-            guard force, let self else { return nil }
-            self.onForce()
-            return nil
-        }
-        cancels.withValueInPlace { $0.append(cancellation) }
         return nil
     }
 }

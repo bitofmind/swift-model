@@ -690,16 +690,6 @@ internal final class ViewAccess: ModelAccess, ObservableObject, @unchecked Senda
         }
 #endif
 
-        // Skip registration when this read is inside a memoize's async `observe()`
-        // body. The memoize's own dependency tracking runs upstream via Apple's
-        // `withObservationTracking` (in `ObservationTracking.observe()`); the
-        // calling view's `ViewAccess` must not also accumulate deps for whatever
-        // the memoize body internally touches — otherwise the memoize provides
-        // freshness dedup but not observation isolation, and the parent's
-        // `$model.debug(...)` attributes inner reads to the parent.
-        // See `ThreadLocals.isInsideMemoizeObserve`.
-        if threadLocals.isInsideMemoizeObserve { return nil }
-
         let id = context.anyModelID
 
         if context.isDestructed {

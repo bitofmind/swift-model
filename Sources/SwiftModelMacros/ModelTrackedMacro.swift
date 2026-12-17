@@ -25,7 +25,7 @@ import SwiftSyntaxMacros
 /// the projection and write-back as closures (`{ $0.count }` / `{ $0.count = $1 }`): the anchored
 /// hot path never forms the `\_State.count` key path. It is still passed, last, as an
 /// `@autoclosure` for the consumers that are keyed by key path (the construction frame in a
-/// user-written init, a `TestAccess`, undo, the gap shadow) — evaluated only when one of them
+/// user-written init, a `TestAccess`, undo) — evaluated only when one of them
 /// asks. The init accessors are key-path based as before: they run once per construction.
 ///
 /// Note on the macro-expansion snapshots: once a `set` accessor is present, swift-macro-testing

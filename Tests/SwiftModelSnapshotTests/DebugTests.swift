@@ -1070,7 +1070,7 @@ struct DebugTests {
     //
     //   - `.accessCollector` (iOS 16-style): `ViewAccess` is also the invalidator;
     //     `objectWillChange.send()` fires alongside the debug emission.
-    //   - `.withObservationTracking` (iOS 17+): SwiftUI's `withObservationTracking`
+    //   - `.observationRegistrar` (iOS 17+): SwiftUI's `withObservationTracking`
     //     drives invalidation. `ViewAccess` is installed in DEBUG solely to host
     //     `attachDebug`. `suppressObjectWillChange: true` keeps it from firing
     //     a redundant signal.
@@ -1308,7 +1308,7 @@ struct DebugTests {
     /// Pins the central design contract: `ViewAccess` is stamped on the model
     /// in `DEBUG` regardless of observation path, so a later body-side
     /// `$model.node.debug(...)` call can attach without requiring init-time wiring.
-    /// In release builds this test would fail on `.withObservationTracking` —
+    /// In release builds this test would fail on `.observationRegistrar` —
     /// the registrar early-return is preserved there to keep the zero-cost path.
     @Test(arguments: UpdatePath.allCases)
     func observedModelDebug_installsAccessOnBothPaths(updatePath: UpdatePath) async {
@@ -1405,7 +1405,7 @@ struct DebugTests {
     // These tests exercise the same `ViewAccess` machinery `ModelScope` installs
     // internally — `prepareForRender` + `attachDebug` + `usingActiveAccess` —
     // without spinning up a SwiftUI host. They cover both observation paths
-    // (`UpdatePath.accessCollector` and `UpdatePath.withObservationTracking`)
+    // (`UpdatePath.accessCollector` and `UpdatePath.observationRegistrar`)
     // and verify that the surface-level behaviour matches `@ObservedModel`'s
     // body-side `$model.debug(...)`. The full SwiftUI-host integration is
     // exercised in the example apps.

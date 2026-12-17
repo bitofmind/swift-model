@@ -45,7 +45,8 @@ class ModelAccessReference: @unchecked Sendable {
 ///    can read child model properties without an ambient task-local context.
 ///
 /// 2. **Task-local propagation for metadata storage**: `Context.model` stamps
-///    `ModelAccess.active ?? ModelAccess.current` onto the returned model value.
+///    `ModelAccess.stampable` (`active` if it propagates, else `current`) onto the
+///    returned model value.
 ///    `metadataModelContext()` (used by `willAccessStorage`/`didModifyStorage` etc.)
 ///    reads the same task-locals. Callers ensure the right access is active:
 ///    `ModelTester.model` and predicate evaluation use `usingActiveAccess(testAccess)`;
@@ -117,8 +118,8 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     /// Default `nil`, matching the no-op `acquireWriteLock` above — and it has to be the
     /// default rather than an opt-out, because most `ModelAccess` subclasses are not
     /// writers at all but short-lived **probes** installed with `usingActiveAccess` to
-    /// observe reads: `RegistrarDetector` (run by *every* `Observed` with the default
-    /// `coalesceUpdates: true`), `AccessCollector`, `ForceObserver`, `PathCollector`, the
+    /// observe reads: `AccessCollector` (run by every `Observed`, `memoize` and
+    /// `onChange`), `PathCollector`, the
     /// debug and undo collectors. A probe left standing as `ModelAccess.active` used to
     /// *terminate* the holder chain (`ModelAccess.active ?? … ?? ModelAccess.current`) at
     /// itself, so the writer took no write lock and then took the context lock — while a
@@ -197,6 +198,21 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     @TaskLocal static var taskOwner: TaskOwner?
     @TaskLocal static var current: ModelAccess?
     @TaskLocal static var active: ModelAccess?
+
+    /// The access to stamp on a model value that a live context builds (`Context.model`,
+    /// the activation copy): `active` if it propagates to children, else `current`.
+    ///
+    /// A non-propagating `active` access, such as the `AccessCollector` evaluating an
+    /// `Observed`, `onChange` or `memoize` closure, only tracks that evaluation's reads.
+    /// Stamped on a value it outlives the evaluation: a memoize that returns a model (an
+    /// ancestor from `mapHierarchy`) caches the value, and a later write through it went to
+    /// the collector instead of the model's observer, so a `TestAccess` never saw it. Reads
+    /// during the evaluation still reach the collector, as `active` comes before the
+    /// stamped access on the read path.
+    static var stampable: ModelAccess? {
+        if let active, active.shouldPropagateToChildren { return active }
+        return current
+    }
 
     override var access: ModelAccess? {
         self

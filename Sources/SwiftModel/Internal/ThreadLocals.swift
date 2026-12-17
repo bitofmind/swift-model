@@ -99,12 +99,11 @@ final class ThreadLocals: @unchecked Sendable {
     /// notifications into this array instead of firing them inline. Drained at `withBatchedUpdates`
     /// scope exit. Non-nil only while a `withBatchedUpdates` scope is active on this thread.
     @exclusivity(unchecked) var pendingObservationNotifications: [() -> Void]? = nil
-    /// Set to `true` immediately before `observe()` is called inside `performUpdate` for the
-    /// `withObservationTracking` path. Allows memoize's inner access closure to detect that it
-    /// is being called from an async `performUpdate` (rather than from `forceObserver` setup or
-    /// the dirty-path synchronous read), so it can always call `produce()` and re-register
-    /// `withObservationTracking` tracking — even when `isDirty=false` due to a concurrent
-    /// `onUpdate` clearing it before this `performUpdate`'s `observe()` runs.
+    /// Set while an observer's `performUpdate` re-evaluates its `access` closure
+    /// (`ObservationTracking.update`). Lets memoize's access closure tell a re-tracking
+    /// evaluation from its dirty-path synchronous read, so it always runs `produce()` and
+    /// reads its dependencies again, even when a dirty read already stored a fresh value and
+    /// cleared `isDirty`: the collector drops every subscription the evaluation doesn't read.
     @exclusivity(unchecked) var isInsideAsyncPerformUpdate = false
     /// When non-nil, `Context.trackedRead` / `Reference.readUntracked` return this value instead of the live
     /// model value. Set by `TestAccess.willAccess` in transitions mode so that predicate
@@ -130,7 +129,7 @@ final class ThreadLocals: @unchecked Sendable {
     var isInsideDebugDump = false
 
     /// `true` while memoize's **dirty-recompute** path is calling `produce()`
-    /// directly (not through `update()`'s `observe()` wrap). Read by
+    /// directly (not through `update()`'s tracked evaluation). Read by
     /// `Context.trackedRead` and `Context.willAccessSyntheticPath` to skip
     /// BOTH the swift-model `ModelAccess.willAccess` dispatch and Apple's
     /// `registrar.access(...)` — so reads inside the synchronous dirty recompute
@@ -139,11 +138,10 @@ final class ThreadLocals: @unchecked Sendable {
     /// collector, etc.).
     ///
     /// Memoize's *own* dependency tracking is unaffected because the dirty-
-    /// recompute branch doesn't need to re-track: the AccessCollector path's
-    /// onModify subscriptions stay live across recomputes, and the
-    /// `withObservationTracking` path re-tracks via the async `performUpdate`
-    /// (which goes through `observe()`, not this flag). The cache-miss /
-    /// first-access path also goes through `observe()` and isn't flagged.
+    /// recompute branch doesn't need to re-track: the AccessCollector's
+    /// onModify subscriptions stay live across recomputes, and the scheduled
+    /// `performUpdate` re-tracks. The cache-miss / first-access path goes
+    /// through `update()` and isn't flagged.
     @exclusivity(unchecked) var isInsideMemoizeProduce = false
 
     /// The memoize whose `produce()` is running on this thread, if any. A memoize read here
@@ -151,107 +149,17 @@ final class ThreadLocals: @unchecked Sendable {
     /// See `AnyContext.markMemoizeDirty(_:)`.
     @exclusivity(unchecked) var enclosingMemoize: AnyContext.MemoizeDependent?
 
-    /// Sibling of `isInsideMemoizeProduce`, set during the *async* memoize
-    /// `observe()` path (registrar / `withObservationTracking` branch). Unlike
-    /// `isInsideMemoizeProduce`, this flag only suppresses the SwiftModel-side
-    /// `ViewAccess`/`TestAccess`/`DebugAccessCollector` dispatch — Apple's
-    /// `registrar.access(...)` calls upstream still run so memoize's own
-    /// `withObservationTracking` continues to capture the inner reads.
+    /// Set while an internal observer (`Observed`, `memoize`, `onChange`) evaluates its
+    /// `access` closure (`ObservationTracking.update`). Model reads then skip Apple's
+    /// `registrar.access(...)`: the observer's `AccessCollector` tracks them, and the
+    /// registrar serves SwiftUI only.
     ///
-    /// Without this, every read inside the memoize body still fires through the
-    /// model value's stamped access (the `accessBox._reference?.access` branch
-    /// of `Context.trackedRead`, which `usingActiveAccess(nil)` does NOT
-    /// clear). On a debug-tracked view the parent's `ViewAccess` then registers
-    /// dependencies for whatever the memoize body touches and the trigger log
-    /// attributes those reads to the parent — the very leakage the memoize
-    /// is supposed to prevent.
-    @exclusivity(unchecked) var isInsideMemoizeObserve = false
-
-    /// Set while an observer's *first* `observe()` runs (`ObservationTracking.update`'s
-    /// `withObservationTracking` branch). Model reads then skip Apple's `registrar.access(...)`
-    /// and are tracked by the observer's gap shadow alone.
-    ///
-    /// The first `observe()` runs inline on the reading thread, so it can be nested in the
-    /// reader's own `withObservationTracking` (a SwiftUI body, an outer `Observed` or memoize).
-    /// Observation merges a nested tracking's accesses into the enclosing one, so every model
-    /// property a memoize reads on its cold read would also become a dependency of the reader,
-    /// once: the first change to any of them notified the reader even when the memoized value
-    /// stayed the same. The shadow subscribes to the same reads synchronously, so the first
-    /// change still schedules the re-evaluation, which runs on the background queue with no
-    /// enclosing tracking and re-tracks through Apple as usual. Reads of plain `@Observable`
-    /// objects are not model reads and still go through the inner `withObservationTracking`.
-    @exclusivity(unchecked) var tracksModelReadsByShadowOnly = false
-
-    /// While `isLockHeldBackgroundCallsScopeOpen` is set, `ObservationTracking.onObservedChange`
-    /// defers its `backgroundCallQueue(performUpdate)` enqueue into this array
-    /// (materialised on first use) instead of enqueuing inline. Used by all write paths (`Context.subscript._modify`,
-    /// `Context.stateTransaction`, `Context.transaction(at:...)` and
-    /// `Context.transaction(writeLockHolder:_:)`) to ensure that `performUpdate`
-    /// does not start running on the cooperative pool until after the writer's
-    /// lock-held + post-callback phases have completed.
-    ///
-    /// **The race this closes** — the `withObservationTracking` observation path
-    /// has two listeners that both schedule `performUpdate` on the same writer:
-    ///
-    ///   1. Apple's `withObservationTracking.onChange` (one-shot) — fires
-    ///      synchronously inside `Context.finishWrite` (registrar.willSet
-    ///      callback dispatch) on the writer's thread, after the context lock is
-    ///      released but while this scope is still open.
-    ///   2. The shadow `AccessCollector` (gap-race detector, persistent
-    ///      per-(context, path) subscription) — registered as a `context.onModify`
-    ///      modifyCallback; fires as a *post-callback* via `runPostLockCallbacks`
-    ///      *after* the writer releases the lock.
-    ///
-    /// Both call `onObservedChange`, which dedups via a shared `hasPendingUpdate`
-    /// flag. If `performUpdate` starts running on the cooperative pool between
-    /// Apple's onChange and the shadow's post-callback (a tight window that opens
-    /// the moment Apple's onChange enqueues), it can clear `hasPendingUpdate=false`
-    /// (it must clear BEFORE the next `observe()` re-registration to avoid losing
-    /// the next write — see the comment in `performUpdate`). The shadow's
-    /// post-callback then reads the just-cleared flag and schedules a duplicate
-    /// `performUpdate` for the same write Apple already handled.
-    ///
-    /// Deferring the enqueue serialises both schedules against the writer's
-    /// lock-held + post-callback window — by the time `performUpdate` can start,
-    /// every `onObservedChange` for the current write has already made its dedup
-    /// decision against the same `hasPendingUpdate` snapshot. This matches what
-    /// the `AccessCollector` observation path already does naturally: its
-    /// `onModify` returns the `backgroundCallQueue(performUpdate)` as a
-    /// post-callback that `runPostLockCallbacks` invokes after lock release, so
-    /// `performUpdate` never starts mid-write.
-    ///
-    /// Drained on the same thread, at the end of the outermost write, after the
-    /// lock has been released and `runPostLockCallbacks` has finished. Nested
-    /// writes share the outer scope's array — they append but don't drain. Items
-    /// are invoked in registration order.
-    @exclusivity(unchecked) var lockHeldBackgroundCalls: [() -> Void]? = nil
-
-    /// `true` while a `lockHeldBackgroundCalls` scope is open on this thread (between
-    /// `beginLockHeldBackgroundCallsScope` and the matching `end`). The scope used to be
-    /// represented by `lockHeldBackgroundCalls != nil`, which meant every write stored an
-    /// empty array into the thread-local and cleared it again — a retain/release pair on
-    /// the process-wide empty-array singleton, i.e. one cache line every writing thread
-    /// in the process contends on. The flag is a plain store; the array is materialised
-    /// only when something is actually deferred (`ObservationTracking.onObservedChange`),
-    /// which a write with no observers never does.
-    @exclusivity(unchecked) var isLockHeldBackgroundCallsScopeOpen = false
-
-    /// When non-nil, `Context.trackedRead` (real `_State` reads) and
-    /// `Context.willAccessGapShadow` (synthetic-path reads: memoize sentinels,
-    /// environment/local storage, preferences, the parents relationship) ALSO
-    /// dispatch `willAccess` to this collector (in addition to the existing
-    /// `activeAccess` / Apple registrar paths), giving observe()'s gap-race
-    /// fix a way to register per-(context, path) `context.onModify`
-    /// subscriptions synchronously with each read.
-    ///
-    /// Set by `ObservationTracking.observe()` for the `withObservationTracking`
-    /// branch only. Outside that scope this is `nil` and incurs zero cost.
-    /// Dispatched separately from `ModelAccess.active` because that task-local
-    /// is intentionally kept `nil` inside observe() (see the comment block in
-    /// `observe()` for why) — overriding it would inadvertently suppress
-    /// Apple's `registrar.access(...)` via the
-    /// `!(isInsideAsyncPerformUpdate && cachedActive != nil)` guard.
-    @exclusivity(unchecked) var gapShadowCollector: ModelAccess? = nil
+    /// The first evaluation runs inline on the reading thread, so it can be nested in the
+    /// reader's own `withObservationTracking` (a SwiftUI body reading a cold memoize).
+    /// Observation merges nested accesses into the enclosing tracking, so without this every
+    /// property the memoize reads would also become a dependency of the view, and a change
+    /// that left the memoized value the same would still invalidate it.
+    @exclusivity(unchecked) var skipsObservationRegistrar = false
 
     /// `true` while `Cancellations.cancelAll()` / `cancelAll(for:)` is synchronously running
     /// its drained cancellables' `onCancel()` callbacks on this thread — i.e. while a model

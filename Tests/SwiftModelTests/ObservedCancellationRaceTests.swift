@@ -35,7 +35,6 @@ struct ObservedCancellationRaceTests {
             let (cancel, _) = update(
                 initial: true,
                 isSame: { $0 == $1 },
-                useWithObservationTracking: false,
                 useCoalescing: useCoalescing,
                 access: {
                     accessCount.withValue { $0 += 1 }

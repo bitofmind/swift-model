@@ -160,28 +160,21 @@ enum ObservationPath: String, CaseIterable {
     }
 }
 
-/// Test parameter for validating both observation mechanisms (AccessCollector vs withObservationTracking)
+/// Test parameter that runs a test with the observation registrar disabled and
+/// enabled (the default, what SwiftUI relies on). Same axis as `ObservationPath`.
 ///
-/// IMPORTANT: withObservationTracking path ONLY works with coalescing enabled.
-/// Tests using `Observed(coalesceUpdates: false)` inside models will NOT work correctly
-/// with UpdatePath.withObservationTracking - they will fall back to AccessCollector.
-///
-/// If you need to test non-coalescing behavior, use AccessCollector directly:
-/// - `[.disableObservationRegistrar, .disableMemoizeCoalescing]`
+/// Internal observers (`Observed`, `onChange`, `memoize`) always track through
+/// `AccessCollector`; this checks that the registrar's write notifications don't
+/// change what they see.
 enum UpdatePath: String, CaseIterable {
     case accessCollector
-    case withObservationTracking
+    case observationRegistrar
 
     var options: ModelOption {
         switch self {
         case .accessCollector:
-            // Disable ObservationRegistrar to force AccessCollector path
-            // Note: Coalescing can still be controlled via .disableMemoizeCoalescing
             return [.disableObservationRegistrar]
-        case .withObservationTracking:
-            // Use ObservationRegistrar (default)
-            // WARNING: Tests using Observed(coalesceUpdates: false) will NOT use this path!
-            // They will fall back to AccessCollector because coalesceUpdates: false forces that path.
+        case .observationRegistrar:
             return []
         }
     }

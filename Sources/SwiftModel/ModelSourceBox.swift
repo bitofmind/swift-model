@@ -193,7 +193,7 @@ public struct _EmptyModelState: _ModelStateType, Sendable {}
 /// tokens (`observerToken(_:)`), the `onModify` callbacks on tracked properties and the
 /// `observeModifications` exclusions. The `\_State.prop` literal is still passed, but as an
 /// autoclosure that only the key-path-keyed consumers (a `TestAccess` or debug collector,
-/// undo, the gap shadow) ever evaluate: `_swift_getKeyPath` retains one process-wide
+/// undo) ever evaluate: `_swift_getKeyPath` retains one process-wide
 /// object per literal from every core, which is what made eight threads reading eight
 /// unrelated models scale so badly.
 ///
@@ -553,7 +553,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
 // literal from whichever core is reading — no `swift_getAtKeyPath`, and no key-path hash.
 // `Context` keys its per-context observer tokens and `onModify` callbacks by the index.
 // The key path is evaluated only where something is keyed by it: the pre-anchor
-// construction frame, a `TestAccess` / debug collector, undo, the gap shadow.
+// construction frame, a `TestAccess` / debug collector, undo.
 
 extension _ModelSourceBox {
 

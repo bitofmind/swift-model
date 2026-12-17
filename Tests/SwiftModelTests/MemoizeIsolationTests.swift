@@ -189,10 +189,10 @@ struct MemoizeIsolationTests {
     /// the actual production leak `$model.debug(...)` on iOS 17+ hit when a
     /// memoized property's body touched other tracked state.
     ///
-    /// The `isInsideMemoizeObserve` thread-local short-circuits the swift-model
-    /// dispatch in `Context.willAccessDirect` regardless of which path the
-    /// active access came from, closing the stamped variant of the leak as
-    /// well.
+    /// The cache-miss evaluation runs with the memoize's own `AccessCollector`
+    /// installed as the active access, which takes precedence over the stamped
+    /// reference in `Context.willAccessDirect`, closing the stamped variant of
+    /// the leak as well.
     @Test(arguments: UpdatePath.allCases)
     func produceReadsAreShieldedFromStampedAccess(updatePath: UpdatePath) async {
         let model = updatePath.withOptions { IsolationModel().withAnchor() }
@@ -215,7 +215,7 @@ struct MemoizeIsolationTests {
     /// Same as the stamped-access test above but exercising the **dirty-recompute**
     /// branch. Mirror of `dirtyRecomputeReadsAreShieldedFromOuterAccess` for the
     /// `withAccess`-stamped path. Confirms `isInsideMemoizeProduce` (the
-    /// dirty-path sibling of `isInsideMemoizeObserve`) also closes the leak
+    /// dirty-path shield) also closes the leak
     /// when the stamped reference is the active-access source.
     @Test(arguments: UpdatePath.allCases)
     func dirtyRecomputeIsShieldedFromStampedAccess(updatePath: UpdatePath) async {

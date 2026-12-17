@@ -12,8 +12,9 @@ import SwiftModel
 /// Every write path takes A before B, resolving the holder from
 /// `ModelAccess.active ?? … ?? ModelAccess.current`. Several `ModelAccess` subclasses are
 /// not writers at all but short-lived probes installed with `usingActiveAccess` to observe
-/// reads — `RegistrarDetector` (run by *every* `Observed` with `coalesceUpdates: true`, the
-/// default), `AccessCollector`, `ForceObserver`. Their `acquireWriteLock()` is the base
+/// reads — at the time `RegistrarDetector` (run by *every* `Observed` with
+/// `coalesceUpdates: true`, the default; since removed), `AccessCollector`, `ForceObserver`
+/// (since removed). Their `acquireWriteLock()` is the base
 /// no-op, so a `memoize` first-access evaluated under one resolved the holder to the probe,
 /// took **no** A, and then took B. `memoize`'s `observe` clears `active` around `produce()`
 /// (so nested memoizes don't inherit the probe), so a *nested* memoize inside `produce()`
@@ -57,7 +58,7 @@ private final class Counter: @unchecked Sendable {
 }
 
 struct MemoizeProbeLockInversionTests {
-    /// Thread 1 builds an `Observed` over the outer memoize — its `RegistrarDetector` probe
+    /// Thread 1 builds an `Observed` over the outer memoize — its `AccessCollector` probe
     /// evaluates the access closure, establishing both memoizes. Thread 2 writes a plain
     /// property on the same context (A→B). Before the fix the two orders cross and both
     /// park forever; after it, thread 1 resolves the holder past the probe to the same

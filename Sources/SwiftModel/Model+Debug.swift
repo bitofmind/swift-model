@@ -131,7 +131,6 @@ public extension ModelNode where M: Sendable {
             let (cancel, _) = update(
                 initial: false,
                 isSame: nil,
-                useWithObservationTracking: false,
                 useCoalescing: false
             ) {
                 wrappedAccess()
