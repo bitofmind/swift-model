@@ -128,7 +128,6 @@ struct MemoizeDirtyObservationTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: nil,
-            useWithObservationTracking: true,
             useCoalescing: true
         ) {
             model.computed

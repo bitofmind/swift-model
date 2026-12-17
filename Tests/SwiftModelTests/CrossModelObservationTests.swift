@@ -30,23 +30,12 @@ import Testing
 /// each consumed child property into a stored field on the parent
 /// (`mirroredX`) via `node.onChange(of: controller.X) { _, v in mirroredX = v }`.
 ///
-/// Two code paths in swift-model handle observation:
-///
-/// 1. **`withObservationTracking` (default)**: uses Apple's `Observation`
-///    framework. `if #available(macOS 14, iOS 17, …, *)` returns true on
-///    Android (via the `*` clause), so this path IS the one the report hit in
-///    production. The `_$modelContext`'s `useObservationRegistrar` defaults
-///    to true. NOTE: `shouldEnableMainThreadObservation` returns false on
-///    non-Apple via `#if canImport(Darwin)` — Android always uses the
-///    background registrar.
-///
-/// 2. **`AccessCollector` (opt-in)**: forced via
-///    `.disableObservationRegistrar`. Pre-iOS-17 fallback and explicit opt-out
-///    path.
-///
-/// The tests run each scenario under BOTH paths. If the `withObservationTracking`
-/// variant fails on Android but the `AccessCollector` variant passes (or vice
-/// versa), we know which underlying mechanism breaks.
+/// Each scenario runs with the observation registrar enabled (the default;
+/// on non-Apple platforms `shouldEnableMainThreadObservation` is false, so
+/// Android uses the background registrar) and with it disabled via
+/// `.disableObservationRegistrar`. Internal observers track through
+/// `AccessCollector` either way; the variants check that the registrar's write
+/// notifications don't change what they see.
 @Model fileprivate struct CrossObsParent {
     var child: CrossObsChild? = nil
     /// Snapshots collected from an `Observed { child?.x }` running on
@@ -80,9 +69,9 @@ import Testing
 
 @Suite(.modelTesting(exhaustivity: .off)) struct CrossModelObservationTests {
 
-    // MARK: - withObservationTracking path (default, what Android actually hits)
+    // MARK: - Registrar enabled (default)
 
-    @Test func observedFiresForParentStoredProperty_withObservationTracking() async {
+    @Test func observedFiresForParentStoredProperty_registrar() async {
         let model = CrossObsParentDirect().withAnchor()
         model.value = 1
         model.value = 2
@@ -90,7 +79,7 @@ import Testing
         await expect { model.snapshots.contains(3) }
     }
 
-    @Test func observedFiresForChildStoredPropertyViaParent_withObservationTracking() async {
+    @Test func observedFiresForChildStoredPropertyViaParent_registrar() async {
         let model = CrossObsParent().withAnchor()
         model.child = CrossObsChild()
         model.child?.x = 1
@@ -99,7 +88,7 @@ import Testing
         await expect { model.snapshots.contains(3) }
     }
 
-    @Test func observedFiresForGrandchildPropertyViaArrayMap_withObservationTracking() async {
+    @Test func observedFiresForGrandchildPropertyViaArrayMap_registrar() async {
         let model = CrossObsContainer(streams: [
             CrossObsStream(controller: CrossObsCtrl(value: 0)),
             CrossObsStream(controller: CrossObsCtrl(value: 0)),

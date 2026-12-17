@@ -239,15 +239,11 @@ public extension ModelNode {
     /// This isolation holds on **both** observation paths and **both** invocation
     /// branches:
     ///
-    /// - **AccessCollector path** (iOS 16 / `disableMemoizeCoalescing`): the
-    ///   cache-miss branch wraps `produce` in `usingActiveAccess(collector)`;
-    ///   the dirty-recompute branch uses the `isInsideMemoizeProduce` thread-
-    ///   local to suppress dispatch entirely.
-    /// - **withObservationTracking path** (iOS 17+ default): the cache-miss
-    ///   branch wraps `produce` in nested `withObservationTracking` +
-    ///   `usingActiveAccess(nil)`; the dirty-recompute branch uses the same
-    ///   `isInsideMemoizeProduce` flag, which our `Context.trackedRead`
-    ///   and `Context.willAccessSyntheticPath` dispatchers check before
+    /// - **Cache miss**: `produce` runs under the memoize's `AccessCollector`
+    ///   (`usingActiveAccess(collector)`) with `skipsObservationRegistrar` set, so
+    ///   neither the outer `ModelAccess` nor Apple's registrar sees its reads.
+    /// - **Dirty recompute**: the `isInsideMemoizeProduce` flag, which
+    ///   `Context.trackedRead` and `Context.willAccessSyntheticPath` check before
     ///   firing either swift-model's `ModelAccess.willAccess` or Apple's
     ///   `registrar.access(...)`.
     ///
@@ -366,19 +362,6 @@ public extension ModelNode {
 extension Observed {
     init(access: @Sendable @escaping () -> Element, initial: Bool = true, isSame: (@Sendable (Element, Element) -> Bool)?, coalesceUpdates: Bool = false, debug: DebugOptions? = nil) {
         stream = AsyncStream { cont in
-            // Detect whether accessed models use ObservationRegistrar.
-            // If any accessed model was created with .disableObservationRegistrar, the
-            // withObservationTracking path won't fire (the model's access(path:from:) is a no-op).
-            // In that case we fall back to AccessCollector which works on all configurations.
-            let useWithObservationTracking: Bool
-            if coalesceUpdates {
-                let detector = RegistrarDetector()
-                _ = usingActiveAccess(detector) { access() }
-                useWithObservationTracking = detector.allHaveRegistrar
-            } else {
-                useWithObservationTracking = false
-            }
-
 #if DEBUG
             if let debug {
                 let cancel = debugObserve(
@@ -387,14 +370,14 @@ extension Observed {
                     access: access,
                     onUpdate: { value in cont.yield(value) }
                 ) { wrappedAccess, wrappedOnUpdate in
-                    let (cancellable, _) = update(initial: initial, isSame: isSame, useWithObservationTracking: useWithObservationTracking, useCoalescing: coalesceUpdates) {
+                    let (cancellable, _) = update(initial: initial, isSame: isSame, useCoalescing: coalesceUpdates) {
                         wrappedAccess()
                     } onUpdate: { value in wrappedOnUpdate(value) }
                     return cancellable
                 }
                 cont.onTermination = { _ in cancel() }
             } else {
-                let (cancellable, _) = update(initial: initial, isSame: isSame, useWithObservationTracking: useWithObservationTracking, useCoalescing: coalesceUpdates) {
+                let (cancellable, _) = update(initial: initial, isSame: isSame, useCoalescing: coalesceUpdates) {
                     access()
                 } onUpdate: { value in
                     cont.yield(value)
@@ -402,7 +385,7 @@ extension Observed {
                 cont.onTermination = { _ in cancellable() }
             }
 #else
-            let (cancellable, _) = update(initial: initial, isSame: isSame, useWithObservationTracking: useWithObservationTracking, useCoalescing: coalesceUpdates) {
+            let (cancellable, _) = update(initial: initial, isSame: isSame, useCoalescing: coalesceUpdates) {
                 access()
             } onUpdate: { value in
                 cont.yield(value)
@@ -413,32 +396,13 @@ extension Observed {
     }
 }
 
-/// Probes the `access` closure to determine whether all accessed model contexts have
-/// an `ObservationRegistrar`. Used by `Observed.init` to select the correct observation path.
-private final class RegistrarDetector: ModelAccess, @unchecked Sendable {
-    /// `true` if every accessed context has an `ObservationRegistrar` (or no model was accessed).
-    var allHaveRegistrar = true
-
-    init() {
-        super.init(useWeakReference: false)
-    }
-
-    override func willAccess<M: Model, T>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, T> & Sendable)) -> (() -> Void)? {
-        if !context.hasObservationRegistrar {
-            allHaveRegistrar = false
-        }
-        return nil
-    }
-}
-
 private extension ModelNode {
     /// Memoize implementation with two-layer observation tracking:
     ///
     /// **Internal Tracking (dependency tracking):**
     /// - Uses `update()` function to track which properties the computation depends on (e.g., model.value)
     /// - When dependencies change, `update()`'s onChange fires → calls onUpdate callback
-    /// - Can use either withObservationTracking (iOS 17+) or AccessCollector (pre-iOS 17)
-    /// - Uses withObservationTracking if ObservationRegistrar exists, otherwise falls back to AccessCollector
+    /// - Tracks them with an `AccessCollector` (see `update()`)
     ///
     /// **External Tracking (memoize property tracking):**
     /// - Observers can track the memoized property itself via \Model[memoizeKey: key]
@@ -491,14 +455,6 @@ private extension ModelNode {
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             context.willAccessSyntheticPath(\_StateObserver<M._ModelState>[memoizeKey: _ObserverStorageKey(key: key, modelID: context.reference.modelID)])
         }
-        // Shadow gap-race detector (withObservationTracking path): a memoize sentinel read
-        // inside an outer `observe()` body otherwise registers only with Apple's one-shot
-        // tracking — `_$modelContext.willAccess` below short-circuits on
-        // `isInsideMemoizeObserve`. The sentinel notifications in `onUpdate` /
-        // `wrappedOnUpdate` fire `modifyCallbacks[path]`, so subscribing on `path` closes
-        // the Gap A/B windows for nested memoize dependencies. See
-        // `Context.willAccessGapShadow`.
-        context.willAccessGapShadow(at: path())
         // ViewAccess/AccessCollector/TestAccess tracking via active access:
         _$modelContext.willAccess(at: path())?()
 
@@ -536,10 +492,9 @@ private extension ModelNode {
             if shouldRecompute {
                 // Compute fresh value (needed for immediate return).
                 //
-                // Unlike `update()`'s `observe()` — which wraps its `access()` call in
-                // both `withObservationTracking` and `usingActiveAccess(nil)` — this
-                // synchronous recompute is reached only on the dirty-cache fast path
-                // and does NOT re-track. To prevent the inner reads from leaking to
+                // Unlike `update()`'s tracked evaluation — which runs `access()` under the
+                // memoize's own `AccessCollector` — this synchronous recompute is reached
+                // only on the dirty-cache fast path and does NOT re-track. To prevent the inner reads from leaking to
                 // whatever outer observation is currently active (a SwiftUI body's
                 // `withObservationTracking`, a `ViewAccess` from `$model.debug`, etc.)
                 // we set `isInsideMemoizeProduce`, which `Context.trackedRead` /
@@ -547,25 +502,23 @@ private extension ModelNode {
                 // `ModelAccess` dispatch and Apple's `registrar.access(...)` for the
                 // duration of `produce()`.
                 //
-                // Memoize's own dependency tracking is unaffected: the AccessCollector
-                // path's onModify subscriptions stay live across recomputes, and the
-                // `withObservationTracking` path re-tracks via the async `performUpdate`
-                // (which calls `observe()` — not flagged).
+                // Memoize's own dependency tracking is unaffected: the AccessCollector's
+                // onModify subscriptions stay live across recomputes, and the scheduled
+                // `performUpdate` re-tracks (it is not flagged).
                 let fresh: T = threadLocals.withValue(true, at: \.isInsideMemoizeProduce) {
                     produceRegisteringDependencies()
                 }
 
-                if !entry.usesAsyncTracking {
-                    // Synchronous tracking (AccessCollector): update cache and notify
-                    // via the stored onUpdate callback. It handles:
+                if !entry.isCoalesced {
+                    // Uncoalesced (`.disableMemoizeCoalescing`, tests only): update cache and
+                    // notify via the stored onUpdate callback. It handles:
                     // - isSame duplicate checking (against the last NOTIFIED value)
                     // - Cache updating (advances cleanVersion to capturedVersion)
                     // - modifyCallbacks (ViewAccess for pre-iOS 17)
                     // - willSet/didSet (ObservationRegistrar for iOS 17+)
                     entry.onUpdate?(fresh, capturedVersion)
                 } else {
-                    // Async tracking (withObservationTracking): write the fresh value
-                    // back SILENTLY — store it and advance cleanVersion to
+                    // Coalesced: write the fresh value back SILENTLY — store it and advance cleanVersion to
                     // capturedVersion, but fire no observer notifications. Reads must
                     // never notify on this path: a notification fired synchronously
                     // from a read re-enters whatever machinery initiated it (a SwiftUI
@@ -615,10 +568,8 @@ private extension ModelNode {
         // not cover. Both locks are recursive, so the nested transaction's own
         // acquireWriteLock/`lock` re-enter harmlessly.
         // Resolved THROUGH non-owning accesses (`writeLockOwner`) — the probe installed
-        // by `Observed`'s registrar detection, by `AccessCollector` or by `ForceObserver`
-        // must not terminate this chain, or this first-access takes no A and the nested
-        // memoize inside `produce()` (which runs with `active` cleared, see `observe`)
-        // asks for A holding B. See `ModelAccess.writeLockOwner`.
+        // by an `AccessCollector` must not terminate this chain, or this first-access takes
+        // no A and a nested memoize inside `produce()` asks for A holding B. See `ModelAccess.writeLockOwner`.
         let memoizeWriteLockHolder = ModelAccess.active?.writeLockOwner ?? ModelAccess.current?.writeLockOwner
         memoizeWriteLockHolder?.acquireWriteLock()
         defer { memoizeWriteLockHolder?.releaseWriteLock() }
@@ -628,7 +579,8 @@ private extension ModelNode {
         // every other thread's reads of the tree: an editor's main thread spent a third of a
         // layer switch waiting on a background memoize's first evaluation. `update()` is
         // built for evaluations that race writes (`updateInitial` drops a stale initial
-        // value, the gap shadow catches writes during the evaluation), so the only thing the
+        // value, and the collector subscribes to each dependency as it is read, so a write during
+        // the evaluation is caught), so the only thing the
         // lock still has to cover is a dependency write landing before the cache entry
         // exists: `didModifyCallback` counts those in `memoizeSetupsInProgress`, and the
         // entry starts dirty.
@@ -684,18 +636,15 @@ private extension ModelNode {
             // First access: set up tracking with didModify callback, outside the tree lock
             // (see the claim above). `memoizeWriteLockHolder` (the same `active ?? current`
             // chain `Context.transaction` uses) is held, so the test write lock is still taken
-            // before the context lock. The background-call scope keeps what a transaction
-            // gave this setup: performUpdates enqueued during it start only after it ends.
-            let (cancellable, forceNextUpdate) = withLockHeldBackgroundCallsScope {
+            // before the context lock.
+            let (cancellable, forceNextUpdate) = { () -> (cancel: @Sendable () -> Void, forceNextUpdate: @Sendable () -> Void) in
                 // Enable coalescing by default to batch multiple dependency changes during transactions
                 // Can be disabled via ModelOption.disableMemoizeCoalescing for testing
                 let useCoalescing = !context.options.contains(.disableMemoizeCoalescing)
 
-                // Determine which observation path to use:
-                // - withObservationTracking requires coalescing (async execution via backgroundCall)
-                // - When coalescing is disabled, must use AccessCollector for synchronous observation
-                let useWithObservationTracking = context.hasObservationRegistrar && useCoalescing
-                let usesAsyncTracking = useWithObservationTracking  // Capture for cache entry
+                // With coalescing, a dependency change schedules a performUpdate, which is
+                // then the only notifier: a dirty read writes its fresh value back silently.
+                let isCoalesced = useCoalescing
 
                 // The last value `produce()` returned, served instead of re-producing once
                 // this model has been torn down (see the destructed check below).
@@ -704,7 +653,6 @@ private extension ModelNode {
                 return update(
                     initial: true,
                     isSame: nil,
-                    useWithObservationTracking: useWithObservationTracking,
                     useCoalescing: useCoalescing,
                     didModify: didModifyCallback
                 ) { @Sendable () -> (value: T, version: UInt64) in
@@ -717,21 +665,20 @@ private extension ModelNode {
                     // the box before this run's onUpdate reads it, marking a stale
                     // value clean at a version it doesn't incorporate.
                     //
-                    // When called from a coalesced performUpdate (either the withObservationTracking
-                    // or AccessCollector path): always call produce() so that dependency tracking
-                    // is re-registered.
+                    // When called from a coalesced performUpdate: always call produce() so that
+                    // dependency tracking is re-registered.
                     //
                     // Race this fixes: onUpdate() can clear the dirty state before a
                     // subsequently-scheduled performUpdate's access() runs (backgroundCall
                     // executes concurrently with mutations on Swift's cooperative thread
-                    // pool). If we short-circuit to the cached value,
-                    // withObservationTracking/AccessCollector tracks nothing and the
-                    // subscription is silently lost for all remaining mutations.
+                    // pool). If we short-circuit to the cached value, the AccessCollector
+                    // sees no reads, drops every subscription, and the memoize is silently
+                    // stale for all remaining mutations.
                     //
                     // We detect "called from coalesced performUpdate" via
                     // threadLocals.isInsideAsyncPerformUpdate, set to true only around the
                     // performUpdate's access() call. This avoids spurious extra computes from
-                    // other access() call sites (forceObserver setup, initial registration,
+                    // other access() call sites (initial registration,
                     // dirty-path sync reads).
                     let (entry, version, isTornDown): (AnyContext.MemoizeCacheEntry?, UInt64, Bool) = context.lock {
                         let entry = context._memoizeCache[key]
@@ -874,7 +821,7 @@ private extension ModelNode {
                                     cleanVersion: max(currentEntry.cleanVersion, commitVersion),
                                     notifiedValue: commitValue,
                                     onUpdate: currentOnUpdate,
-                                    usesAsyncTracking: usesAsyncTracking,
+                                    isCoalesced: isCoalesced,
                                     isSame: typeErasedIsSame,
                                     typeID: typeID
                                 )
@@ -898,17 +845,7 @@ private extension ModelNode {
                                 }
                             }
 
-                            // Tier-2 performUpdate-enqueue deferral around the sentinel
-                            // notification drain: `postCallbacks` fires BOTH the gap-shadow's
-                            // `onObservedChange` post-callbacks (registered on `path` via
-                            // `willAccessGapShadow`) and Apple's registrar willSet/didSet —
-                            // both listeners must make their `hasPendingUpdate` dedup
-                            // decision before any performUpdate can start and clear the
-                            // flag. See `ThreadLocals.lockHeldBackgroundCalls`.
-                            let tl = threadLocals
-                            let lhbcOwned = beginLockHeldBackgroundCallsScope(tl)
                             for callback in postCallbacks { callback() }
-                            endLockHeldBackgroundCallsScope(tl, lhbcOwned)
 
 #if DEBUG
                             if let debugPrint, let debugPreviousValue {
@@ -951,7 +888,7 @@ private extension ModelNode {
                             cleanVersion: max(entry?.cleanVersion ?? 0, commitVersion),
                             notifiedValue: commitValue,
                             onUpdate: wrappedOnUpdate,
-                            usesAsyncTracking: usesAsyncTracking,
+                            isCoalesced: isCoalesced,
                             isSame: typeErasedIsSame,
                             typeID: typeID
                         )
@@ -975,12 +912,7 @@ private extension ModelNode {
                         }
                     }
 
-                    // Same tier-2 deferral as the wrappedOnUpdate drain above — see the
-                    // comment there and `ThreadLocals.lockHeldBackgroundCalls`.
-                    let tl = threadLocals
-                    let lhbcOwned = beginLockHeldBackgroundCallsScope(tl)
                     for plc in postLockCallbacks { plc() }
-                    endLockHeldBackgroundCallsScope(tl, lhbcOwned)
 
 #if DEBUG
                     // Debug: print trigger and change info after each update.
@@ -1000,7 +932,7 @@ private extension ModelNode {
                     }
 #endif
                 }
-            }
+            }()
 
             // Wire up the forceNext box so that didModifyCallback can signal memoize's update()
             // to bypass isSame when a forced (touch) change arrives.

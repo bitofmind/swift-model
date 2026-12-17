@@ -17,7 +17,6 @@ struct CoalescingBenchmarks {
         let (cancellable, _) = update(
             initial: false,  // Don't count initial
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: false,
             access: { model.value },
             onUpdate: { _ in updateCount.withValue { $0 += 1 } }
@@ -48,7 +47,6 @@ struct CoalescingBenchmarks {
         let (cancellable, _) = update(
             initial: false,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: true,
             access: { model.value },
             onUpdate: { _ in updateCount.withValue { $0 += 1 } }
@@ -68,42 +66,7 @@ struct CoalescingBenchmarks {
         print("📊 AccessCollector (coalescing):    \(mutationCount) mutations → \(updateCount.value) updates in \(Double(nanoseconds) / 1_000_000)ms")
     }
 
-    // Note: Cannot benchmark "ObservationTracking without coalescing"
-    // withObservationTracking fundamentally requires async execution which inherently batches updates.
-    // Non-coalescing benchmarks only available with AccessCollector.
-
-    /// Benchmark: withObservationTracking with coalescing
-    @available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)
-    @Test
-    func benchmarkObservationTracking_WithCoalescing() async throws {
-        let model = CoalescingTestModel().withAnchor()
-        let updateCount = LockIsolated(0)
-        let mutationCount = 100
-
-        let (cancellable, _) = update(
-            initial: false,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
-            access: { model.value },
-            onUpdate: { _ in updateCount.withValue { $0 += 1 } }
-        )
-
-        defer { cancellable() }
-
-        let start = ContinuousClock.now
-        for i in 1...mutationCount {
-            model.value = i
-        }
-        // Wait for coalesced update to complete
-        try await waitUntil(updateCount.value >= 1)
-        let duration = ContinuousClock.now - start
-
-        let nanoseconds = duration.components.seconds * 1_000_000_000 + Int64(duration.components.attoseconds / 1_000_000_000)
-        print("📊 ObservationTracking (coalescing):    \(mutationCount) mutations → \(updateCount.value) updates in \(Double(nanoseconds) / 1_000_000)ms")
-    }
-
-    /// Performance comparison across all 4 paths with realistic computational work
+    /// Performance comparison with and without coalescing with realistic computational work
     @available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)
     @Test
     func benchmarkComparison() async throws {
@@ -130,7 +93,6 @@ struct CoalescingBenchmarks {
             let (cancellable, _) = update(
                 initial: false,
                 isSame: { $0 == $1 },
-                useWithObservationTracking: false,
                 useCoalescing: false,
                 access: { model.value },
                 onUpdate: { value in
@@ -163,7 +125,6 @@ struct CoalescingBenchmarks {
             let (cancellable, _) = update(
                 initial: false,
                 isSame: { $0 == $1 },
-                useWithObservationTracking: false,
                 useCoalescing: true,
                 access: { model.value },
                 onUpdate: { value in
@@ -192,44 +153,6 @@ struct CoalescingBenchmarks {
             allResults["AccessCollector (coalescing)", default: []].append((updateCount.value, Double(ns) / 1_000_000, avgWork))
         }
 
-        // 3. ObservationTracking with coalescing
-        for _ in 0..<iterations {
-            let model = CoalescingTestModel().withAnchor()
-            let updateCount = LockIsolated(0)
-            let totalWorkTime = LockIsolated(0.0)
-
-            let (cancellable, _) = update(
-                initial: false,
-                isSame: { $0 == $1 },
-                useWithObservationTracking: true,
-                useCoalescing: true,
-                access: { model.value },
-                onUpdate: { value in
-                    let workStart = ContinuousClock.now
-                    _ = simulateWork(value)
-                    let workDuration = ContinuousClock.now - workStart
-                    let workMs = Double(workDuration.components.seconds * 1_000_000_000 + Int64(workDuration.components.attoseconds / 1_000_000_000)) / 1_000_000
-                    totalWorkTime.withValue { $0 += workMs }
-                    updateCount.withValue { $0 += 1 }
-                }
-            )
-
-            let start = ContinuousClock.now
-            for i in 1...mutationCount { model.value = i }
-            let previousCount = updateCount.value
-            for _ in 0..<100 {
-                if updateCount.value != previousCount { break }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-            let duration = ContinuousClock.now - start
-            cancellable()
-
-            let ns = duration.components.seconds * 1_000_000_000 + Int64(duration.components.attoseconds / 1_000_000_000)
-            let avgWork = updateCount.value > 0 ? totalWorkTime.value / Double(updateCount.value) : 0
-            allResults["ObservationTracking (coalescing)", default: []].append((updateCount.value, Double(ns) / 1_000_000, avgWork))
-        }
-
         func removeOutliersAndAverage(_ values: [(updates: Int, durationMs: Double, avgWorkMs: Double)]) -> (updates: Int, durationMs: Double, avgWorkMs: Double) {
             guard values.count >= 3 else {
                 return (values.map { $0.updates }.reduce(0, +) / values.count,
@@ -245,7 +168,6 @@ struct CoalescingBenchmarks {
         let results: [(path: String, updates: Int, durationMs: Double, avgWorkMs: Double)] = [
             ("AccessCollector (no coalescing)", removeOutliersAndAverage(allResults["AccessCollector (no coalescing)"]!).updates, removeOutliersAndAverage(allResults["AccessCollector (no coalescing)"]!).durationMs, removeOutliersAndAverage(allResults["AccessCollector (no coalescing)"]!).avgWorkMs),
             ("AccessCollector (coalescing)", removeOutliersAndAverage(allResults["AccessCollector (coalescing)"]!).updates, removeOutliersAndAverage(allResults["AccessCollector (coalescing)"]!).durationMs, removeOutliersAndAverage(allResults["AccessCollector (coalescing)"]!).avgWorkMs),
-            ("ObservationTracking (coalescing)", removeOutliersAndAverage(allResults["ObservationTracking (coalescing)"]!).updates, removeOutliersAndAverage(allResults["ObservationTracking (coalescing)"]!).durationMs, removeOutliersAndAverage(allResults["ObservationTracking (coalescing)"]!).avgWorkMs)
         ]
 
         print("\n" + String(repeating: "=", count: 95))
@@ -259,26 +181,22 @@ struct CoalescingBenchmarks {
         }
         print(String(repeating: "=", count: 95))
 
-        #expect(results.count == 3, "Should have 3 benchmark results")
+        #expect(results.count == 2, "Should have 2 benchmark results")
         #expect(results[0].updates == mutationCount, "AccessCollector without coalescing should have \(mutationCount) updates")
         #expect(results[1].updates < 10, "AccessCollector with coalescing should have < 10 updates, got \(results[1].updates)")
-        #expect(results[2].updates < 30, "ObservationTracking with coalescing should have < 30 updates, got \(results[2].updates)")
 
         let accessWorkReduction = (Double(results[0].updates) * results[0].avgWorkMs) / (Double(results[1].updates) * results[1].avgWorkMs)
         #expect(accessWorkReduction > 5.0, "AccessCollector coalescing should reduce work by >5x, got \(String(format: "%.1f", accessWorkReduction))x")
 
-        if results.count == 3 {
+        if results.count == 2 {
             let accessNoCoal = results[0]
             let accessCoal = results[1]
-            let obsCoal = results[2]
             let accessWorkSaved = (Double(accessNoCoal.updates) * accessNoCoal.avgWorkMs) - (Double(accessCoal.updates) * accessCoal.avgWorkMs)
             print("\n📈 IMPROVEMENTS WITH COALESCING:")
             print("  AccessCollector:")
             print("    Updates:      \(accessNoCoal.updates) → \(accessCoal.updates)  (\(accessNoCoal.updates / max(accessCoal.updates, 1))x reduction)")
             print("    Work saved:   \(String(format: "%.1f", accessWorkSaved))ms  (\(String(format: "%.1f", (accessWorkSaved / (Double(accessNoCoal.updates) * accessNoCoal.avgWorkMs)) * 100))% less computation)")
             print("    Total time:   \(String(format: "%.1f", accessNoCoal.durationMs))ms → \(String(format: "%.1f", accessCoal.durationMs))ms")
-            print("  ObservationTracking:")
-            print("    With coalescing: \(obsCoal.updates) updates, \(String(format: "%.1f", obsCoal.durationMs))ms")
             print(String(repeating: "=", count: 95) + "\n")
         }
     }
@@ -308,8 +226,8 @@ struct CoalescingBenchmarks {
             Config(name: "AC, NoCoal, Txn", useObservation: false, useCoalescing: false, useTransaction: true),
             Config(name: "AC, Coal, NoTxn", useObservation: false, useCoalescing: true, useTransaction: false),
             Config(name: "AC, Coal, Txn", useObservation: false, useCoalescing: true, useTransaction: true),
-            Config(name: "OT, Coal, NoTxn", useObservation: true, useCoalescing: true, useTransaction: false),
-            Config(name: "OT, Coal, Txn", useObservation: true, useCoalescing: true, useTransaction: true),
+            Config(name: "Registrar, Coal, NoTxn", useObservation: true, useCoalescing: true, useTransaction: false),
+            Config(name: "Registrar, Coal, Txn", useObservation: true, useCoalescing: true, useTransaction: true),
         ]
 
         for config in configs {
@@ -321,7 +239,6 @@ struct CoalescingBenchmarks {
                 let (cancellable, _) = update(
                     initial: false,
                     isSame: { $0 == $1 },
-                    useWithObservationTracking: config.useObservation,
                     useCoalescing: config.useCoalescing,
                     access: { model.value },
                     onUpdate: { value in
@@ -418,10 +335,10 @@ struct CoalescingBenchmarks {
             Config(name: "AC, NoCoal, Txn", useAC: true, useCoalescing: false, useTransaction: true),
             Config(name: "AC, Coal, NoTxn", useAC: true, useCoalescing: true, useTransaction: false),
             Config(name: "AC, Coal, Txn", useAC: true, useCoalescing: true, useTransaction: true),
-            Config(name: "OT, NoCoal, NoTxn", useAC: false, useCoalescing: false, useTransaction: false),
-            Config(name: "OT, NoCoal, Txn", useAC: false, useCoalescing: false, useTransaction: true),
-            Config(name: "OT, Coal, NoTxn", useAC: false, useCoalescing: true, useTransaction: false),
-            Config(name: "OT, Coal, Txn", useAC: false, useCoalescing: true, useTransaction: true),
+            Config(name: "Registrar, NoCoal, NoTxn", useAC: false, useCoalescing: false, useTransaction: false),
+            Config(name: "Registrar, NoCoal, Txn", useAC: false, useCoalescing: false, useTransaction: true),
+            Config(name: "Registrar, Coal, NoTxn", useAC: false, useCoalescing: true, useTransaction: false),
+            Config(name: "Registrar, Coal, Txn", useAC: false, useCoalescing: true, useTransaction: true),
         ]
 
         var updateResults: [String: [(callbacks: Int, time: Double)]] = [:]
@@ -436,7 +353,6 @@ struct CoalescingBenchmarks {
                 let (cancellable, _) = update(
                     initial: false,
                     isSame: { $0 == $1 },
-                    useWithObservationTracking: !config.useAC,
                     useCoalescing: config.useCoalescing,
                     access: { model.value },
                     onUpdate: { _ in callbackCount.withValue { $0 += 1 } }

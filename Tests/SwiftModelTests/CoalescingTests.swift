@@ -24,7 +24,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,  // Use AccessCollector
             useCoalescing: false,  // Disable coalescing
             access: { model.value },
             onUpdate: { _ in
@@ -58,7 +57,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,  // Use AccessCollector
             useCoalescing: true,  // Enable coalescing
             access: { model.value },
             onUpdate: { value in
@@ -101,7 +99,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: true,
             access: { model.value },
             onUpdate: { _ in
@@ -141,87 +138,6 @@ struct CoalescingTests {
     // to avoid synchronous recursion, which inherently batches updates.
     // Non-coalescing mode is only available with AccessCollector.
     
-    /// Test that with coalescing, N mutations trigger only 1 update callback (withObservationTracking path)
-    @Test func testWithCoalescing_WithObservationTracking() async throws {
-        let model = TestModel().withAnchor()
-        let updateCount = LockIsolated(0)
-        let lastValue = LockIsolated(0)
-        
-        // Set up observer WITH coalescing
-        let (cancellable, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,  // Use withObservationTracking
-            useCoalescing: true,  // Enable coalescing
-            access: { model.value },
-            onUpdate: { value in
-                updateCount.withValue { $0 += 1 }
-                lastValue.setValue(value)
-            }
-        )
-        
-        defer { cancellable() }
-        
-        // Initial update should fire
-        #expect(updateCount.value == 1, "Should have initial update")
-        #expect(lastValue.value == 0, "Initial value should be 0")
-        
-        // Make 5 mutations in quick succession
-        for i in 1...5 {
-            model.value = i
-        }
-        
-        // Event-driven drain wait (see `testWithCoalescing_AccessCollector` for rationale).
-        await backgroundCall.waitUntilIdle()
-
-        // Should have 1 initial + 1 (or 2) coalesced updates. Exact count varies by scheduling.
-        // Key invariant: coalescing reduced 5 mutations to far fewer than 5 callbacks.
-        #expect(updateCount.value >= 2, "Should have at least 1 initial + 1 coalesced update")
-
-        // Last value should be the final mutation (5)
-        #expect(lastValue.value == 5, "Should have final value 5")
-    }
-
-    /// Test coalescing with multiple batches (withObservationTracking path)
-    @Test func testCoalescingMultipleBatches_WithObservationTracking() async throws {
-        let model = TestModel().withAnchor()
-        let updateCount = LockIsolated(0)
-
-        let (cancellable, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
-            access: { model.value },
-            onUpdate: { _ in
-                updateCount.withValue { $0 += 1 }
-            }
-        )
-
-        defer { cancellable() }
-
-        #expect(updateCount.value == 1, "Should have initial update")
-
-        // Batch 1: 3 mutations
-        for i in 1...3 {
-            model.value = i
-        }
-
-        // Event-driven drain wait (see `testWithCoalescing_AccessCollector` for rationale).
-        await backgroundCall.waitUntilIdle()
-
-        let countAfterBatch1 = updateCount.value
-        #expect(countAfterBatch1 >= 2, "Should have 1 initial + at least 1 batch update")
-
-        // Batch 2: 3 more mutations
-        for i in 4...6 {
-            model.value = i
-        }
-
-        await backgroundCall.waitUntilIdle()
-
-        #expect(updateCount.value > countAfterBatch1, "Should have processed second batch separately")
-    }
     
     // MARK: - Freshness Tests
     
@@ -233,7 +149,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: true,
             access: { model.value },
             onUpdate: { value in
@@ -266,38 +181,6 @@ struct CoalescingTests {
         #expect(values.last == 10, "Last value should be final 10 (fresh, not stale)")
     }
 
-    /// Test that coalescing still provides fresh values, not stale (withObservationTracking)
-    @Test func testCoalescingProvidesFreshValues_WithObservationTracking() async throws {
-        let model = TestModel().withAnchor()
-        let observedValues = LockIsolated<[Int]>([])
-
-        let (cancellable, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
-            access: { model.value },
-            onUpdate: { value in
-                observedValues.withValue { $0.append(value) }
-            }
-        )
-
-        defer { cancellable() }
-
-        // Mutate rapidly
-        for i in 1...10 {
-            model.value = i
-        }
-
-        // Event-driven drain wait (see `testCoalescingProvidesFreshValues_AccessCollector` for rationale).
-        await backgroundCall.waitUntilIdle()
-
-        let values = observedValues.value
-        #expect(values.count >= 2, "Should have at least initial and one update")
-        #expect(values.first == 0, "First value should be initial 0")
-        #expect(values.last == 10, "Last value should be final 10 (fresh, not stale)")
-    }
-
     // MARK: - Transaction Tests
 
     /// Test that without coalescing, all mutations trigger updates
@@ -308,7 +191,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: false,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: false,  // Coalescing disabled
             access: { model.value },
             onUpdate: { _ in updateCount.withValue { $0 += 1 } }
@@ -337,7 +219,6 @@ struct CoalescingTests {
         let (cancel1, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: false,
             access: { modelNoCoalesce.value },
             onUpdate: { _ in countNoCoalesce.withValue { $0 += 1 } }
@@ -350,7 +231,6 @@ struct CoalescingTests {
         let (cancel2, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: true,
             access: { modelCoalesce.value },
             onUpdate: { _ in countCoalesce.withValue { $0 += 1 } }
@@ -395,7 +275,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: true,
             access: { model.items.reduce(0) { $0 + $1.value } },
             onUpdate: { _ in updateCount.withValue { $0 += 1 } }
@@ -417,34 +296,6 @@ struct CoalescingTests {
         #expect(updateCount.value >= 2, "Should coalesce nested mutations into very few updates")
     }
 
-    /// Test coalescing with nested model mutations (withObservationTracking)
-    @Test func testCoalescingWithNestedModels_WithObservationTracking() async throws {
-        let model = NestedModel().withAnchor()
-        let updateCount = LockIsolated(0)
-
-        let (cancellable, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
-            access: { model.items.reduce(0) { $0 + $1.value } },
-            onUpdate: { _ in updateCount.withValue { $0 += 1 } }
-        )
-
-        defer { cancellable() }
-
-        #expect(updateCount.value == 1, "Should have initial update")
-
-        // Mutate all nested items - should coalesce to 1 update
-        for i in 0..<model.items.count {
-            model.items[i].value += 1
-        }
-
-        // Event-driven drain wait (see `testWithCoalescing_AccessCollector` for rationale).
-        await backgroundCall.waitUntilIdle()
-
-        #expect(updateCount.value >= 2, "Should coalesce nested mutations into very few updates")
-    }
     
     // MARK: - Branching Dependency Tests
     
@@ -457,7 +308,6 @@ struct CoalescingTests {
         let (cancellable, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             useCoalescing: true,
             access: {
                 // Branch: access different properties based on flag
@@ -516,86 +366,6 @@ struct CoalescingTests {
         #expect(observedValues.value.last == 15, "Value should stay at valueB")
     }
     
-    /// Test coalescing with branching dependencies (withObservationTracking)
-    /// Note: withObservationTracking's dynamic dependency tracking works differently
-    /// than AccessCollector - it tracks based on what was accessed during the onChange
-    /// callback execution, not during the access closure.
-    @Test func testCoalescingWithBranchingDependencies_WithObservationTracking() async throws {
-        let model = BranchingModel().withAnchor()
-        let updateCount = LockIsolated(0)
-        let observedValues = LockIsolated<[Int]>([])
-        
-        let (cancellable, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
-            access: {
-                if model.useFirstPath {
-                    return model.valueA
-                } else {
-                    return model.valueB
-                }
-            },
-            onUpdate: { value in
-                updateCount.withValue { $0 += 1 }
-                observedValues.withValue { $0.append(value) }
-            }
-        )
-        
-        defer { cancellable() }
-        
-        #expect(updateCount.value == 1, "Should have initial update")
-        #expect(observedValues.value == [0], "Initial value should be valueA")
-        
-        // Mutate valueA multiple times
-        for i in 1...5 {
-            model.valueA = i
-        }
-
-        // Drain coalesced updates via the event-driven onIdle callback.
-        await backgroundCall.waitUntilIdle()
-
-        // Should see coalescing effect
-        #expect(updateCount.value >= 2, "Should have at least initial + 1 coalesced update")
-        #expect(observedValues.value.last == 5, "Should see final valueA")
-
-        let countAfterValueA = updateCount.value
-
-        // Switch branch
-        model.useFirstPath = false
-
-        await backgroundCall.waitUntilIdle()
-
-        #expect(updateCount.value > countAfterValueA, "Should update when switching branches")
-        #expect(observedValues.value.last == 10, "Should now see valueB")
-
-        let countAfterSwitch = updateCount.value
-
-        // Mutate valueB multiple times inside a transaction.
-        // withObservationTracking's onChange fires once per registration and
-        // re-registers only inside performUpdate (a background task). On multi-core
-        // Linux that background task can re-register between loop iterations,
-        // causing each mutation to see a fresh onChange and get its own update.
-        // A transaction defers all onChange callbacks until after the block exits,
-        // guaranteeing a single coalesced update regardless of scheduler timing.
-        model.node.transaction {
-            for i in 11...15 {
-                model.valueB = i
-            }
-        }
-
-        await backgroundCall.waitUntilIdle()
-        
-        // Should see some updates but fewer than without coalescing
-        #expect(updateCount.value > countAfterSwitch, "Should update for valueB changes")
-        #expect(observedValues.value.last == 15, "Should see final valueB")
-        
-        // Verify coalescing happened: transaction guarantees a single onChange fire,
-        // so performUpdate runs at most once per transaction (≤ 2 with re-registration race).
-        let valueBUpdates = updateCount.value - countAfterSwitch
-        #expect(valueBUpdates < 5, "Should coalesce valueB mutations (got \(valueBUpdates) updates instead of 5)")
-    }
     
     // MARK: - Observed API Tests
     //

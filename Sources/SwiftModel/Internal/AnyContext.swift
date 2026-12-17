@@ -638,20 +638,20 @@ class AnyContext: @unchecked Sendable {
         /// The second parameter is the `dirtyVersion` captured before that value's
         /// `produce()` ran (see `cleanVersion`).
         var onUpdate: (@Sendable (Any, UInt64) -> Void)?
-        var usesAsyncTracking: Bool  // True if using withObservationTracking (async), false if using AccessCollector (sync)
+        var isCoalesced: Bool  // A dependency change schedules a performUpdate, the only notifier; a dirty read writes back silently
         /// Type-erased identity comparison built once on first access via buildObservationIsSame.
         var isSame: (@Sendable (Any, Any) -> Bool)?
         /// ObjectIdentifier of T — asserts same key is never reused with a different type.
         var typeID: ObjectIdentifier
 
-        init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, usesAsyncTracking: Bool = false, isSame: (@Sendable (Any, Any) -> Bool)? = nil, typeID: ObjectIdentifier = ObjectIdentifier(Never.self)) {
+        init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, isCoalesced: Bool = false, isSame: (@Sendable (Any, Any) -> Bool)? = nil, typeID: ObjectIdentifier = ObjectIdentifier(Never.self)) {
             self.value = value
             self.cancellable = cancellable
             self.dirtyVersion = dirtyVersion
             self.cleanVersion = cleanVersion
             self.notifiedValue = notifiedValue ?? value
             self.onUpdate = onUpdate
-            self.usesAsyncTracking = usesAsyncTracking
+            self.isCoalesced = isCoalesced
             self.isSame = isSame
             self.typeID = typeID
         }
@@ -1766,7 +1766,7 @@ class AnyContext: @unchecked Sendable {
         // `Task.cancel()` → `swift_task_cancelImpl` → `withStatusRecordLock`.
         // Inside that status-record lock the runtime propagates cancellation
         // to child tasks/groups; those child cancellations fire user cancel
-        // callbacks (e.g. `ForceObserver.cancel` → `Context.onModify`'s
+        // callbacks (e.g. an `AccessCollector` cancel → `Context.onModify`'s
         // unsubscribe closure) that re-enter context locks. If self.lock is
         // held and a sibling task is already inside `withStatusRecordLock`
         // waiting for the same self.lock (via its own onModify unsubscribe),

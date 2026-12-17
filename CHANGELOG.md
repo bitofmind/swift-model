@@ -6,6 +6,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+
+- **`Observed`, `onChange`, `memoize` and the other internal observers use one tracking mechanism on every OS.** On iOS 17, macOS 14 and later they used to track through Apple's `withObservationTracking`, with a second tracker running beside it to cover what that one missed. They now track through SwiftModel's own access tracking only, as they already did on earlier OS versions and with `.disableObservationRegistrar`. The observation registrar is still updated on every write, so SwiftUI views (and your own `withObservationTracking`) see changes as before. In the release benchmarks, setting up an observer takes about half as long, and a write to a property with an `onChange` observer went from about 5.7 µs to 2.0 µs. One behaviour goes with the old path: an observer's closure no longer tracks plain `@Observable` objects (ones that aren't `@Model`). That mix was never supported, and only worked on the newer OS versions.
+- **On iOS 16, macOS 13 and earlier, a view that reads a stale memoized value no longer gets a change notification during its own render.** As on newer OS versions, the recomputed value is stored quietly and the scheduled update delivers the change (with coalescing on, the default).
+
 ### Fixed
 
 - **An undo backend set after anchoring now works.** The `UndoManager` recipe in `Undo.md` sets `model.node.undoSystem.backend` from a view's `.task`, after the model is active. That line didn't compile, and setting the backend some other way after activation recorded nothing, because `trackUndo()` and `canUndo`/`canRedo` read the backend only once, when they activated. `backend` is now an observed property: set it when anchoring or later, and replace it whenever. Undo history starts when a backend is set (changes made before that are not recorded), later changes go to the current backend, `canUndo` and `canRedo` follow it, and setting `nil` stops recording.

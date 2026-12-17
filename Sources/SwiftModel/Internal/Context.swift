@@ -541,9 +541,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             willAccessSyntheticPath(\_StateObserver<M._ModelState>[parentsOf: reference.modelID])
         }
-        // Shadow gap-race detector (withObservationTracking path) — `didModifyParents`
-        // fires `modifyCallbacks` for this same path. See `willAccessGapShadow`.
-        willAccessGapShadow(at: parentsObservationPath)
         modelContext.willAccess(at: parentsObservationPath)?()
     }
 
@@ -582,11 +579,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             willAccessSyntheticPath(\_StateObserver<M._ModelState>[environmentKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
         }
         modelContext.willAccess(at: \M._ModelState[environmentKey: storage.key] as KeyPath<M._ModelState, AnyHashableSendable>&Sendable)?()
-
-        // Shadow gap-race detector (withObservationTracking path): subscribe on the TYPED
-        // `[_metadata:]` path — that is the key `didModifyStorage`'s post-lock callbacks
-        // fire (`modifyCallbacks` for the untyped path never fire). See `willAccessGapShadow`.
-        willAccessGapShadow(at: \M._ModelState[_metadata: storage.key] as WritableKeyPath<M._ModelState, V>&Sendable)
 
         // Typed writable path on M._ModelState — drives TestAccess snapshot tracking so that
         // `model.node.local.myKey`/`model.node.environment.myKey` inside expect {} is fully assertable.
@@ -640,16 +632,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     }
 
     override func didModifyStorage<V>(_ storage: ContextStorage<V>) {
-        // Defer `ObservationTracking.onObservedChange` performUpdate enqueues until every
-        // listener for this write — Apple's one-shot onChange (fired inline by
-        // `invokeDidModifySyntheticPath`) and the gap-shadow's post-lock callback — has made
-        // its dedup decision against the same `hasPendingUpdate` snapshot. This is the same
-        // tier-2 deferral `Context.transaction` provides for real `_State` writes; without
-        // it, the shadow subscription registered by `willAccessGapShadow` could schedule a
-        // duplicate performUpdate for a write Apple already handled. See
-        // `ThreadLocals.lockHeldBackgroundCalls`.
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(threadLocals)
-        defer { endLockHeldBackgroundCallsScope(threadLocals, lhbcOwned) }
         // Batch all ObservationRegistrar willSet/didSet notifications so that the two
         // invokeDidModify calls below (untyped + typed paths) fire only one drain at the end
         // instead of one per call.
@@ -736,14 +718,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
         modelContext.willAccess(at: \M._ModelState[preferenceKey: storage.key] as KeyPath<M._ModelState, AnyHashableSendable>&Sendable)?()
 
-        // Shadow gap-race detector (withObservationTracking path): subscribe on the TYPED
-        // `[_preference:]` path — that is the key `didModifyPreference` /
-        // `notifyPreferenceChange` fire post-lock callbacks for (`modifyCallbacks` for the
-        // untyped path never fire). This runs per visited context during `preferenceValue`'s
-        // subtree aggregation, so a contribution write on any visited descendant fires the
-        // subscription registered on that same context. See `willAccessGapShadow`.
-        willAccessGapShadow(at: \M._ModelState[_preference: storage.key] as WritableKeyPath<M._ModelState, V>&Sendable)
-
         // The typed writable path for TestAccess is now handled by willAccessPreferenceValue,
         // called after preferenceValue finishes aggregating with the computed value in hand.
         // Registering it here (during reduceHierarchy traversal) would require reading back
@@ -790,11 +764,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     }
 
     override func didModifyPreference<V>(_ storage: PreferenceStorage<V>) {
-        // Same tier-2 performUpdate-enqueue deferral as `didModifyStorage` (see the comment
-        // there) — covers this context AND the entire `notifyPreferenceChange` parent-chain
-        // walk (nested scopes share the outer array).
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(threadLocals)
-        defer { endLockHeldBackgroundCallsScope(threadLocals, lhbcOwned) }
         // Batch all registrar notifications across this context's two invokeDidModify calls
         // AND the entire parent-chain walk (notifyPreferenceChange), so there is one drain
         // at the end rather than one per context level.
@@ -874,11 +843,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// without creating TestAccess ValueUpdate entries. The typed `_preference` path is intentionally
     /// omitted — ancestors that never wrote a contribution should not appear in exhaustion reports.
     override func notifyPreferenceChange<V>(_ storage: PreferenceStorage<V>) {
-        // Same tier-2 performUpdate-enqueue deferral as `didModifyPreference` (usually a
-        // nested no-op — that caller already opened the scope — but upward propagation can
-        // also be entered directly, e.g. from teardown paths).
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(threadLocals)
-        defer { endLockHeldBackgroundCallsScope(threadLocals, lhbcOwned) }
         let untypedPath: KeyPath<M._ModelState, AnyHashableSendable>&Sendable = \M._ModelState[preferenceKey: storage.key]
         lock { self.didModify() }
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
@@ -1306,12 +1270,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let writeLockHolder = (modelContext.access ?? fallbackTestAccess)?.writeLockOwner ?? ModelAccess.current?.writeLockOwner  // lock only; `didModify` goes through `modelContext.invokeDidModify` below
         writeLockHolder?.acquireWriteLock()
         defer { writeLockHolder?.releaseWriteLock() }
-        // Defer `ObservationTracking.onObservedChange` enqueues until this write's
-        // lock-held + postLockCallbacks phases finish. See the helper definitions
-        // (`beginLockHeldBackgroundCallsScope` / `endLockHeldBackgroundCallsScope`)
-        // and `ThreadLocals.lockHeldBackgroundCalls` for rationale.
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(threadLocals)
-        defer { endLockHeldBackgroundCallsScope(threadLocals, lhbcOwned) }
         lock.lock()
         let result: T
         do {
@@ -1355,10 +1313,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///
     /// `get` is the macro-generated projection (`{ $0.count }`) and `path` the property's
     /// key path, taken as an autoclosure: the production path with no `TestAccess`, debug
-    /// collector or gap shadow never evaluates it, so the `\_State.prop` literal —
+    /// collector never evaluates it, so the `\_State.prop` literal —
     /// one process-wide object that `_swift_getKeyPath` retains from every core — stays
-    /// out of the read entirely. It is formed only for `activeAccess.willAccess` and the
-    /// shadow, which key their bookkeeping by key path.
+    /// out of the read entirely. It is formed only for `activeAccess.willAccess`, which keys
+    /// its bookkeeping by key path.
     ///
     /// Order of operations, and why:
     ///
@@ -1366,9 +1324,8 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///     do not move it after the projection to shorten anything. Apple's
     ///     `withObservationTracking` records accesses during its body and installs the
     ///     observers only after the body returns, so a write that lands between a read
-    ///     and the end of the body is missed by Apple's API whatever we do (SwiftModel's
-    ///     own observation paths close that window with the gap shadow; plain
-    ///     `withObservationTracking` cannot). What this order controls is the *width* of
+    ///     and the end of the body is missed by Apple's API whatever we do (SwiftModel's own
+    ///     observers subscribe as they read, so they have no such window). What this order controls is the *width* of
     ///     that window: a first cut that registered after the unlock measured ~0.9 % of
     ///     read-before-write rounds stale with no `onChange` in a one-reader/one-writer
     ///     race, against ~0.03 % — Apple's floor, unchanged from before this change — with
@@ -1380,8 +1337,8 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///     registrar must not be called inside the hierarchy lock (it doubled the 2- and
     ///     4-thread cost of the shared-tree contention rows) and the read must not take
     ///     that lock twice.
-    ///  2. Still outside the lock: memoize-produce short-circuit, the gap shadow's
-    ///     `willAccess`, then `activeAccess.willAccess` (whose returned completion runs
+    ///  2. Still outside the lock: memoize-produce short-circuit, then
+    ///     `activeAccess.willAccess` (whose returned completion runs
     ///     inside the lock after the projection — it consumes the transition override).
     ///     These may take other locks (`TestAccess.lock`, a collector's), so they stay in
     ///     front of ours: the lock order `TestAccess.lock → context.lock` the write side
@@ -1404,8 +1361,8 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // its reads must not leak to whatever outer observation is currently active
         // (SwiftUI body's `withObservationTracking`, a `ViewAccess` from `$model.debug`,
         // a debug collector, a `TestAccess`). Memoize's own dependency tracking is
-        // unaffected because the dirty branch doesn't re-track here — the async
-        // `performUpdate` does, via `observe()`, which is not flagged.
+        // unaffected because the dirty branch doesn't re-track here — the scheduled
+        // `performUpdate` does, and it is not flagged.
         // See `ThreadLocals.isInsideMemoizeProduce`.
         if !tl.isInsideMemoizeProduce {
             let cachedActive = ModelAccess.active
@@ -1414,8 +1371,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
             // 1. Register the access — BEFORE the read (see the invariant above). `token` is
             // nil exactly when `useObservationRegistrar` is false.
-            if let token, !(tl.isInsideAsyncPerformUpdate && cachedActive != nil),
-               !tl.tracksModelReadsByShadowOnly,
+            if let token, !tl.skipsObservationRegistrar,
                #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
                 currentThreadObservationRegistrar.access(
                     _StateObserver<M._ModelState>(),
@@ -1423,26 +1379,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 )
             }
 
-            // Shadow gap-race detector. When non-nil (set by `ObservationTracking.observe()`),
-            // dispatch willAccess here too so it can register a synchronous per-(context,
-            // path) `context.onModify` subscription for each read — closing Apple's
-            // `withObservationTracking` registration-gap race. Runs BEFORE the
-            // `isInsideMemoizeObserve` short-circuit because the shadow needs to see reads
-            // even inside memoize observation (that's the whole point). See
-            // `ThreadLocals.gapShadowCollector` for why this can't piggyback on `activeAccess`.
-            if let shadow = tl.gapShadowCollector {
-                _ = shadow.willAccess(from: self, at: unsafeBitCast(path(), to: (WritableKeyPath<M._ModelState, T> & Sendable).self))
-            }
-
-            // Skip the swift-model side `activeAccess.willAccess` dispatch during a memoize's
-            // async `observe()` body. The registrar access below keeps memoize's own
-            // `withObservationTracking` tracking intact; this check prevents the read from
-            // accumulating as a dep on the calling view's `ViewAccess` (the stamped-access
-            // fall-through that `usingActiveAccess(nil)` cannot clear).
-            // See `ThreadLocals.isInsideMemoizeObserve`.
-            if !tl.isInsideMemoizeObserve, let activeAccess {
+            if let activeAccess {
                 callback = activeAccess.willAccess(from: self, at: unsafeBitCast(path(), to: (WritableKeyPath<M._ModelState, T> & Sendable).self))
-            } else if isTesting, !tl.isInsideMemoizeObserve, let fallback = fallbackTestAccess {
+            } else if isTesting, let fallback = fallbackTestAccess {
                 // A handle kept from before the model joined a tested tree: the test still
                 // reads live state through it. `isTesting` keeps production off this path.
                 fallback.willAccessWithoutHandleAccess(from: self, at: path())
@@ -1486,44 +1425,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // (memoize keys, environment, preference, parents) register no dependencies there.
         let tl = threadLocals
         if tl.isInsideMemoizeProduce || tl.untrackedReads { return }
-        guard useObservationRegistrar,
-              !tl.tracksModelReadsByShadowOnly,
-              !(tl.isInsideAsyncPerformUpdate && ModelAccess.active != nil) else { return }
+        guard useObservationRegistrar, !tl.skipsObservationRegistrar else { return }
         let observer = _StateObserver<M._ModelState>()
         currentThreadObservationRegistrar.access(observer, keyPath: kp())
-    }
-
-    /// Dispatches the gap-race shadow collector (see the `let shadow = …` doc comment in
-    /// `ObservationTracking.update`'s `withObservationTracking` branch) for a synthetic-path read.
-    ///
-    /// `willAccessSyntheticPath` registers synthetic dependencies (memoize sentinels,
-    /// environment/local storage, preferences, the parents relationship) ONLY with Apple's
-    /// one-shot `withObservationTracking`, and `_ModelContext.willAccess` short-circuits for
-    /// the whole `observe()` body (`isInsideMemoizeObserve`). Without this dispatch the
-    /// shadow never sees synthetic reads, leaving the Gap A/B registration races open for
-    /// them: a synthetic-path write landing between one-shot registration windows is
-    /// dropped, `hasPendingUpdate` stays false, and the outer Observed/memoize holds a
-    /// stale value until some other tracked dependency changes.
-    ///
-    /// `path` must be the key path whose `modifyCallbacks` the corresponding write-side
-    /// actually fires: the TYPED `[_metadata:]` / `[_preference:]` paths for
-    /// storage/preferences (`didModifyStorage` / `didModifyPreference` /
-    /// `notifyPreferenceChange` build their post-lock callbacks for those; the untyped
-    /// registrar-facing `[environmentKey:]` / `[preferenceKey:]` paths' `modifyCallbacks`
-    /// never fire), and the untyped sentinel/parents paths for memoize/parents. Taken as an
-    /// autoclosure so the key-path allocation is only paid when a shadow is installed.
-    ///
-    /// Gates mirror `trackedRead`'s shadow dispatch plus the registrar gate in
-    /// `willAccessSyntheticPath`: skipped inside memoize's synchronous dirty-recompute
-    /// (`isInsideMemoizeProduce`) and inside `withUntrackedModelReads` scopes
-    /// (`untrackedReads`), so the shadow's persistent subscriptions never cover reads
-    /// Apple's tracking is also blind to. Deliberately NOT gated on
-    /// `isInsideMemoizeObserve` — the shadow exists precisely to see reads inside the
-    /// observe() body.
-    func willAccessGapShadow<T>(at path: @autoclosure () -> KeyPath<M._ModelState, T>&Sendable) {
-        let tl = threadLocals
-        guard let shadow = tl.gapShadowCollector, !tl.isInsideMemoizeProduce, !tl.untrackedReads else { return }
-        _ = shadow.willAccess(from: self, at: path())
     }
 
     /// Fires ObservationRegistrar willSet/didSet for a synthetic `_StateObserver` keypath.
@@ -1601,13 +1505,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         /// resolution in `beginDirectWrite`; not the same thing as `writeLockHolder`.
         let activeAccess: ModelAccess?
         let writeLockHolder: ModelAccess?
-        let tl: ThreadLocals
-        let lhbcOwned: Bool
         let mode: DirectWriteMode
     }
 
-    /// Opens a direct write: takes the access write lock, opens the `lockHeldBackgroundCalls`
-    /// scope, takes `lock` and decides the `DirectWriteMode`. Returns with `lock` HELD. The
+    /// Opens a direct write: takes the access write lock, takes `lock` and decides the `DirectWriteMode`. Returns with `lock` HELD. The
     /// caller then reads the current value out of `reference.state`, mutates a local copy
     /// (typically by yielding it) and calls `endDirectWrite` — and must
     /// `defer { closeDirectWrite(scope) }` right after this call so the outer lock and scope
@@ -1655,15 +1556,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let activeAccess = ModelAccess.active ?? accessBox._reference?.access ?? ModelAccess.current ?? fallbackTestAccess
         let writeLockHolder = activeAccess?.writeLockOwner ?? ModelAccess.current?.writeLockOwner
         writeLockHolder?.acquireWriteLock()
-        // Defer `ObservationTracking.onObservedChange`'s `backgroundCallQueue(performUpdate)`
-        // enqueue until AFTER this write's lock-held + postLockCallbacks phases finish.
-        // See the helper definitions (`beginLockHeldBackgroundCallsScope` /
-        // `endLockHeldBackgroundCallsScope`) and `ThreadLocals.lockHeldBackgroundCalls`
-        // for the rationale on why an inline enqueue races against the writer's
-        // own dedup decisions (shadow `onModify`'s `hasPendingUpdate` check vs
-        // `performUpdate`'s clear).
-        let tl = threadLocals
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(tl)
         lock.lock()
         let mode: DirectWriteMode
         if unprotectedIsDestructed {
@@ -1678,7 +1570,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         } else {
             mode = .live
         }
-        return DirectWriteScope(activeAccess: activeAccess, writeLockHolder: writeLockHolder, tl: tl, lhbcOwned: lhbcOwned, mode: mode)
+        return DirectWriteScope(activeAccess: activeAccess, writeLockHolder: writeLockHolder, mode: mode)
     }
 
     /// Completes a direct write opened by `beginDirectWrite`: writes `value` back (unless
@@ -1710,7 +1602,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 lock.unlock()
                 return
             }
-            finishWrite(index: index, activeAccess: scope.activeAccess, tl: scope.tl, path: path())
+            finishWrite(index: index, activeAccess: scope.activeAccess, tl: threadLocals, path: path())
         }
     }
 
@@ -1721,7 +1613,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// `lock` itself is released only by `endDirectWrite`, as before.
     @inline(__always)
     func closeDirectWrite(_ scope: DirectWriteScope) {
-        endLockHeldBackgroundCallsScope(scope.tl, scope.lhbcOwned)
         scope.writeLockHolder?.releaseWriteLock()
     }
 
@@ -1795,9 +1686,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///     is invisible to it. Off main, the main registrar is still bundled through
     ///     `MainCallQueue.notifyRegistrar` after the store.
     ///   - The relative order registrar → access callback → post-lock callbacks is the same
-    ///     as before, and the `lockHeldBackgroundCalls` scope is still open (it is closed by
-    ///     `closeDirectWrite` / the callers' `defer`s), so `ObservationTracking`'s
-    ///     `onObservedChange` defers its `performUpdate` enqueue exactly as it did.
+    ///     as before.
     ///   - The batched (`_withBatchedUpdates`) path is untouched: it appends the bundle
     ///     under the lock and drains later.
     ///
@@ -1971,13 +1860,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let writeLockHolder = activeAccess?.writeLockOwner ?? ModelAccess.current?.writeLockOwner
         writeLockHolder?.acquireWriteLock()
         defer { writeLockHolder?.releaseWriteLock() }
-        // Defer `ObservationTracking.onObservedChange` enqueues until this write's
-        // lock-held + postLockCallbacks phases finish. See the helper definitions
-        // (`beginLockHeldBackgroundCallsScope` / `endLockHeldBackgroundCallsScope`)
-        // and `ThreadLocals.lockHeldBackgroundCalls` for rationale.
-        let tl = threadLocals
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(tl)
-        defer { endLockHeldBackgroundCallsScope(tl, lhbcOwned) }
         lock.lock()
         let result: T
         if unprotectedIsDestructed {
@@ -1998,7 +1880,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 return result
             }
 
-            finishWrite(index: index, activeAccess: activeAccess, tl: tl, path: path())
+            finishWrite(index: index, activeAccess: activeAccess, tl: threadLocals, path: path())
         }
         return result
     }
@@ -2162,22 +2044,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             return try callback()
         }
 
-        // Defer `ObservationTracking.onObservedChange` enqueues until the entire
-        // transaction (lock-held callback + post-transaction defer drain + outer
-        // postLockCallbacks) has completed. See `ThreadLocals.lockHeldBackgroundCalls`
-        // for why this matters — without it, `performUpdate` (queued during the
-        // transaction's defer drain) can start running on the cooperative pool
-        // and clear `hasPendingUpdate` while the outer postLockCallbacks (which
-        // include shadow `onObservedChange` invocations on the WOT path) are still
-        // running, causing those shadow callbacks to schedule duplicate
-        // performUpdates against the just-cleared flag.
-        //
-        // This defer is registered FIRST so it runs LAST (LIFO) — after
-        // `runPostLockCallbacks` below, ensuring all observation dedup decisions
-        // have completed before any `performUpdate` is enqueued.
-        let tl = threadLocals
-        let lhbcOwned = beginLockHeldBackgroundCallsScope(tl)
-        defer { endLockHeldBackgroundCallsScope(tl, lhbcOwned) }
 
         var postLockCallbacks: [() -> Void] = []
         defer {
@@ -3335,40 +3201,5 @@ func runPostLockCallbacks(_ callbacks: [() -> Void]?) {
     let flushes = threadLocals.postLockFlushes!
     threadLocals.postLockFlushes = nil
     for f in flushes { f() }
-}
-
-/// Begin a `lockHeldBackgroundCalls` scope on the current thread. Returns `true`
-/// if the scope was newly opened (caller owns the drain); `false` if a scope was
-/// already open (caller is nested — the outer caller will drain).
-///
-/// Paired with `endLockHeldBackgroundCallsScope`. See `ThreadLocals.lockHeldBackgroundCalls`
-/// and `ThreadLocals.isLockHeldBackgroundCallsScopeOpen` for rationale. Takes the
-/// caller's `threadLocals` handle so a write resolves the TLS slot once.
-func beginLockHeldBackgroundCallsScope(_ tl: ThreadLocals) -> Bool {
-    if tl.isLockHeldBackgroundCallsScopeOpen { return false }
-    tl.isLockHeldBackgroundCallsScopeOpen = true
-    return true
-}
-
-/// Close a `lockHeldBackgroundCalls` scope opened by `beginLockHeldBackgroundCallsScope`.
-/// If `owned` is `true`, closes the scope and drains the accumulated calls (if any) on
-/// the current thread. If `false`, this is a no-op (the nested caller's outer scope will
-/// drain). The scope is closed *before* the drain, so a call that itself reaches
-/// `onObservedChange` enqueues inline rather than into a scope that is being torn down.
-func endLockHeldBackgroundCallsScope(_ tl: ThreadLocals, _ owned: Bool) {
-    guard owned else { return }
-    tl.isLockHeldBackgroundCallsScopeOpen = false
-    guard let calls = tl.lockHeldBackgroundCalls else { return }
-    tl.lockHeldBackgroundCalls = nil
-    for f in calls { f() }
-}
-
-/// Runs `body` inside a `lockHeldBackgroundCalls` scope (see
-/// `beginLockHeldBackgroundCallsScope`), without taking any lock.
-func withLockHeldBackgroundCallsScope<T>(_ body: () throws -> T) rethrows -> T {
-    let tl = threadLocals
-    let owned = beginLockHeldBackgroundCallsScope(tl)
-    defer { endLockHeldBackgroundCallsScope(tl, owned) }
-    return try body()
 }
 

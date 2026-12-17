@@ -117,8 +117,8 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     /// Default `nil`, matching the no-op `acquireWriteLock` above — and it has to be the
     /// default rather than an opt-out, because most `ModelAccess` subclasses are not
     /// writers at all but short-lived **probes** installed with `usingActiveAccess` to
-    /// observe reads: `RegistrarDetector` (run by *every* `Observed` with the default
-    /// `coalesceUpdates: true`), `AccessCollector`, `ForceObserver`, `PathCollector`, the
+    /// observe reads: `AccessCollector` (run by every `Observed`, `memoize` and
+    /// `onChange`), `PathCollector`, the
     /// debug and undo collectors. A probe left standing as `ModelAccess.active` used to
     /// *terminate* the holder chain (`ModelAccess.active ?? … ?? ModelAccess.current`) at
     /// itself, so the writer took no write lock and then took the context lock — while a

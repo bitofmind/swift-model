@@ -19,7 +19,7 @@ constant for any O(N) traversal in client apps. Key facts:
   tracked *index* (an `Int` literal, `_State._trackedPropertyKeyPaths[index]` is its
   key path) plus `get`/`set` projection closures to the `_ModelSourceBox` read/write
   subscripts; the key path itself is an `@autoclosure` that only key-path-keyed
-  consumers evaluate (`TestAccess`, undo, the gap shadow, the pre-anchor construction
+  consumers evaluate (`TestAccess`, undo, the pre-anchor construction
   frame). `Context` keys its per-context tables by that index — the registrar identity
   tokens (`_observerTokens`, guarded by the `Reference` lock, created on first use; a
   tracked read fetches its token in the same `Reference`-lock window that loads the

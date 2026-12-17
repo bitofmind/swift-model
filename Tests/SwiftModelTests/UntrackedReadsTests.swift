@@ -8,8 +8,8 @@ import Foundation
 /// These validate that:
 /// 1. Reads inside the scope return live (lock-protected) values for plain,
 ///    child-model, and model-collection properties.
-/// 2. Reads inside the scope register NO observation dependencies (both the
-///    AccessCollector and withObservationTracking paths).
+/// 2. Reads inside the scope register NO observation dependencies (with the
+///    observation registrar enabled and disabled).
 /// 3. Writes inside the scope still notify observers normally.
 /// 4. Framework dependency collection is immune: a memoize whose first access
 ///    happens inside an untracked scope still tracks its own dependencies.
@@ -64,7 +64,6 @@ struct UntrackedReadsTests {
         let (cancelUntracked, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             access: { withUntrackedModelReads { model.value } },
             onUpdate: { _ in untrackedCount.withValue { $0 += 1 } }
         )
@@ -75,40 +74,6 @@ struct UntrackedReadsTests {
         let (cancelTracked, _) = update(
             initial: true,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
-            access: { model.value },
-            onUpdate: { _ in trackedCount.withValue { $0 += 1 } }
-        )
-        defer { cancelTracked() }
-
-        #expect(untrackedCount.value == 1)
-        #expect(trackedCount.value == 1)
-
-        model.value = 1
-        try await waitUntil(trackedCount.value == 2)
-        #expect(untrackedCount.value == 1, "untracked observer must not re-fire on writes")
-    }
-
-    @Test func untrackedReadRegistersNoDependencies_ObservationTracking() async throws {
-        let model = UntrackedModel().withAnchor()
-        let untrackedCount = LockIsolated(0)
-        let trackedCount = LockIsolated(0)
-
-        let (cancelUntracked, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
-            access: { withUntrackedModelReads { model.value } },
-            onUpdate: { _ in untrackedCount.withValue { $0 += 1 } }
-        )
-        defer { cancelUntracked() }
-
-        let (cancelTracked, _) = update(
-            initial: true,
-            isSame: { $0 == $1 },
-            useWithObservationTracking: true,
-            useCoalescing: true,
             access: { model.value },
             onUpdate: { _ in trackedCount.withValue { $0 += 1 } }
         )
@@ -129,7 +94,6 @@ struct UntrackedReadsTests {
         let (cancellable, _) = update(
             initial: false,
             isSame: { $0 == $1 },
-            useWithObservationTracking: false,
             access: { model.value },
             onUpdate: { _ in updateCount.withValue { $0 += 1 } }
         )
