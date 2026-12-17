@@ -324,7 +324,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         pendingActivation = { [localModel, capturedSetups, capturedActivations, capturedReference] in
             var m = localModel
             m.modelContext.setReference(capturedReference)
-            m.modelContext.access = ModelAccess.active ?? ModelAccess.current
+            m.modelContext.access = ModelAccess.stampable
             for setup in capturedSetups {
                 setup(m)
             }
@@ -929,7 +929,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // reachable from other threads) and never modified afterward.
         var m = _modelSeed
         m.modelContext.setReference(reference)
-        m.modelContext.access = ModelAccess.active ?? ModelAccess.current
+        m.modelContext.access = ModelAccess.stampable
         return m
     }
 
