@@ -58,24 +58,67 @@ func propertyName(of path: AnyKeyPath) -> String? {
 /// The calling stack, demangled, with SwiftModel's own frames on top and compiler glue
 /// dropped, capped at `maxFrames`. Empty where frames can't be symbolicated (only Apple platforms
 /// can, see `symbolicateAccessStack`).
+///
+/// An app pays for this on every report, so it stays cheap: it captures raw return addresses
+/// and resolves frames one at a time, stopping once it has `maxFrames`. Symbolicating and
+/// demangling the whole stack (a SwiftUI gesture runs 100+ frames deep) cost about 100 ms in
+/// a Debug build, which made an app that reports on every touch feel slow. Resolving one frame
+/// still costs about half a millisecond there, so a stack seen before (the same report from
+/// the same call site) is answered from a cache keyed by its return addresses.
 func callerStack(maxFrames: Int = 6) -> [String] {
 #if canImport(Darwin)
-    var frames = Thread.callStackSymbols.dropFirst().compactMap(parseFrame)
-    // SwiftModel's own frames sit on top: the accessor, the write subscript, this report.
-    while let first = frames.first, first.isSwiftModel { frames.removeFirst() }
-    // Compiler glue repeats the frame next to it.
-    frames.removeAll { $0.symbol.contains("partial apply forwarder") || $0.symbol.contains("thunk") }
-    return frames.prefix(maxFrames).map { "  \($0.image)  \($0.symbol)" }
+    let addresses = Thread.callStackReturnAddresses.dropFirst().map(\.uintValue)
+    let key = CallerStackKey(addresses: Array(addresses.prefix(callerStackKeyDepth)), maxFrames: maxFrames)
+    if let cached = callerStackCache.withValue({ $0[key] }) { return cached }
+    let frames = resolveCallerStack(addresses, maxFrames: maxFrames)
+    callerStackCache.withValue { cache in
+        if cache.count >= callerStackCacheLimit { cache.removeAll() }
+        cache[key] = frames
+    }
+    return frames
 #else
     return []
 #endif
 }
 
 #if canImport(Darwin)
+/// How many return addresses identify a call site. Deep enough to tell two callers of the
+/// same helper apart, well past SwiftModel's own frames on top.
+private let callerStackKeyDepth = 32
+private let callerStackCacheLimit = 256
+
+private struct CallerStackKey: Hashable {
+    var addresses: [UInt]
+    var maxFrames: Int
+}
+
+private let callerStackCache = LockedValue<[CallerStackKey: [String]]>([:])
+
+private func resolveCallerStack(_ addresses: [UInt], maxFrames: Int) -> [String] {
+    var frames: [String] = []
+    // SwiftModel's own frames sit on top: the accessor, the write subscript, this report.
+    var pastSwiftModel = false
+    for address in addresses {
+        guard frames.count < maxFrames else { break }
+        guard let frame = resolveFrame(address) else { continue }
+        if !pastSwiftModel {
+            if frame.isSwiftModel { continue }
+            pastSwiftModel = true
+        }
+        // Compiler glue repeats the frame next to it.
+        let symbol = frame.symbol
+        if symbol.contains("partial apply forwarder") || symbol.contains("thunk") { continue }
+        frames.append("  \(frame.image)  \(symbol)")
+    }
+    return frames
+}
+
 private struct Frame {
     var image: String
-    var symbol: String
     var mangled: String
+
+    /// The demangled symbol. Computed only for frames that are kept or checked for glue.
+    var symbol: String { swiftDemangle(mangled) ?? mangled }
 
     /// SwiftModel's frames, both when it is linked as a framework (the image is named
     /// `SwiftModel`) and statically (its symbols are mangled with the length-prefixed
@@ -86,17 +129,15 @@ private struct Frame {
     }
 }
 
-/// A `backtrace_symbols` line, `"3  App  0x0000000100003f2c $s3App5ModelV3runyyF + 44"`,
-/// as its image and its demangled symbol (without the offset).
-private func parseFrame(_ line: String) -> Frame? {
-    let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-    guard parts.count >= 4 else { return nil }
-    var symbolParts = parts[3...]
-    if symbolParts.count >= 3, symbolParts[symbolParts.endIndex - 2] == "+" {
-        symbolParts = symbolParts.dropLast(2)
-    }
-    let mangled = symbolParts.joined(separator: " ")
-    return Frame(image: String(parts[1]), symbol: swiftDemangle(mangled) ?? mangled, mangled: mangled)
+/// A return address as its image's file name and its (mangled) symbol, the same lookup
+/// `backtrace_symbols` makes. Nil when the address has no symbol.
+private func resolveFrame(_ address: UInt) -> Frame? {
+    var info = Dl_info()
+    guard address != 0, dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let name = info.dli_sname else { return nil }
+    let image = info.dli_fname.map { String(cString: $0) }.map { path in
+        path.split(separator: "/").last.map(String.init) ?? path
+    } ?? "???"
+    return Frame(image: image, mangled: String(cString: name))
 }
 
 @_silgen_name("swift_demangle")

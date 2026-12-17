@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- **Reports about how code used a model no longer stall an app.** Since 1.10.0, a report such as "Calling `task` on an unanchored node" or "Modifying a frozen copy" names the calling stack, and building it symbolicated and demangled every frame of the stack. In a Debug build of an app with a 150-frame-deep stack (a SwiftUI gesture handler), that took about 100 ms per report, so an app that hit such a report on every touch felt slow. The stack is now resolved only until its six reported frames are found (about 10 ms the first time a call site reports), and a repeat report from the same call site reuses the result (about 55 µs). The report text is unchanged.
+
 ---
 
 ## [1.12.0] — One internal observation tracker, undo backend and child-binding fixes
