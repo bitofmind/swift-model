@@ -177,12 +177,35 @@ public struct ObservedModel<M: Model>: DynamicProperty, Equatable {
         }
     }
 
+    /// A binding to a child model held in a writable property. Writing a different model
+    /// replaces the child, as assigning the property does. Derived bindings such as
+    /// `$model.child.title` write the child's own properties and then write the same child
+    /// back, which is no change.
+    public subscript<T: Model>(dynamicMember path: WritableKeyPath<M, T>) -> Binding<T> {
+        Binding {
+            wrappedValue[keyPath: path]
+        } set: { newValue in
+            var model = wrappedValue
+            threadLocals.withValue(true, at: \.isBindingWrite) {
+                model[keyPath: path] = newValue
+            }
+        }
+    }
+
+    /// A binding to a child model that can't be replaced from here (a computed or `let`
+    /// property). Writing it has no effect; use it to derive bindings to the child's own
+    /// properties, such as `$model.child.title`.
     public subscript<T: Model>(dynamicMember path: KeyPath<M, T>) -> Binding<T> {
         Binding {
             wrappedValue[keyPath: path]
         } set: { _ in }
     }
 
+    /// A binding to the model itself, for APIs that take a `Binding`.
+    ///
+    /// It is a handle: bindings derived from it (`$model.binding.title`) write the model's
+    /// properties. The model itself can't be replaced through it, because the view doesn't
+    /// own the property that holds it, so writing the whole value has no effect.
     public var binding: Binding<M> {
         Binding {
             wrappedValue
@@ -195,6 +218,21 @@ public struct ObservedModel<M: Model>: DynamicProperty, Equatable {
 }
 
 public extension Binding {
+    /// A binding to a child model held in a writable property of a model binding's value.
+    /// Writing a different model replaces the child; writing the same one is no change.
+    subscript<Subject: Model>(dynamicMember keyPath: WritableKeyPath<Value, Subject>&Sendable) -> Binding<Subject> where Value: Model {
+        Binding<Subject> {
+            wrappedValue[keyPath: keyPath]
+        } set: { newValue in
+            var model = wrappedValue
+            threadLocals.withValue(true, at: \.isBindingWrite) {
+                model[keyPath: keyPath] = newValue
+            }
+        }
+    }
+
+    /// A binding to a child model that can't be replaced from here (a computed or `let`
+    /// property). Writing it has no effect; derive bindings to the child's properties instead.
     subscript<Subject: Model>(dynamicMember keyPath: KeyPath<Value, Subject>&Sendable) -> Binding<Subject> where Value: Model {
         Binding<Subject> {
             wrappedValue[keyPath: keyPath]
