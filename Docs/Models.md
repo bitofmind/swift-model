@@ -101,7 +101,7 @@ For a view created at most once you can anchor inline (`CounterView(model: Count
 let (model, anchor) = AppModel().returningAnchor()
 ```
 
-A model starts in an *initial* state, becomes *anchored* when added to an anchored hierarchy, and enters a *destructed* state when removed. (It can also be snapshotted into an immutable *frozen* copy — used for state-diff printing and test comparisons.)
+A model starts in an *initial* state, becomes *anchored* when added to an anchored hierarchy, and is *removed* when taken out of it. (It can also be snapshotted into an immutable *frozen* copy, used for state diffs and test comparisons.) [When is a model alive?](ModelLifetime.md) lists what works in each state.
 
 ### Activation
 
