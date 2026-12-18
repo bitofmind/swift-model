@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **Reading a removed model after its state was reset is reported.** Outside tests, a removed model reads its last state for 2 seconds, and then its state is reset to the one it was anchored with. A read after that silently got the initial values, not the last ones. It is now reported, once per model type and property, with the time since the removal, for example "Reading a removed `Row` model (`title`) 3.4 s after its removal". Code that outlives a model (a delayed callback, a sheet still showing a deleted item) should check `isAlive`, or read the model that replaced it. Tests release a removed model at the end of the test scope instead, and never report this.
+
 ### Performance
 
 - **Environment, preference, `isAlive` and memoize reads cost a third to a fifth of what they did.** Each read registers with the observation registrar on every model it visits, and that needs a key path per model and key. Building one (`_swift_getKeyPath`) was most of the read's cost, and it was paid on every read, whether anything was observing or not. The key paths are now built once per model and key and kept. The environment lookup also takes one lock per level instead of two, and allocates nothing on a plain chain of models. Release benchmark, 5-level tree, nothing observing: an environment read at the leaf went from about 20 µs to 6 µs, a preference read at the root from about 10 µs to 5 µs, and `node.isAlive` from about 2 µs to 0.4 µs. What is observed, and when observers fire, is unchanged.
