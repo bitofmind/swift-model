@@ -38,7 +38,7 @@ struct FrozenCopyDepthTests {
     // The `checkExhaustion` shape: copy a `lastState`-like tree, then mutate the tree's
     // frozen child in place the way `didModify` does. The copy must not see the write.
     @Test func inPlaceWriteToSourceDoesNotReachCopy() {
-        let tree = frozenCopy(DepthParent().withAnchor())
+        let tree = DepthParent().withAnchor().mirrorCopy
         let copy = frozenCopy(tree)
 
         // `didModify` writes `lastState` through `_writeToFrozenState`, not the setter chain.
@@ -70,6 +70,50 @@ struct FrozenCopyDepthTests {
         let editor = SharingEditor().withAnchor()
         editor.show.pool.items = [1, 2]
         #expect(editor.pool.items == [1, 2])
+    }
+
+    // A frozen copy is immutable once built. Only `TestAccess`'s mirror of the last state
+    // (`mirrorCopy`) is updated in place, and it is never handed out.
+    @Test func aBuiltFrozenCopyRejectsSnapshotWrites() {
+        let frozen = frozenCopy(DepthParent().withAnchor())
+
+        // SwiftModel's own write path (`isApplyingSnapshot`) no longer reaches it…
+        threadLocals.withValue(true, at: \.isApplyingSnapshot) {
+            frozen.child.value = 1
+            frozen.child.modelContext._source._modelState.value = 1
+        }
+        // …nor does the mirror's.
+        withKnownIssue {
+            frozen.child.grandchild.modelContext._source._writeToFrozenState(\DepthGrandchild._ModelState.value, 2)
+        } matching: { issue in
+            issue.description.contains("Writing to a frozen copy of `DepthGrandchild` that isn't a test mirror")
+        }
+        #expect(frozen.child.value == 0)
+        #expect(frozen.child.grandchild.value == 0)
+    }
+
+    // A frozen copy of a mirror is immutable too, so `checkExhaustion`'s copy of the last
+    // state and the values `TestAccess` records can't change under a reader.
+    @Test func aFrozenCopyOfTheMirrorIsImmutable() {
+        let mirror = DepthParent().withAnchor().mirrorCopy
+        let copy = frozenCopy(mirror)
+        withKnownIssue {
+            copy.child.modelContext._source._writeToFrozenState(\DepthChild._ModelState.value, 1)
+        } matching: { issue in
+            issue.description.contains("isn't a test mirror")
+        }
+        #expect(copy.child.value == 0)
+    }
+
+    // Writing through a frozen copy from user code is reported as before, and has no effect.
+    @Test func aUserWriteToAFrozenCopyIsReported() {
+        let frozen = frozenCopy(DepthParent().withAnchor())
+        withKnownIssue {
+            frozen.child.value = 1
+        } matching: { issue in
+            issue.description.contains("Modifying a frozen copy of `DepthChild`")
+        }
+        #expect(frozen.child.value == 0)
     }
 
     private func ref<M: Model>(_ model: M) -> ObjectIdentifier {

@@ -2751,6 +2751,7 @@ extension Context {
             _stateStorage.initialize(to: state)
             _hasMaterializedState = true
             self._snapshotLifetime = nil
+            self._frozenBuildKey = 0
         }
 
         /// Creates a live Reference from a construction frame. Builds `state` immediately when
@@ -2762,6 +2763,7 @@ extension Context {
         init(modelID: ModelID, pending: PendingStorage<M._ModelState>, factory: @escaping (PendingStorage<M._ModelState>) -> M._ModelState?) {
             self.modelID = modelID
             self._snapshotLifetime = nil
+            self._frozenBuildKey = 0
             if let built = factory(pending) {
                 _stateStorage.initialize(to: built)
                 _hasMaterializedState = true
@@ -2772,12 +2774,27 @@ extension Context {
             }
         }
 
-        /// Creates a snapshot Reference (a frozen copy) with independent state.
-        init(modelID: ModelID, state: M._ModelState, lifetime: ModelLifetime) {
+        /// Creates a snapshot Reference (a frozen copy) with independent state. `buildKey`
+        /// is the frozen copy's build (`threadLocals.frozenBuildKey`): see
+        /// `acceptsSnapshotWrite`.
+        init(modelID: ModelID, state: M._ModelState, lifetime: ModelLifetime, buildKey: UInt64 = 0) {
             self.modelID = modelID
             _stateStorage.initialize(to: state)
             _hasMaterializedState = true
             self._snapshotLifetime = lifetime
+            self._frozenBuildKey = buildKey
+        }
+
+        /// The build this frozen copy came from (`FrozenBuildKey`), 0 when it isn't one.
+        let _frozenBuildKey: UInt64
+
+        /// Whether a write to this snapshot is applied. A frozen copy is immutable once
+        /// built: only its own build writes to it, filling in its frozen children. The one
+        /// exception is `TestAccess`'s record of the last state (`mirrorCopy`), which it
+        /// keeps up to date in place and never hands out.
+        var acceptsSnapshotWrite: Bool {
+            guard _snapshotLifetime == .frozenCopy, threadLocals.isApplyingSnapshot else { return false }
+            return _frozenBuildKey == FrozenBuildKey.mirror || _frozenBuildKey == threadLocals.frozenBuildKey
         }
 
         deinit {

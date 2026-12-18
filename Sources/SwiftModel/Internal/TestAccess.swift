@@ -530,7 +530,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         _racyReadsEnabled = _RacyReads.isSupported && (diagnostics.contains(.racyReads) || _readsAfterSettleEnabled)
         auditShadow = ExhaustivityAudit.makeShadow(diagnostics: diagnostics)
         expectedState = model.frozenCopy
-        lastState = model.frozenCopy
+        lastState = model.mirrorCopy
         self.fileAndLine = fileAndLine
         self.tickScheduler = tickScheduler
         context = Context(model: model, lock: NSRecursiveLock(), dependencies: dependencies, parent: nil)
@@ -588,7 +588,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         //       self.lastState = R2; _writeToFrozenState writes to R2. ✓
         lock {
             let activatedSnapshot = threadLocals.withValue(true, at: \.isApplyingSnapshot) {
-                model.frozenCopy
+                model.mirrorCopy
             }
             lastState = activatedSnapshot
             expectedState = activatedSnapshot
@@ -1153,7 +1153,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                         if area != .local && area != .environment && area != .preference {
                             // Write directly to the frozen Reference's state, bypassing the composed
                             // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
-                            self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, value)
+                            self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                         }
                         continue
                     }
@@ -1233,7 +1233,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                             self.valueUpdates[fullPath]!.removeLast()
                             if self.valueUpdates[fullPath]!.isEmpty { self.valueUpdates[fullPath] = nil }
                         }
-                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, value)
+                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                         continue
                     }
 
@@ -1276,7 +1276,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     if !isStoragePath {
                         // Write directly to the frozen Reference's state, bypassing the composed
                         // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
-                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, value)
+                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                     }
                 }
             }
