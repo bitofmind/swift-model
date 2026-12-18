@@ -147,6 +147,36 @@ struct CollectionReconcileFastPathTests {
         #expect(ObjectIdentifier(list.items[0].context!) == before[1])
     }
 
+    // Several removals in one write are taken out of the parent in one pass
+    // (`removeChildren`); the survivors' positions must still be refreshed, in teardown
+    // order of the removed elements, and the next reconcile must find them registered.
+    @Test func removingSeveralElementsInOneWriteKeepsTheRestRegistered() async {
+        let testResult = TestResult()
+        let list = RcList(items: (1...6).map { RcItem(id: $0) }).withAnchor {
+            $0.testResult = testResult
+        }
+        await settle {}
+        let before = Dictionary(uniqueKeysWithValues: list.items.map { ($0.id, ObjectIdentifier($0.context!)) })
+
+        list.items = list.items.filter { $0.id % 2 == 0 }         // drops 1, 3 and 5
+        await settle {}
+        #expect(testResult.value == "A1A2A3A4A5A6d1d3d5")
+        #expect(list.items.map(\.id) == [2, 4, 6])
+        #expect(list.items.map { ObjectIdentifier($0.context!) } == [before[2], before[4], before[6]])
+
+        list.items[2].value = 7                                  // last survivor, written back
+        list.items = list.items                                  // no-op reconcile
+        list.items.append(RcItem(id: 7))
+        await settle {}
+        #expect(testResult.value == "A1A2A3A4A5A6d1d3d5A7")
+        #expect(list.items.prefix(3).map { ObjectIdentifier($0.context!) } == [before[2], before[4], before[6]])
+        #expect(list.items[2].value == 7)
+
+        list.items = []
+        await settle {}
+        #expect(testResult.value == "A1A2A3A4A5A6d1d3d5A7d2d4d6d7")
+    }
+
     @Test func reorderingIsAStructuralChangeThatKeepsEveryContext() async {
         let testResult = TestResult()
         let list = RcList(items: [RcItem(id: 1), RcItem(id: 2), RcItem(id: 3)]).withAnchor {

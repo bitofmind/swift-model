@@ -1094,9 +1094,7 @@ extension _ModelSourceBox {
             structuralChange = !reconciled.sameStructure
             collection = newCollection
 
-            for oldContext in reconciled.removed {
-                context.removeChild(oldContext, at: modelPath, callbacks: &postLockCallbacks)
-            }
+            context.removeChildren(reconciled.removed, at: modelPath, callbacks: &postLockCallbacks)
         })
 
         for callback in postLockCallbacks {
@@ -1193,9 +1191,7 @@ extension _ModelSourceBox {
             structuralChange = !reconciled.sameStructure
             collection = newCollection
 
-            for oldContext in reconciled.removed {
-                context.removeChild(oldContext, at: modelPath, callbacks: &postLockCallbacks)
-            }
+            context.removeChildren(reconciled.removed, at: modelPath, callbacks: &postLockCallbacks)
         })
 
         for callback in postLockCallbacks {
@@ -1259,9 +1255,7 @@ extension _ModelSourceBox {
                 structuralChange = true
                 container = newContainer
 
-                for oldContext in oldContexts {
-                    context.removeChild(oldContext, at: modelPath, callbacks: &postLockCallbacks)
-                }
+                context.removeChildren(oldContexts, at: modelPath, callbacks: &postLockCallbacks)
             })
 
             for callback in postLockCallbacks {
@@ -1366,9 +1360,7 @@ extension _ModelSourceBox {
                 structuralChange = true
                 value = newChild.value
 
-                for oldContext in oldContexts {
-                    context.removeChild(oldContext, at: childPath, callbacks: &postLockCallbacks)
-                }
+                context.removeChildren(oldContexts, at: childPath, callbacks: &postLockCallbacks)
             })
 
             for callback in postLockCallbacks {

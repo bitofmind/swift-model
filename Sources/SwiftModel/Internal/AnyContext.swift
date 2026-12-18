@@ -1456,6 +1456,59 @@ class AnyContext: @unchecked Sendable {
         context.removeParent(self, callbacks: &callbacks)
     }
 
+    /// `removeChild` for every context in `contexts`, all registered at `path`. Removing them
+    /// one at a time refreshes the registration positions of every later sibling each time,
+    /// so clearing a collection of N children cost O(N²) lock round trips (removing 10,000
+    /// rows took ~2 s). This removes them from the bucket in one pass and refreshes the
+    /// survivors' positions once. The children then lose their parent in the given order.
+    func removeChildren(_ contexts: [AnyContext], at path: AnyKeyPath, callbacks: inout [() -> Void]) {
+        guard contexts.count > 1 else {
+            if let context = contexts.first {
+                removeChild(context, at: path, callbacks: &callbacks)
+            }
+            return
+        }
+        guard let bucketIndex = children.index(forKey: path) else {
+            return assertionFailure()
+        }
+        var removing = Set<ObjectIdentifier>(minimumCapacity: contexts.count)
+        var firstIndex = Int.max
+        for context in contexts {
+            let entryIndex: Int?
+            if let own = context.myModelRef, let index = children.values[bucketIndex].index(forKey: own), children.values[bucketIndex].values[index] === context {
+                entryIndex = index
+            } else {
+                entryIndex = children.values[bucketIndex].values.firstIndex(where: { $0 === context })
+            }
+            guard let entryIndex else {
+                assertionFailure()
+                continue
+            }
+            removing.insert(ObjectIdentifier(context))
+            firstIndex = min(firstIndex, entryIndex)
+        }
+        guard !removing.isEmpty else { return }
+
+        children.values[bucketIndex].removeAll { removing.contains(ObjectIdentifier($0.value)) }
+        if children.values[bucketIndex].isEmpty {
+            children.remove(at: bucketIndex)
+        } else {
+            // As in `removeChild`: the survivors from the first removed position on shifted
+            // down, so refresh their registration positions (same-lock children only).
+            let bucket = children.values[bucketIndex]
+            for index in firstIndex..<bucket.count {
+                let child = bucket.values[index]
+                if child.lock === lock {
+                    child.setRegisteredPosition(index)
+                }
+            }
+        }
+
+        for context in contexts where removing.contains(ObjectIdentifier(context)) {
+            context.removeParent(self, callbacks: &callbacks)
+        }
+    }
+
     /// Calls `body` for each direct child context without allocating an intermediate array
     /// for `children`. Use this in hot paths instead of `allChildren` to avoid the 3-array
     /// allocation overhead. Dependency contexts are snapshotted under `dependenciesLock`
