@@ -6,10 +6,6 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
-### Fixed
-
-- **A frozen copy can't change after it is made.** Before 1.0.0, a frozen copy was a plain value copy. When 1.0.0 moved a model's state into a shared object, frozen copies kept rejecting writes from your code ("Modifying a frozen copy … is not allowed"), but SwiftModel's own test harness got a back door: while it updated its record of the last state, any frozen copy accepted writes. Only the harness's own record is written that way now. Every other frozen copy (the ones you get from `frozenCopy`, diffs, undo, and the harness's copies of recorded values) is immutable once built, and an internal write to one is reported as a SwiftModel bug.
-
 ### Performance
 
 - **Environment, preference, `isAlive` and memoize reads cost a third to a fifth of what they did.** Each read registers with the observation registrar on every model it visits, and that needs a key path per model and key. Building one (`_swift_getKeyPath`) was most of the read's cost, and it was paid on every read, whether anything was observing or not. The key paths are now built once per model and key and kept. The environment lookup also takes one lock per level instead of two, and allocates nothing on a plain chain of models. Release benchmark, 5-level tree, nothing observing: an environment read at the leaf went from about 20 µs to 6 µs, a preference read at the root from about 10 µs to 5 µs, and `node.isAlive` from about 2 µs to 0.4 µs. What is observed, and when observers fire, is unchanged.
@@ -18,6 +14,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
+- **A frozen copy can't change after it is made.** Before 1.0.0, a frozen copy was a plain value copy. When 1.0.0 moved a model's state into a shared object, frozen copies kept rejecting writes from your code ("Modifying a frozen copy … is not allowed"), but SwiftModel's own test harness got a back door: while it updated its record of the last state, any frozen copy accepted writes. Only the harness's own record is written that way now. Every other frozen copy (the ones you get from `frozenCopy`, diffs, undo, and the harness's copies of recorded values) is immutable once built, and an internal write to one is reported as a SwiftModel bug.
 - **Reports about how code used a model no longer stall an app.** Since 1.10.0, a report such as "Calling `task` on an unanchored node" or "Modifying a frozen copy" names the calling stack, and building it symbolicated and demangled every frame of the stack. In a Debug build of an app with a 150-frame-deep stack (a SwiftUI gesture handler), that took about 100 ms per report, so an app that hit such a report on every touch felt slow. The stack is now resolved only until its six reported frames are found (about 10 ms the first time a call site reports), and a repeat report from the same call site reuses the result (about 55 µs). The report text is unchanged.
 
 ---
