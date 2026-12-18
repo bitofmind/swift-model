@@ -154,6 +154,31 @@ struct _ObserverPropertyKey: Hashable, Sendable {
     var propID: UInt
 }
 
+/// The key of a context's cached synthetic registrar key path (`Context._syntheticObserverTokens`).
+///
+/// Storage and memoize keys are `AnyHashableSendable`, whose `==` builds two `AnyHashable`s
+/// (most of an uncached environment read's cost when it keyed this table). Their usual
+/// value is a `FileAndLine`, the declaration's source location, which is kept unboxed here
+/// so that a lookup hashes and compares a few integers and a pointer.
+struct _SyntheticObserverSlot: Hashable, Sendable {
+    enum Kind: UInt8, Hashable, Sendable { case environment, preference, memoize }
+    enum Key: Hashable, Sendable {
+        case location(FileAndLine)
+        case other(AnyHashableSendable)
+    }
+    var kind: Kind
+    var key: Key
+
+    init(kind: Kind, key: AnyHashableSendable) {
+        self.kind = kind
+        if let location = key.base as? FileAndLine {
+            self.key = .location(location)
+        } else {
+            self.key = .other(key)
+        }
+    }
+}
+
 /// A storage, preference or memoize key and the model it belongs to: the `_StateObserver`
 /// subscript argument for those paths.
 struct _ObserverStorageKey: Hashable, Sendable {

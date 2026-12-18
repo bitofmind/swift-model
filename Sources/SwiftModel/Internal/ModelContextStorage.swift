@@ -1,10 +1,5 @@
 import Dependencies
 
-// Sentinel thrown by `environmentValue(for:)` to short-circuit ancestor traversal.
-private struct EnvironmentValueFound: Error {
-    let value: Any&Sendable
-}
-
 // MARK: - StoragePropagation
 
 /// Controls how a `ContextStorage` value is read and written across the model hierarchy.
@@ -471,28 +466,75 @@ extension AnyContext {
     }
 
     /// Walk up the ancestor chain (including self) to find the nearest context that has set
-    /// this key, calling `willAccessStorage` on every visited context so that all
-    /// active observation tracking registers a dependency on each level.
+    /// this key, calling `willAccessStorage` and `willAccessParents` on every visited context
+    /// so that all active observation tracking registers a dependency on each level: a write
+    /// to the key at any level up to the one that answered, or a change of parents on the
+    /// way, re-evaluates the reader.
     ///
-    /// Uses `reduceHierarchy` so that:
-    /// - Multiple parents are all visited (shared-model safe).
-    /// - `observedParents` is used at each level, so structural changes (re-parenting) also
-    ///   trigger re-evaluation of observers.
-    /// - Deduplication prevents visiting the same ancestor twice.
+    /// The same walk as `reduceHierarchy(for: [.self, .ancestors])` with its observed
+    /// parents (a removed context continues from the parent it was removed from), written
+    /// out because this is a hot read: one lock window per level instead of two, no
+    /// visited set unless a context has several parents (only then can a walk reach a
+    /// context twice), and no thrown error to stop at the first hit. Several parents are
+    /// walked depth first in order, as `reduceHierarchy` does.
     func environmentValue<V>(for storage: ContextStorage<V>) -> V {
-        do {
-            try reduceHierarchy(for: [.self, .ancestors], transform: \.self, into: ()) { _, ctx in
-                ctx.willAccessStorage(storage)
-                // Read under ctx's lock to avoid a data race with concurrent writes on that context.
-                let entry = ctx.lock { ctx.contextStorage[storage.key] }
-                if let entry, let value = entry.value as? V {
-                    throw EnvironmentValueFound(value: value)
-                }
+        var visited: Set<ObjectIdentifier>?
+        return AnyContext.environmentValue(from: self, for: storage, visited: &visited) ?? storage.defaultValue
+    }
+
+    private enum EnvironmentStep<V> {
+        case found(V)
+        case parent(AnyContext)
+        case parents([AnyContext])
+        case root
+    }
+
+    private static func environmentValue<V>(from start: AnyContext, for storage: ContextStorage<V>, visited: inout Set<ObjectIdentifier>?) -> V? {
+        var context = start
+        while true {
+            if visited != nil, !visited!.insert(ObjectIdentifier(context)).inserted {
+                return nil
             }
-        } catch let found as EnvironmentValueFound {
-            return found.value as! V
-        } catch {}
-        return storage.defaultValue
+            // Register both dependencies before reading under the lock: the registrations
+            // take the `TestAccess` lock, which must not be taken under the hierarchy lock
+            // (see `reduce(for:…)`), and a read must be registered before it is made.
+            context.willAccessParents()
+            context.willAccessStorage(storage)
+            let step: EnvironmentStep<V> = context.lock {
+                // Unwrap the entry before casting: for an optional `V`, a missing entry
+                // (`nil`) would cast to `V` and read as found.
+                if let entry = context.contextStorage[storage.key], let value = entry.value as? V {
+                    return .found(value)
+                }
+                let parents = context.weakParents
+                if parents.isEmpty {
+                    if context.unprotectedIsDestructed, let last = context.lastParent?.parent {
+                        return .parent(last)
+                    }
+                    return .root
+                }
+                if parents.count == 1 {
+                    return parents[0].parent.map { .parent($0) } ?? .root
+                }
+                return .parents(parents.compactMap(\.parent))
+            }
+            switch step {
+            case let .found(value):
+                return value
+            case .root:
+                return nil
+            case let .parent(parent):
+                context = parent
+            case let .parents(parents):
+                if visited == nil { visited = [ObjectIdentifier(context)] }
+                for parent in parents {
+                    if let value = environmentValue(from: parent, for: storage, visited: &visited) {
+                        return value
+                    }
+                }
+                return nil
+            }
+        }
     }
 
     /// Remove a previously stored environment value from this context, returning it to

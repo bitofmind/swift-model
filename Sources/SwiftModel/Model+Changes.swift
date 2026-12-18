@@ -453,7 +453,7 @@ private extension ModelNode {
         // External tracking: notify observers that this property is being accessed.
         // Registrar call uses _StateObserver (no Model Observable conformance needed).
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            context.willAccessSyntheticPath(\_StateObserver<M._ModelState>[memoizeKey: _ObserverStorageKey(key: key, modelID: context.reference.modelID)])
+            context.willAccessSyntheticPath(context.memoizeObserverToken(key))
         }
         // ViewAccess/AccessCollector/TestAccess tracking via active access:
         _$modelContext.willAccess(at: path())?()
@@ -838,7 +838,7 @@ private extension ModelNode {
 
                                         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
                                             callbacks.append {
-                                                context.invokeDidModifySyntheticPath(\_StateObserver<M._ModelState>[memoizeKey: _ObserverStorageKey(key: key, modelID: context.reference.modelID)])
+                                                context.invokeDidModifySyntheticPath(context.memoizeObserverToken(key))
                                             }
                                         }
                                     }
@@ -905,7 +905,7 @@ private extension ModelNode {
 
                                 if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
                                     postCallbacks.append {
-                                        context.invokeDidModifySyntheticPath(\_StateObserver<M._ModelState>[memoizeKey: _ObserverStorageKey(key: key, modelID: context.reference.modelID)])
+                                        context.invokeDidModifySyntheticPath(context.memoizeObserverToken(key))
                                     }
                                 }
                             }
