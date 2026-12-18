@@ -8,6 +8,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Added
 
+- **`@Model` reports two mistakes it can see in the declaration.**
+  - **`@Dependency` or a SwiftUI/Combine property wrapper on a property** (`@State`, `@Published`, `@AppStorage`, …) is now one clear error. For `@Dependency` it suggests `@ModelDependency`. These never compiled, but the compiler's errors came from inside the macro expansion ("value of type '_State' has no member …").
+  - **An `onActivate` that SwiftModel never calls** is now a warning. That covers one that is `async`, `throws`, `static`, takes parameters or returns a value, and a near miss such as `onActivated()`. These compiled silently and simply never ran.
 - **Reading a removed model after its state was reset is reported.** Outside tests, a removed model reads its last state for 2 seconds, and then its state is reset to the one it was anchored with. A read after that silently got the initial values, not the last ones. It is now reported, once per model type and property, with the time since the removal, for example "Reading a removed `Row` model (`title`) 3.4 s after its removal". Code that outlives a model (a delayed callback, a sheet still showing a deleted item) should check `isAlive`, or read the model that replaced it. Tests release a removed model at the end of the test scope instead, and never report this.
 
 ### Performance

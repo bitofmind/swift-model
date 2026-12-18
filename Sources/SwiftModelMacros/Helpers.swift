@@ -100,6 +100,20 @@ extension VariableDeclSyntax {
 
     var isValid: Bool {
         !hasMacroApplication("_ModelIgnored") && !hasMacroApplication("ModelDependency")
+            && unsupportedPropertyWrapper == nil
+    }
+
+    /// A property wrapper `@Model` can't track (`@Dependency`, SwiftUI's and Combine's
+    /// wrappers), or nil. `@Model` reports it and leaves the property untracked, rather than
+    /// generating accessors the compiler then rejects with errors from inside the expansion.
+    var unsupportedPropertyWrapper: AttributeSyntax? {
+        for attribute in attributes {
+            guard case .attribute(let attr) = attribute,
+                  let name = attr.attributeName.as(IdentifierTypeSyntax.self)?.name.text,
+                  unsupportedPropertyWrapperNames.contains(name) else { continue }
+            return attr
+        }
+        return nil
     }
 
     /// True when the getter is `private` or `fileprivate` (not merely the setter).
@@ -295,3 +309,12 @@ extension TypeSyntaxProtocol {
         return nil
     }
 }
+
+/// Property wrappers that can't be used on a `@Model` property (see `unsupportedPropertyWrapper`).
+/// Matched by name: a macro sees syntax only, so a user's own wrapper isn't recognised.
+let unsupportedPropertyWrapperNames: Set<String> = [
+    "Dependency",
+    "State", "Binding", "Bindable", "Environment", "EnvironmentObject", "ObservedObject",
+    "StateObject", "AppStorage", "SceneStorage", "FocusState", "GestureState", "Namespace",
+    "Query", "Published",
+]
