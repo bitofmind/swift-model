@@ -6,6 +6,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Performance
+
+- **Removing many models in one write is linear instead of quadratic.** Each removed child updated the stored position of every sibling after it, taking a lock per sibling, so clearing a list of N models cost O(N²): 10,000 rows took about 1.7 s in a release build. The removed models now leave their parent in one pass, and the remaining siblings are updated once. Clearing 10,000 rows now takes about 70 ms.
+- **A removed model's release no longer starts a task.** Outside tests, a removed model keeps reading its last state for 2 seconds, and then its state is reset. Each removal used to start its own task for that, which held the model's internals in memory for the 2 seconds. Removals now share one queue that holds neither. The 2-second rule is unchanged.
+
 ### Fixed
 
 - **Reports about how code used a model no longer stall an app.** Since 1.10.0, a report such as "Calling `task` on an unanchored node" or "Modifying a frozen copy" names the calling stack, and building it symbolicated and demangled every frame of the stack. In a Debug build of an app with a 150-frame-deep stack (a SwiftUI gesture handler), that took about 100 ms per report, so an app that hit such a report on every touch felt slow. The stack is now resolved only until its six reported frames are found (about 10 ms the first time a call site reports), and a repeat report from the same call site reuses the result (about 55 µs). The report text is unchanged.
