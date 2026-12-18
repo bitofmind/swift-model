@@ -413,14 +413,19 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
         if !reference._hasMaterializedState {
             return reference._readPending(path())
         }
-        let (readFromClearedModel, value) = reference.withHierarchyLockIfLive { () -> (Bool, T) in
+        let (readFromClearedModel, resetAfterTimeToLive, value) = reference.withHierarchyLockIfLive { () -> (Bool, UInt64?, T) in
             if reference._stateCleared {
-                return (!reference._hasGenesis, reference._hasGenesis ? get(reference._genesisState) : get(reference.state))
+                return (!reference._hasGenesis, reference._resetAfterTimeToLive, reference._hasGenesis ? get(reference._genesisState) : get(reference.state))
             }
-            return (false, get(reference.state))
+            return (false, nil, get(reference.state))
         }
         if readFromClearedModel {
             reportModelUseIssue("Reading from a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .read)
+        }
+        // SwiftModel's own reads (`.live` copies, `forceDirectAccess` traversals) aren't
+        // the app's: only a user read of the reset state is reported.
+        if let removedAt = resetAfterTimeToLive, !_isLive, !threadLocals.forceDirectAccess {
+            reportReadAfterReset(M.self, path(), removedAt: removedAt)
         }
         return value
     }
