@@ -1,4 +1,5 @@
 import SwiftCompilerPlugin
+import SwiftDiagnostics
 import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
@@ -36,6 +37,69 @@ private func defaultValue(typeAnnotation: TypeSyntax?, initExpr: String?) -> Str
         }
     }
     return nil
+}
+
+private enum ModelDiagnostic: DiagnosticMessage {
+    case dependency
+    case propertyWrapper(String)
+    case onActivateShape
+    case onActivateName(String)
+
+    var message: String {
+        switch self {
+        case .dependency:
+            return "@Dependency can't be used in a @Model: use @ModelDependency, which resolves the dependency from the model's own context (the overrides given to withAnchor or withDependencies)"
+        case .propertyWrapper(let name):
+            return "@\(name) can't be used on a @Model property: @Model tracks the property itself. Store the value directly, or keep it in the view"
+        case .onActivateShape:
+            return "This onActivate() is never called: SwiftModel calls an instance method 'func onActivate()' with no parameters that is neither async nor throws, and returns nothing. Start async work with node.task { } inside it"
+        case .onActivateName(let name):
+            return "'\(name)' is never called by SwiftModel: did you mean 'func onActivate()'?"
+        }
+    }
+
+    var diagnosticID: MessageID {
+        let id: String
+        switch self {
+        case .dependency: id = "dependency"
+        case .propertyWrapper: id = "propertyWrapper"
+        case .onActivateShape: id = "onActivateShape"
+        case .onActivateName: id = "onActivateName"
+        }
+        return MessageID(domain: "SwiftModelMacros", id: "Model.\(id)")
+    }
+
+    var severity: DiagnosticSeverity {
+        switch self {
+        case .dependency, .propertyWrapper: return .error
+        case .onActivateShape, .onActivateName: return .warning
+        }
+    }
+}
+
+/// Names close enough to `onActivate` to be a slip for it.
+private let onActivateLookalikes: Set<String> = ["onactivated", "onactivation", "onactive", "didactivate"]
+
+/// Warns about an `onActivate` that SwiftModel won't call: the wrong shape, or a near miss.
+private func diagnoseOnActivate(in declaration: some DeclGroupSyntax, context: some MacroExpansionContext) {
+    for member in declaration.memberBlock.members {
+        guard let function = member.decl.as(FunctionDeclSyntax.self) else { continue }
+        let name = function.name.text
+        if name == "onActivate" {
+            let signature = function.signature
+            let isStatic = function.modifiers.contains { $0.name.tokenKind == .keyword(.static) }
+            let returnsValue = signature.returnClause.map { clause in
+                let type = clause.type.trimmedDescription
+                return type != "Void" && type != "()"
+            } ?? false
+            if !signature.parameterClause.parameters.isEmpty || signature.effectSpecifiers?.asyncSpecifier != nil
+                || signature.effectSpecifiers?.throwsClause != nil || isStatic || returnsValue {
+                context.diagnose(Diagnostic(node: function.name, message: ModelDiagnostic.onActivateShape))
+            }
+        } else if name.lowercased() == "onactivate" || onActivateLookalikes.contains(name.lowercased()) {
+            context.diagnose(Diagnostic(node: function.name, message: ModelDiagnostic.onActivateName(name)))
+        }
+    }
 }
 
 enum ModelMacroError: String, Error, CustomStringConvertible {
@@ -179,6 +243,7 @@ extension ModelMacro: MemberMacro {
         guard let structDecl = declaration.as(StructDeclSyntax.self) else {
             throw ModelMacroError.requiresStruct
         }
+        diagnoseOnActivate(in: declaration, context: context)
 
         var result: [DeclSyntax] = []
 
@@ -500,6 +565,12 @@ extension ModelMacro: MemberAttributeMacro {
         providingAttributesFor member: MemberDeclaration,
         in context: Context
     ) throws -> [AttributeSyntax] {
+        if let property = member.as(VariableDeclSyntax.self), let wrapper = property.unsupportedPropertyWrapper {
+            let name = wrapper.attributeName.trimmedDescription
+            let message: ModelDiagnostic = name == "Dependency" ? .dependency : .propertyWrapper(name)
+            context.diagnose(Diagnostic(node: wrapper, message: message))
+            return []
+        }
         guard let property = member.as(VariableDeclSyntax.self),
               property.isValidForObservation,
               property.identifier != nil,
