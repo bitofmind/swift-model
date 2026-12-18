@@ -384,9 +384,13 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
             if _isLive || (reference.context == nil && !reference.isSnapshot && !reference.isRemoved && !reference.hasLazyContextCreator) {
                 // Pre-anchor or internal direct-access: write directly to reference.state.
                 reference.state[keyPath: path] = newValue
-            } else if reference.lifetime == .frozenCopy, threadLocals.isApplyingSnapshot {
-                // Allow writes when isApplyingSnapshot is set (TestAccess lastState updates).
+            } else if reference.acceptsSnapshotWrite {
+                // A frozen copy's own build, or TestAccess's mirror of the last state.
                 reference.state[keyPath: path] = newValue
+            } else if reference.lifetime == .frozenCopy, threadLocals.isApplyingSnapshot {
+                // SwiftModel's own code writing to a built frozen copy: user code is told
+                // "Modifying a frozen copy … is not allowed" instead.
+                reportIssue("Writing to a frozen copy of \(modelTypeName(M.self))\(propertyLabel(path)) after it was built — this is a bug in SwiftModel.")
             }
             // Anchored writes go through _ModelContext subscript; snapshots are immutable.
         }
@@ -446,7 +450,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
         nonmutating set {
             if _isLive || (reference.context == nil && !reference.isSnapshot && !reference.isRemoved && !reference.hasLazyContextCreator) {
                 reference.state = newValue
-            } else if reference.lifetime == .frozenCopy, threadLocals.isApplyingSnapshot {
+            } else if reference.acceptsSnapshotWrite {
                 reference.state = newValue
             }
         }
@@ -457,6 +461,10 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
     /// WritableKeyPath + nonmutating-setter chains, which can silently no-op on Linux.
     public func _writeToFrozenState<T>(_ path: WritableKeyPath<M._ModelState, T>, _ value: T) {
         guard reference.lifetime == .frozenCopy else { return }
+        guard reference._frozenBuildKey == FrozenBuildKey.mirror else {
+            reportIssue("Writing to a frozen copy of \(modelTypeName(M.self)) that isn't a test mirror (build \(reference._frozenBuildKey)) — this is a bug in SwiftModel.")
+            return
+        }
         reference.state[keyPath: path] = value
     }
 
@@ -536,7 +544,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
 
     /// Used by `shallowCopy` / `frozenCopy`.
     init(frozen state: M._ModelState, id: ModelID) {
-        _mode = .regular(Context<M>.Reference(modelID: id, state: state, lifetime: .frozenCopy))
+        _mode = .regular(Context<M>.Reference(modelID: id, state: state, lifetime: .frozenCopy, buildKey: threadLocals.frozenBuildKey))
     }
 
     // MARK: Live transition
