@@ -124,6 +124,8 @@ Because tests assert the *outcome* — not the sequence of steps that produced i
 
 **[Models and composition](Docs/Models.md)** — `@Model` macro, child models, optional and collection composition, `@ModelContainer` for navigation enums and reusable wrappers.
 
+**[When is a model alive?](Docs/ModelLifetime.md)**: initial, anchored and removed, what works in each state, the 2-second window after removal, and what to use for code that outlives a model.
+
 **[Async lifetime](Docs/Lifecycle.md)** — `node.task` and restart-on-change `task(id:)`, value transitions with `onChange(of:)`, reactive streams with `Observed`, `observeModifications`, transactions, cancellation groups, and `withActivation` for injecting behaviour from the outside.
 
 **[Dependency injection](Docs/Dependencies.md)** — `@ModelDependency`, per-model and per-hierarchy overrides, preview values, and test overrides at the anchor site.
