@@ -485,17 +485,19 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // break) and never this context.
         let contextLock = self.lock
         let generation = referenceGeneration
-        let release: @Sendable () -> Void = { [weak reference] in
+        let release: @Sendable (_ removedAt: UInt64?) -> Void = { [weak reference] removedAt in
             guard let reference else { return }
             contextLock.lock()
-            let stateToRelease = reference.clear(ifGeneration: generation)
+            let stateToRelease = reference.clear(ifGeneration: generation, removedAt: removedAt)
             contextLock.unlock()
             _fixLifetime(stateToRelease)
         }
 
         guard isTesting else {
-            // Outside tests the last state stays readable for `lastSeenTimeToLive`.
-            LastSeenReleaseQueue.shared.schedule(release)
+            // Outside tests the last state stays readable for `lastSeenTimeToLive`. A read
+            // after that is reported, with the time since this removal.
+            let removedAt = LastSeenReleaseQueue.monotonicNanoseconds()
+            LastSeenReleaseQueue.shared.schedule { release(removedAt) }
             return
         }
 
@@ -508,8 +510,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // read model state): a `static let testValue` is shared by every test, and the next
         // one must not read this one's last state while setting up its dependencies.
         let scopeAccess = isDepContext ? nil : (lastParent?.parent ?? self).rootParent.modelAccess
-        if scopeAccess?.deferLastSeenRelease(release) != true {
-            callbacks.append(release)
+        let releaseNow: @Sendable () -> Void = { release(nil) }
+        if scopeAccess?.deferLastSeenRelease(releaseNow) != true {
+            callbacks.append(releaseNow)
         }
     }
 
@@ -1384,6 +1387,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
         lock.lock()
         let value: T
+        var readAfterResetRemovedAt: UInt64?
         if unprotectedIsDestructed {
             tl.transitionOverrideValue = nil
             // clear() stores genesis into state (or leaves state valid when !_hasGenesis),
@@ -1394,6 +1398,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 reportModelUseIssue("Reading from a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .read)
             }
             value = get(reference.state)
+            if reference._stateCleared {
+                readAfterResetRemovedAt = reference._resetAfterTimeToLive
+            }
         } else if let override = tl.transitionOverrideValue, let typed = override as? T {
             value = typed
         } else {
@@ -1401,6 +1408,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
         callback?()
         lock.unlock()
+        if let removedAt = readAfterResetRemovedAt {
+            reportReadAfterReset(M.self, path(), removedAt: removedAt)
+        }
         return value
     }
 
@@ -2506,6 +2516,8 @@ extension Context {
         /// (including re-anchoring). `Context` stores its own generation so `deinit` can call
         /// `clearStateForGeneration` without affecting state claimed by a newer Context.
         private var _generation: Int = 0
+        /// The current anchoring generation (see `clear(ifGeneration:)`).
+        var generation: Int { lock { _generation } }
         /// Number of live Context instances that have claimed this Reference (called `setContext`
         /// but not yet called `clearStateForGeneration`). `_context` is only nilled when this
         /// count drops to zero — prevents concurrent tests sharing a static `let testValue`
@@ -2571,6 +2583,11 @@ extension Context {
         /// True after `clear()`. Reads from a cleared reference will reportIssue and
         /// return a genesis fallback.
         @exclusivity(unchecked) @usableFromInline var _stateCleared: Bool = false
+        /// Set by `clear` when the release came from `lastSeenTimeToLive` (an app, not a
+        /// test scope's end): when the model was removed, in `LastSeenReleaseQueue`'s clock.
+        /// A read after that reset gets the initial state, not the last one, and is reported
+        /// (`reportReadAfterReset`). Guarded by `lock`, like `_stateCleared`.
+        @exclusivity(unchecked) var _resetAfterTimeToLive: UInt64?
         /// Genesis state captured at the first `setContext` call (post-`withContextAdded`).
         /// All property values are correct at that point (no self-referencing closures yet).
         /// Used to restore `state` when re-anchoring a static dependency model, and as a
@@ -2987,10 +3004,11 @@ extension Context {
         /// state — and race its writers, which operate under a *different* hierarchy lock
         /// than the stale caller holds. Returns nil (no-op) when outdated; `Context.deinit`'s
         /// `clearStateForGeneration` applies the same discipline.
-        func clear(ifGeneration generation: Int) -> M._ModelState? {
+        func clear(ifGeneration generation: Int, removedAt: UInt64? = nil) -> M._ModelState? {
             lock {
                 guard generation == _generation else { return nil }
                 _stateCleared = true
+                _resetAfterTimeToLive = removedAt
                 _lastDependencies = nil
                 let old = state
                 if _hasGenesis {
@@ -3099,6 +3117,7 @@ extension Context {
                     if _hasGenesis {
                         state = _genesisState
                         _stateCleared = false
+                        _resetAfterTimeToLive = nil
                     }
                     _isDestructed = false
                     _lastParent = nil

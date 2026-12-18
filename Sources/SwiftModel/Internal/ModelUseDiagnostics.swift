@@ -158,3 +158,21 @@ private func swiftDemangle(_ symbol: String) -> String? {
     }
 }
 #endif
+
+/// The (model type, property) pairs already reported by `reportReadAfterReset`.
+private let readAfterResetReported = LockedValue(Set<String>())
+
+/// Reports a read of a removed model after `lastSeenTimeToLive` reset its state: the read
+/// gets the state the model was anchored with, not its last one. Only an app's release
+/// reports (a test scope resets at its end, and is never reported). Each model type and
+/// property reports once per process, so a view that keeps rendering removed rows can't
+/// flood the console, and the time since removal tells whether the window was too short.
+func reportReadAfterReset<M: Model>(_ type: M.Type, _ path: AnyKeyPath?, removedAt: UInt64) {
+    let property = propertyLabel(path)
+    let key = "\(modelTypeName(M.self))\(property)"
+    let isNew = readAfterResetReported.withValueInPlace { $0.insert(key).inserted }
+    guard isNew else { return }
+    let elapsed = Double(LastSeenReleaseQueue.monotonicNanoseconds() &- removedAt) / 1_000_000_000
+    let seconds = (elapsed * 10).rounded() / 10
+    reportModelUseIssue("Reading a removed \(modelTypeName(M.self)) model\(property) \(seconds) s after its removal. A removed model reads its last state for \(Int(lastSeenTimeToLive)) s, then its state is reset to the one it was anchored with, so this read gets that, not its last value. Code that outlives a model should stop reading it once it is removed: hold it with @ModelRef and check `isAlive`, or read the model that replaced it.", .read)
+}

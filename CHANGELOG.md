@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **Reading a removed model after its state was reset is reported.** Outside tests, a removed model reads its last state for 2 seconds, and then its state is reset to the one it was anchored with. A read after that silently got the initial values, not the last ones. It is now reported, once per model type and property, with the time since the removal, for example "Reading a removed `Row` model (`title`) 3.4 s after its removal". Code that outlives a model (a delayed callback, a sheet still showing a deleted item) should check `isAlive`, or read the model that replaced it. Tests release a removed model at the end of the test scope instead, and never report this.
+
 ### Performance
 
 - **Removing many models in one write is linear instead of quadratic.** Each removed child updated the stored position of every sibling after it, taking a lock per sibling, so clearing a list of N models cost O(N²): 10,000 rows took about 1.7 s in a release build. The removed models now leave their parent in one pass, and the remaining siblings are updated once. Clearing 10,000 rows now takes about 70 ms.
