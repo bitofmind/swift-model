@@ -97,6 +97,17 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// and never held open.
     @exclusivity(unchecked) private var _observerTokens: [AnyObject?] = []
 
+    /// The registrar key paths of this context's synthetic observation paths: one per
+    /// environment, preference or memoize key read here, plus the parents path. Like
+    /// `_observerTokens` these are generic key paths with a subscript argument, which
+    /// `_swift_getKeyPath` instantiates on every evaluation; the registrar needs one for
+    /// each `access` even when nothing tracks, so an environment read at the leaf of a
+    /// five-level tree built ten of them. Built once per (context, key) and kept.
+    /// Guarded by `reference.lock` (see `Reference.syntheticObserverToken`).
+    @exclusivity(unchecked) private var _syntheticObserverTokens: [_SyntheticObserverSlot: AnyObject] = [:]
+    /// The parents path's entry of `_syntheticObserverTokens`, kept apart: one per context.
+    @exclusivity(unchecked) private var _parentsObserverToken: AnyObject?
+
     /// `M._ModelState._trackedPropertyKeyPaths`, built on first use under `lock` and kept:
     /// index → key path for the paths that need a key-path object (a `TestAccess` or debug
     /// collector's `willAccess`/`didModify`, undo, exhaustivity messages) when the caller
@@ -168,6 +179,53 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         _observerTokens[index] = token
         return token
     }
+    /// The cached registrar key path for an environment key read on this context.
+    @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
+    func environmentObserverToken(_ key: AnyHashableSendable) -> KeyPath<_StateObserver<M._ModelState>, AnyHashableSendable> {
+        unsafeDowncast(reference.syntheticObserverToken(of: self, .init(kind: .environment, key: key)) { [modelID = reference.modelID] in
+            \_StateObserver<M._ModelState>[environmentKey: _ObserverStorageKey(key: key, modelID: modelID)]
+        }, to: KeyPath<_StateObserver<M._ModelState>, AnyHashableSendable>.self)
+    }
+
+    /// The cached registrar key path for a preference key read on this context.
+    @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
+    func preferenceObserverToken(_ key: AnyHashableSendable) -> KeyPath<_StateObserver<M._ModelState>, AnyHashableSendable> {
+        unsafeDowncast(reference.syntheticObserverToken(of: self, .init(kind: .preference, key: key)) { [modelID = reference.modelID] in
+            \_StateObserver<M._ModelState>[preferenceKey: _ObserverStorageKey(key: key, modelID: modelID)]
+        }, to: KeyPath<_StateObserver<M._ModelState>, AnyHashableSendable>.self)
+    }
+
+    /// The cached registrar key path for a memoize key on this context.
+    @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
+    func memoizeObserverToken(_ key: AnyHashableSendable) -> KeyPath<_StateObserver<M._ModelState>, AnyHashableSendable> {
+        unsafeDowncast(reference.syntheticObserverToken(of: self, .init(kind: .memoize, key: key)) { [modelID = reference.modelID] in
+            \_StateObserver<M._ModelState>[memoizeKey: _ObserverStorageKey(key: key, modelID: modelID)]
+        }, to: KeyPath<_StateObserver<M._ModelState>, AnyHashableSendable>.self)
+    }
+
+    /// The cached registrar key path for this context's parents relationship.
+    @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
+    var parentsObserverToken: KeyPath<_StateObserver<M._ModelState>, [ModelID]> {
+        unsafeDowncast(reference.syntheticObserverToken(of: self, nil) { [modelID = reference.modelID] in
+            \_StateObserver<M._ModelState>[parentsOf: modelID]
+        }, to: KeyPath<_StateObserver<M._ModelState>, [ModelID]>.self)
+    }
+
+    /// `_syntheticObserverTokens[slot]` (`_parentsObserverToken` for a nil slot), built with
+    /// `make` on first use. **Must be called with `reference.lock` held.**
+    func _syntheticObserverTokenUnderReferenceLock(_ slot: _SyntheticObserverSlot?, make: () -> AnyObject) -> AnyObject {
+        guard let slot else {
+            if let token = _parentsObserverToken { return token }
+            let token = make()
+            _parentsObserverToken = token
+            return token
+        }
+        if let token = _syntheticObserverTokens[slot] { return token }
+        let token = make()
+        _syntheticObserverTokens[slot] = token
+        return token
+    }
+
     @usableFromInline let reference: Reference
     /// The generation of `reference` at the time this context called `setContext`.
     /// Used by `deinit` to avoid niling `_stateHolder` when a newer context has
@@ -539,7 +597,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // subscript arguments (`_swift_getKeyPath`), expensive to build, and each consumer
         // bails out before using it when nothing observes.
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            willAccessSyntheticPath(\_StateObserver<M._ModelState>[parentsOf: reference.modelID])
+            willAccessSyntheticPath(parentsObserverToken)
         }
         modelContext.willAccess(at: parentsObservationPath)?()
     }
@@ -555,7 +613,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let mc = modelContext
         let modifyCallbacksForPath = modifyCallbacks[path]?.values.compactMap { $0(false, false) } ?? []
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            invokeDidModifySyntheticPath(\_StateObserver<M._ModelState>[parentsOf: reference.modelID])
+            invokeDidModifySyntheticPath(parentsObserverToken)
         }
         callbacks.append {
             mc.invokeDidModify(at: path)?()
@@ -576,7 +634,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // Registrar call uses _StateObserver (no Model Observable conformance needed).
         // The key paths are autoclosures: nothing is instantiated unless an observer is active.
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            willAccessSyntheticPath(\_StateObserver<M._ModelState>[environmentKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
+            willAccessSyntheticPath(environmentObserverToken(storage.key))
         }
         modelContext.willAccess(at: \M._ModelState[environmentKey: storage.key] as KeyPath<M._ModelState, AnyHashableSendable>&Sendable)?()
 
@@ -646,7 +704,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
             lock { self.didModify() }
             if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-                invokeDidModifySyntheticPath(\_StateObserver<M._ModelState>[environmentKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
+                invokeDidModifySyntheticPath(environmentObserverToken(storage.key))
             }
             modelContext.invokeDidModify(at: untypedPath)?()
             // Pre-compute new value for both TestAccess.didModify and DebugAccessCollector
@@ -714,7 +772,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // Untyped path — drives Observed {} / SwiftUI / AccessCollector observation.
         // Registrar call uses _StateObserver (no Model Observable conformance needed).
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            willAccessSyntheticPath(\_StateObserver<M._ModelState>[preferenceKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
+            willAccessSyntheticPath(preferenceObserverToken(storage.key))
         }
         modelContext.willAccess(at: \M._ModelState[preferenceKey: storage.key] as KeyPath<M._ModelState, AnyHashableSendable>&Sendable)?()
 
@@ -777,7 +835,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
             lock { self.didModify() }
             if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-                invokeDidModifySyntheticPath(\_StateObserver<M._ModelState>[preferenceKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
+                invokeDidModifySyntheticPath(preferenceObserverToken(storage.key))
             }
             modelContext.invokeDidModify(at: untypedPath)?()
             // Pre-compute new value for both TestAccess.didModify and DebugAccessCollector
@@ -846,7 +904,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         let untypedPath: KeyPath<M._ModelState, AnyHashableSendable>&Sendable = \M._ModelState[preferenceKey: storage.key]
         lock { self.didModify() }
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-            invokeDidModifySyntheticPath(\_StateObserver<M._ModelState>[preferenceKey: _ObserverStorageKey(key: storage.key, modelID: reference.modelID)])
+            invokeDidModifySyntheticPath(preferenceObserverToken(storage.key))
         }
         modelContext.invokeDidModify(at: untypedPath)?()
         let typedPath: WritableKeyPath<M._ModelState, V>&Sendable = \M._ModelState[_preference: storage.key]
@@ -1434,10 +1492,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// Supports batching via `pendingObservationNotifications`. Does NOT handle activeAccess
     /// callbacks — callers handle those separately via `modelContext.invokeDidModify(at:)`.
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
-    func invokeDidModifySyntheticPath<T>(_ kp: KeyPath<_StateObserver<M._ModelState>, T> & Sendable) {
+    func invokeDidModifySyntheticPath<T>(_ kp: @autoclosure () -> KeyPath<_StateObserver<M._ModelState>, T>) {
         guard useObservationRegistrar else { return }
         let observer = _StateObserver<M._ModelState>()
-        let observerKP = kp
+        // Key paths are immutable once built; the registrar only hashes and compares it.
+        nonisolated(unsafe) let observerKP = kp()
         let useMain = useMainThreadObservation
 
         // Fire background registrar synchronously on the mutating thread; optionally also
@@ -2850,6 +2909,15 @@ extension Context {
             guard let context = _context else { return nil }
             let token: AnyObject? = context.useObservationRegistrar ? context._observerTokenUnderReferenceLock(index) : nil
             return (context, token)
+        }
+
+        /// The cached registrar key path of `context` (a context of this Reference) for a
+        /// synthetic observation path, built with `make` on first use. Takes `lock`, a leaf
+        /// lock: callers may hold the hierarchy lock or none.
+        func syntheticObserverToken(of context: Context<M>, _ slot: _SyntheticObserverSlot?, make: () -> AnyObject) -> AnyObject {
+            lock.lock()
+            defer { lock.unlock() }
+            return context._syntheticObserverTokenUnderReferenceLock(slot, make: make)
         }
 
         /// The registrar identity token of `context` (which must be a context of this
