@@ -530,50 +530,44 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             }
         }
 
-        let keepLastSeen = !isTesting
         reference.destruct(lastParent: lastParent, lastDependencies: capturedDependencies, isDependency: isDepContext)
 
-        guard keepLastSeen else {
-            // No last-seen needed: zero state to break retain cycles, but defer until after the
-            // callbacks array has run so that onCancel closures can still read model state.
-            // Hold AnyContext.lock during the state swap (lock order: AnyContext.lock → Reference.lock,
-            // same order used by destruct() above) to prevent a concurrent Context.subscript._read
-            // from racing on reference.state. Release old state after both locks drop so that
-            // deinits triggered by state release can re-enter the lock without exclusivity violations.
-            //
-            // Under a test scope the release waits for the scope's end instead (see
-            // `ModelAccess.deferLastSeenRelease`): until then the removed model reads its
-            // last state, as it does during production's TTL. The scope belongs to the
-            // tree's root, reached through the ancestor that survived this removal (or
-            // this context, when it is the root). Weak: a removed model nothing holds
-            // has no cycle to break. Dependency models release at once as before: a
-            // `static let testValue` is shared by every test, and the next one must not
-            // read this one's last state while setting up its dependencies.
-            let contextLock = self.lock
-            let generation = referenceGeneration
-            let release: @Sendable () -> Void = { [weak reference] in
-                guard let reference else { return }
-                contextLock.lock()
-                let stateToRelease = reference.clear(ifGeneration: generation)
-                contextLock.unlock()
-                _fixLifetime(stateToRelease)
-            }
-            let scopeAccess = isDepContext ? nil : (lastParent?.parent ?? self).rootParent.modelAccess
-            if scopeAccess?.deferLastSeenRelease(release) != true {
-                callbacks.append(release)
-            }
+        // The removed model reads its last state until this release resets it to the
+        // initial one, which breaks retain cycles through closures it stored. The release
+        // swaps the state holding this tree's lock (lock order: hierarchy lock → Reference
+        // lock, as in `destruct()` above, so a concurrent `Context.subscript._read` can't
+        // race on `reference.state`), and lets go of the old state after both locks drop,
+        // so deinits it triggers can re-enter them. Generation-guarded: a re-anchor before
+        // the release must not have its live state wiped (see `clear(ifGeneration:)`).
+        // It holds the Reference weakly (a removed model nothing holds has no cycle to
+        // break) and never this context.
+        let contextLock = self.lock
+        let generation = referenceGeneration
+        let release: @Sendable () -> Void = { [weak reference] in
+            guard let reference else { return }
+            contextLock.lock()
+            let stateToRelease = reference.clear(ifGeneration: generation)
+            contextLock.unlock()
+            _fixLifetime(stateToRelease)
+        }
+
+        guard isTesting else {
+            // Outside tests the last state stays readable for `lastSeenTimeToLive`.
+            LastSeenReleaseQueue.shared.schedule(release)
             return
         }
 
-        let generation = referenceGeneration
-        Task {
-            try? await Task.sleep(nanoseconds: 1_000_000*UInt64(lastSeenTimeToLive*1000))
-            // Same fix as the non-TTL path: hold AnyContext.lock while swapping state so that
-            // concurrent property reads (which also hold this lock) cannot race on reference.state.
-            // Generation-guarded: a re-anchor within the TTL window must not have its live
-            // state wiped by this stale task (see `clear(ifGeneration:)`).
-            let stateToRelease = lock { reference.clear(ifGeneration: generation) }
-            _fixLifetime(stateToRelease)
+        // Under a test scope the release waits for the scope's end instead (see
+        // `ModelAccess.deferLastSeenRelease`): until then the removed model reads its
+        // last state, as it does during production's time to live. The scope belongs to
+        // the tree's root, reached through the ancestor that survived this removal (or
+        // this context, when it is the root). Dependency models, and removals outside a
+        // test scope, release once the callbacks have run (so `onCancel` closures can still
+        // read model state): a `static let testValue` is shared by every test, and the next
+        // one must not read this one's last state while setting up its dependencies.
+        let scopeAccess = isDepContext ? nil : (lastParent?.parent ?? self).rootParent.modelAccess
+        if scopeAccess?.deferLastSeenRelease(release) != true {
+            callbacks.append(release)
         }
     }
 

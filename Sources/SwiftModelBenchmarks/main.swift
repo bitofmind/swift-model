@@ -81,6 +81,11 @@ if CommandLine.arguments.contains("--synthetic-reads") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--removal") {
+    benchBulkRemoval()
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--source-keys") {
     benchSourceLocationKeys()
     exit(0)
@@ -104,6 +109,7 @@ func runAll() {
     benchAnchorDependencies()
     benchSourceLocationKeys()
     benchUnobservedSyntheticReads()
+    benchBulkRemoval()
     print("")
 }
 
