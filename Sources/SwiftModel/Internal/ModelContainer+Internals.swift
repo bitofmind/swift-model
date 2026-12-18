@@ -12,12 +12,25 @@ extension ModelContainer {
     }
 
     var frozenCopy: Self {
+        frozenCopy(buildKey: FrozenBuildKey.next())
+    }
+
+    /// A frozen copy that `TestAccess` keeps as its record of the last state and updates
+    /// in place (`_writeToFrozenState`). It must never be handed out: every other frozen
+    /// copy is immutable once built.
+    var mirrorCopy: Self {
+        frozenCopy(buildKey: FrozenBuildKey.mirror)
+    }
+
+    private func frozenCopy(buildKey: UInt64) -> Self {
         // The visitor transforms a parent before its children, then writes each frozen child
         // back into the parent — which is by then a frozen copy, whose setters drop writes
-        // unless a snapshot is being applied. Without this flag every child kept its source
+        // other than its own build's. Without that exception every child kept its source
         // `Reference`, so a "deep" frozen copy shared all non-root nodes with its source.
         threadLocals.withValue(true, at: \.isApplyingSnapshot) {
-            transformModel(with: FrozenCopyTransformer())
+            threadLocals.withValue(buildKey, at: \.frozenBuildKey) {
+                transformModel(with: FrozenCopyTransformer())
+            }
         }
     }
 
@@ -164,6 +177,30 @@ func copy<T>(_ value: T, shouldFreeze: Bool) -> T {
 
 func frozenCopy<T>(_ value: T) -> T {
     copy(value, shouldFreeze: true)
+}
+
+/// `mirrorCopy` of the models in `value`, or `value` itself when it holds none.
+func mirrorCopy<T>(_ value: T) -> T {
+    if let models = value as? any ModelContainer {
+        return models.mirrorCopy as! T
+    }
+    return value
+}
+
+/// Identifies one frozen copy's build (see `Reference.acceptsSnapshotWrite`). Keys are
+/// never reused, so a write after the build ends matches no frozen copy.
+enum FrozenBuildKey {
+    /// The key of `TestAccess`'s mirror, the one frozen copy that stays writable.
+    static let mirror = UInt64.max
+
+    static func next() -> UInt64 {
+        counter.withValueInPlace { value in
+            value &+= 1
+            return value
+        }
+    }
+
+    private static let counter = LockedValue<UInt64>(0)
 }
 
 struct ContainerCursor<ID: Hashable, Root, Value>: Hashable, @unchecked Sendable {

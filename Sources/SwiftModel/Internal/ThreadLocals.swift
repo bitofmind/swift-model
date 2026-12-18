@@ -65,6 +65,11 @@ final class ThreadLocals: @unchecked Sendable {
     /// runtime lock is already held. This flag causes those re-entrant `willAccess*` calls
     /// to return early, since snapshot comparison has no need for observation side effects.
     var isApplyingSnapshot = false
+    /// The key of the frozen copy being built on this thread (`frozenCopy`, `mirrorCopy`),
+    /// or 0. A frozen copy's references accept writes only while their own build runs (the
+    /// build writes each frozen child into its frozen parent), and a test mirror's while
+    /// `TestAccess` applies a write. See `Reference.acceptsSnapshotWrite`.
+    var frozenBuildKey: UInt64 = 0
     /// The model whose `onCancel` closure is running (see `ModelAccess.isRemovedModelWork`).
     var cancellingOwner: TaskOwner? = nil
     /// Set while a SwiftUI binding from `@ObservedModel` writes back. SwiftUI can do that
