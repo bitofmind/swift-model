@@ -474,6 +474,10 @@ private extension ModelNode {
             guard let entry = context._memoizeCache[key] else {
                 return (nil, false, 0, false)
             }
+            // Stats: a read consumes the last background re-evaluation (it was not wasted).
+            if entry.unreadBackgroundNanos != nil {
+                context._memoizeCache[key]?.unreadBackgroundNanos = nil
+            }
 
             // The entry stays dirty until a recompute's result is stored, so a concurrent
             // reader recomputes too rather than getting the old value as if it were fresh.
@@ -499,8 +503,14 @@ private extension ModelNode {
                 // Memoize's own dependency tracking is unaffected: the AccessCollector's
                 // onModify subscriptions stay live across recomputes, and the scheduled
                 // `performUpdate` re-tracks (it is not flagged).
+                let statsStart = entry.statsLabel == nil ? 0 : MemoizeStats.now()
                 let fresh: T = threadLocals.withValue(true, at: \.isInsideMemoizeProduce) {
                     produceRegisteringDependencies()
+                }
+                // Stats: a coalesced memoize's background re-evaluation is still queued and
+                // will compute this again.
+                if let label = entry.statsLabel, entry.isCoalesced {
+                    MemoizeStats.record(.readRecompute(nanos: MemoizeStats.now() - statsStart), for: label)
                 }
 
                 if !entry.isCoalesced {
@@ -646,12 +656,19 @@ private extension ModelNode {
                 // It must live out here, not in `onUpdate`, which runs once per evaluation.
                 let hasInitialized = LockedValue(false)
 
+                // This memoize's label in `MemoizeStats`, or nil when they are off.
+                let statsLabel: String? = MemoizeStats.isEnabled || context.options.contains(.memoizeStats)
+                    ? "\(context.typeDescription).\(key.base)"
+                    : nil
+
                 /// Stores a produced value and notifies observers if it changed. `version` is the
                 /// entry's `dirtyVersion` captured before that value's `produce()` ran.
                 ///
                 /// Called by `update()` for the first evaluation and every background
                 /// re-evaluation, and (as `entry.onUpdate`) by a dirty read in uncoalesced mode.
-                @Sendable func commit(_ value: T, version: UInt64) {
+                /// `backgroundNanos` is the `produce()` time of a background re-evaluation, for
+                /// `MemoizeStats`; nil for any other evaluation, or when stats are off.
+                @Sendable func commit(_ value: T, version: UInt64, backgroundNanos: UInt64? = nil) {
                     var postLockCallbacks: [() -> Void] = []
 
                     context.lock {
@@ -666,6 +683,14 @@ private extension ModelNode {
                         }
                         hasInitialized.setValue(true)
 
+                        if let statsLabel {
+                            if entry == nil {
+                                MemoizeStats.record(.first, for: statsLabel)
+                            } else if let backgroundNanos {
+                                MemoizeStats.record(.background(nanos: backgroundNanos), for: statsLabel)
+                            }
+                        }
+
                         // Dedup against the last value observers were NOTIFIED about, not the
                         // cached `value`: a dirty read writes its fresh value back silently, and
                         // comparing against that would swallow the notification observers still
@@ -675,9 +700,12 @@ private extension ModelNode {
                             // Unchanged, but this evaluation still incorporates every dependency
                             // change up to `version`: mark those clean, or the entry would stay
                             // dirty and every read would run produce() again.
-                            if var entry, entry.cleanVersion < version {
-                                entry.value = value
-                                entry.cleanVersion = version
+                            if var entry {
+                                if entry.cleanVersion < version {
+                                    entry.value = value
+                                    entry.cleanVersion = version
+                                }
+                                entry.unreadBackgroundNanos = backgroundNanos
                                 context._memoizeCache[key] = entry
                             }
                             return
@@ -700,7 +728,9 @@ private extension ModelNode {
                             notifiedValue: value,
                             onUpdate: { anyValue, version in commit(anyValue as! T, version: version) },
                             isCoalesced: isCoalesced,
-                            typeID: ObjectIdentifier(T.self)
+                            typeID: ObjectIdentifier(T.self),
+                            statsLabel: statsLabel,
+                            unreadBackgroundNanos: backgroundNanos
                         )
 
                         // The first commit has no observers to tell.
@@ -744,7 +774,7 @@ private extension ModelNode {
                     isSame: nil,
                     useCoalescing: useCoalescing,
                     didModify: didModifyCallback
-                ) { @Sendable () -> (value: T, version: UInt64) in
+                ) { @Sendable () -> (value: T, version: UInt64, backgroundNanos: UInt64?) in
                     // The produced value travels with the entry's dirtyVersion captured
                     // BEFORE produce() runs, so onUpdate can advance cleanVersion to
                     // exactly the dependency-change signals this produce incorporates —
@@ -784,21 +814,23 @@ private extension ModelNode {
                     // result would be discarded anyway (the cache is gone), so serve the
                     // last produced value.
                     if isTornDown, let last = lastProduced.value {
-                        return (last, version)
+                        return (last, version, nil)
                     }
                     if !threadLocals.isInsideAsyncPerformUpdate, let entry = entry, !entry.isDirty {
-                        return (entry.value as! T, version)
+                        return (entry.value as! T, version, nil)
                     }
                     // An evaluation that sets up tracking must register what it reads, even when
                     // an outer memoize's dirty recompute is what first reached this memoize.
                     // Otherwise this memoize would have no dependencies and stay stale for good.
+                    let isBackground = statsLabel != nil && threadLocals.isInsideAsyncPerformUpdate
+                    let statsStart = isBackground ? MemoizeStats.now() : 0
                     let value = threadLocals.withValue(false, at: \.isInsideMemoizeProduce) {
                         produceRegisteringDependencies()
                     }
                     lastProduced.setValue(value)
-                    return (value, version)
+                    return (value, version, isBackground ? MemoizeStats.now() - statsStart : nil)
                 } onUpdate: { @Sendable produced in
-                    commit(produced.value, version: produced.version)
+                    commit(produced.value, version: produced.version, backgroundNanos: produced.backgroundNanos)
                 }
             }()
 

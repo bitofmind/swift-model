@@ -122,4 +122,8 @@ public struct ModelOption: OptionSet, Sendable {
     /// `OwnershipAudit`). The environment variable `SWIFT_MODEL_OWNERSHIP=audit`
     /// turns the same audit on for every tree, without recording.
     internal static let auditOwnership = ModelOption(rawValue: 1 << 4)
+
+    /// Count this tree's memoize evaluations (see `MemoizeStats`). The environment variable
+    /// `SWIFT_MODEL_MEMOIZE_STATS` turns the same counting on for every tree.
+    internal static let memoizeStats = ModelOption(rawValue: 1 << 6)
 }

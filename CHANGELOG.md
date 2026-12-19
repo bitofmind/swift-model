@@ -8,6 +8,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Added
 
+- **`SWIFT_MODEL_MEMOIZE_STATS=1` counts how often each memoize recomputes.** Per memoize (model type and key) it counts first evaluations, background re-evaluations, those whose result nothing read before the next change, and reads that computed the value before the queued re-evaluation did, each with its `produce()` time. At process exit it writes the table to standard error. It's a measurement for deciding whether memoize should wait for a read before re-evaluating. Off by default; then each read pays one extra check of a cached field.
 - **`@Model` reports two mistakes it can see in the declaration.**
   - **`@Dependency` or a SwiftUI/Combine property wrapper on a property** (`@State`, `@Published`, `@AppStorage`, …) is now one clear error. For `@Dependency` it suggests `@ModelDependency`. These never compiled, but the compiler's errors came from inside the macro expansion ("value of type '_State' has no member …").
   - **An `onActivate` that SwiftModel never calls** is now a warning. That covers one that is `async`, `throws`, `static`, takes parameters or returns a value, and a near miss such as `onActivated()`. These compiled silently and simply never ran.

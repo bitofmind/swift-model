@@ -641,8 +641,13 @@ class AnyContext: @unchecked Sendable {
         var isCoalesced: Bool  // A dependency change schedules a performUpdate, the only notifier; a dirty read writes back silently
         /// ObjectIdentifier of T — asserts same key is never reused with a different type.
         var typeID: ObjectIdentifier
+        /// The memoize's label in `MemoizeStats`; nil when they are off.
+        var statsLabel: String?
+        /// With stats on: the `produce()` time of a background re-evaluation that nothing has
+        /// read yet. The next dependency change counts it as unread.
+        var unreadBackgroundNanos: UInt64?
 
-        init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, isCoalesced: Bool = false, typeID: ObjectIdentifier = ObjectIdentifier(Never.self)) {
+        init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, isCoalesced: Bool = false, typeID: ObjectIdentifier = ObjectIdentifier(Never.self), statsLabel: String? = nil, unreadBackgroundNanos: UInt64? = nil) {
             self.value = value
             self.cancellable = cancellable
             self.dirtyVersion = dirtyVersion
@@ -651,6 +656,8 @@ class AnyContext: @unchecked Sendable {
             self.onUpdate = onUpdate
             self.isCoalesced = isCoalesced
             self.typeID = typeID
+            self.statsLabel = statsLabel
+            self.unreadBackgroundNanos = unreadBackgroundNanos
         }
     }
     
@@ -700,6 +707,10 @@ class AnyContext: @unchecked Sendable {
             if var entry = _memoizeCache[key] {
                 becameDirty = !entry.isDirty
                 entry.dirtyVersion &+= 1
+                if let nanos = entry.unreadBackgroundNanos, let label = entry.statsLabel {
+                    MemoizeStats.record(.unread(nanos: nanos), for: label)
+                    entry.unreadBackgroundNanos = nil
+                }
                 _memoizeCache[key] = entry
             } else if memoizeSetupsInProgress[key] != nil {
                 // The first evaluation is still running: the entry will start dirty.
@@ -1575,6 +1586,9 @@ class AnyContext: @unchecked Sendable {
 
         for entry in _memoizeCache.values {
             entry.cancellable?()
+            if let nanos = entry.unreadBackgroundNanos, let label = entry.statsLabel {
+                MemoizeStats.record(.unread(nanos: nanos), for: label)
+            }
         }
 
         // Move cache entries out of the dictionary before clearing. The entries'
