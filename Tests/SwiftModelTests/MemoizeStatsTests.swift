@@ -1,6 +1,8 @@
 #if canImport(Dispatch)
 import Dispatch
+import Foundation
 import Testing
+import ConcurrencyExtras
 @testable import SwiftModel
 
 /// `MemoizeStats`: the opt-in counters behind `SWIFT_MODEL_MEMOIZE_STATS`, here turned on per
@@ -70,6 +72,38 @@ struct MemoizeStatsTests {
         #expect(lines[1].hasPrefix("B.costly\t"))
         #expect(lines[2].hasPrefix("A.cheap\t"))
         #expect(lines[3] == "TOTAL\tfirst 2\tbackground 7 (45.0 ms)\tunread 5 (24.0 ms)\tread recomputes 0 (0.0 ms)")
+    }
+
+    @Test func theVariableNamesAReportFile() {
+        #expect(MemoizeStats.reportPath(for: "1") == nil)
+        #expect(MemoizeStats.reportPath(for: "true") == nil)
+        #expect(MemoizeStats.reportPath(for: "0") == nil)
+        #expect(MemoizeStats.reportPath(for: "/tmp/stats.txt") == "/tmp/stats.txt")
+        let relative = MemoizeStats.reportPath(for: "stats.txt")
+        #expect(relative?.hasPrefix("/") == true)
+        #expect(relative?.hasSuffix("/stats.txt") == true)
+    }
+
+    /// A killed process never runs its exit report, so with a file the report is rewritten
+    /// while the counts change.
+    @Test func theReportFileIsRewrittenWhileCountsChange() async throws {
+        let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("memoize-stats-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let stop = LockIsolated(false)
+        defer { stop.setValue(true) }
+        MemoizeStats.startFileWriter(path: path, intervalNanos: 10_000_000) { stop.value }
+
+        let model = withModelOptions(.memoizeStats) { StatsModel(key: "file").withAnchor() }
+        #expect(model.doubled == 2)
+        try await waitUntil(Self.fileContains(path, "StatsModel.file\tfirst 1\tbackground 0"))
+
+        model.value = 2
+        await idle()
+        try await waitUntil(Self.fileContains(path, "StatsModel.file\tfirst 1\tbackground 1"))
+    }
+
+    private static func fileContains(_ path: String, _ text: String) -> Bool {
+        (try? String(contentsOfFile: path, encoding: .utf8))?.contains(text) ?? false
     }
 
     /// The counts for one key, with the times zeroed (they vary).
