@@ -185,6 +185,7 @@ based on evidence and progress, not wall-clock time.
 | File | Read when |
 |---|---|
 | [Docs/Contributing/ReadPathPerformance.md](Docs/Contributing/ReadPathPerformance.md) | Touching accessors, `Context`, observation registration, `withUntrackedModelReads`, benchmarks |
+| [Docs/Contributing/Memoize.md](Docs/Contributing/Memoize.md) | Touching `memoize`, `update()`/`AccessCollector`, or `MemoizeCacheEntry`: every known hazard and the test that pins it |
 | [Docs/Contributing/TestInfrastructure.md](Docs/Contributing/TestInfrastructure.md) | Touching `Sources/SwiftModel/Testing/`, writing lifecycle tests, investigating a flaky or timing-out test |
 | [Docs/Contributing/CI.md](Docs/Contributing/CI.md) | A CI job fails, or changing the workflow, platform conditions or `scripts/ci-test` |
 | [Docs/Contributing/Releasing.md](Docs/Contributing/Releasing.md) | Cutting a release |
