@@ -16,12 +16,25 @@ struct MemoizeStatsTests {
 
         child.value = 2
         await idle()
-        child.value = 3                 // the re-evaluation for 2 was never read
-        await idle()
-        #expect(counts("unread") == .init(first: 1, background: 2, unread: 1))
+        child.value = 3                 // the re-evaluation for 2 was never read, and this one
+        await idle()                    // ran with no reader since 2 was announced: unobserved
+        #expect(counts("unread") == .init(first: 1, background: 2, unread: 1, unobserved: 1))
 
         parent.child = nil              // nor was the one for 3
-        #expect(counts("unread") == .init(first: 1, background: 2, unread: 2))
+        #expect(counts("unread") == .init(first: 1, background: 2, unread: 2, unobserved: 1))
+    }
+
+    /// A live observer that re-reads after each notification keeps every re-evaluation
+    /// observed. One whose value comes out unchanged notifies nobody, so nothing re-reads it:
+    /// unread, but not unobserved (a lazy memoize would still have to run it to know).
+    @Test func anUnchangedValueIsUnreadButNotUnobserved() async {
+        let model = withModelOptions(.memoizeStats) { StatsBucketModel(key: "bucket").withAnchor() }
+        #expect(model.bucket == 0)
+        for value in 2...5 {            // bucket stays 0
+            model.value = value
+            await idle()
+        }
+        #expect(counts("bucket", model: "StatsBucketModel") == .init(first: 1, background: 4, unread: 3))
     }
 
     @Test func aReadAfterEachReevaluationLeavesNoneUnread() async {
@@ -71,7 +84,7 @@ struct MemoizeStatsTests {
         #expect(lines.count == 4)
         #expect(lines[1].hasPrefix("B.costly\t"))
         #expect(lines[2].hasPrefix("A.cheap\t"))
-        #expect(lines[3] == "TOTAL\tfirst 2\tbackground 7 (45.0 ms)\tunread 5 (24.0 ms)\tread recomputes 0 (0.0 ms)")
+        #expect(lines[3] == "TOTAL\tfirst 2\tbackground 7 (45.0 ms)\tunread 5 (24.0 ms)\tread recomputes 0 (0.0 ms)\tunobserved 0 (0.0 ms)")
     }
 
     @Test func theVariableNamesAReportFile() {
@@ -107,11 +120,12 @@ struct MemoizeStatsTests {
     }
 
     /// The counts for one key, with the times zeroed (they vary).
-    private func counts(_ key: String) -> MemoizeStats.Counts {
-        var counts = MemoizeStats.snapshot()["StatsModel.\(key)"] ?? .init()
+    private func counts(_ key: String, model: String = "StatsModel") -> MemoizeStats.Counts {
+        var counts = MemoizeStats.snapshot()["\(model).\(key)"] ?? .init()
         counts.backgroundNanos = 0
         counts.unreadNanos = 0
         counts.readRecomputeNanos = 0
+        counts.unobservedNanos = 0
         return counts
     }
 
@@ -133,6 +147,15 @@ struct MemoizeStatsTests {
 
     var doubled: Int {
         node.memoize(for: key) { value * 2 }
+    }
+}
+
+@Model private struct StatsBucketModel {
+    let key: String
+    var value = 1
+
+    var bucket: Int {
+        node.memoize(for: key) { value / 10 }
     }
 }
 

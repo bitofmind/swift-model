@@ -474,9 +474,11 @@ private extension ModelNode {
             guard let entry = context._memoizeCache[key] else {
                 return (nil, false, 0, false)
             }
-            // Stats: a read consumes the last background re-evaluation (it was not wasted).
-            if entry.unreadBackgroundNanos != nil {
+            // Stats: a read consumes the last background re-evaluation (it was not wasted),
+            // and makes the reader a possible live observer.
+            if entry.statsLabel != nil, entry.unreadBackgroundNanos != nil || !entry.readSinceNotification {
                 context._memoizeCache[key]?.unreadBackgroundNanos = nil
+                context._memoizeCache[key]?.readSinceNotification = true
             }
 
             // The entry stays dirty until a recompute's result is stored, so a concurrent
@@ -688,6 +690,9 @@ private extension ModelNode {
                                 MemoizeStats.record(.first, for: statsLabel)
                             } else if let backgroundNanos {
                                 MemoizeStats.record(.background(nanos: backgroundNanos), for: statsLabel)
+                                if entry?.readSinceNotification == false {
+                                    MemoizeStats.record(.unobserved(nanos: backgroundNanos), for: statsLabel)
+                                }
                             }
                         }
 
@@ -732,6 +737,11 @@ private extension ModelNode {
                             statsLabel: statsLabel,
                             unreadBackgroundNanos: backgroundNanos
                         )
+                        // Observers are notified below (not on the first commit, which has
+                        // none); they stay live only if they read again.
+                        if entry != nil {
+                            context._memoizeCache[key]?.readSinceNotification = false
+                        }
 
                         // The first commit has no observers to tell.
                         if entry != nil {
