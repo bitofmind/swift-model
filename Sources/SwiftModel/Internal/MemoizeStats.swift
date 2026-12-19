@@ -16,9 +16,17 @@ import Dispatch
 // - read recomputes: reads that found the value dirty and computed it inline, before the
 //   queued background re-evaluation, which then computes it again.
 //
-// At process exit it writes a table to standard error, per memoize (model type and key)
-// sorted by the time spent on unread re-evaluations, then the totals. A value left
-// unread at exit is not counted as unread: nothing changed after it.
+// The report is a table, per memoize (model type and key) sorted by the time spent on
+// unread re-evaluations, then the totals. A value left unread at the end is not counted as
+// unread: nothing changed after it.
+//
+// - `SWIFT_MODEL_MEMOIZE_STATS=1` writes it to standard error at process exit.
+// - `SWIFT_MODEL_MEMOIZE_STATS=<path>` writes it to that file instead, rewritten once a
+//   second while the counts change and again at exit, so a process that is killed (an app
+//   ended by `simctl terminate` or `devicectl … terminate`) still leaves its counts, missing
+//   at most its last second. A relative path is resolved against the process's temporary
+//   directory (inside the app's container on iOS), and the full path is printed to standard
+//   error when counting starts.
 //
 // Off by default (in tests, `.memoizeStats` turns it on per tree). Off, a memoize records
 // nothing, and a read pays one check of a field of its cache entry.
@@ -28,6 +36,19 @@ enum MemoizeStats {
         guard let value = ProcessInfo.processInfo.environment["SWIFT_MODEL_MEMOIZE_STATS"] else { return false }
         return !value.isEmpty && value != "0"
     }()
+
+    /// The file the report goes to, or nil for standard error at exit.
+    static let filePath: String? = {
+        guard let value = ProcessInfo.processInfo.environment["SWIFT_MODEL_MEMOIZE_STATS"] else { return nil }
+        return reportPath(for: value)
+    }()
+
+    /// The report file a value of `SWIFT_MODEL_MEMOIZE_STATS` names, or nil when it names none.
+    static func reportPath(for value: String) -> String? {
+        guard !value.isEmpty, !["0", "1", "true", "yes"].contains(value.lowercased()) else { return nil }
+        if value.hasPrefix("/") { return value }
+        return (NSTemporaryDirectory() as NSString).appendingPathComponent(value)
+    }
 
     struct Counts: Equatable, Sendable {
         var first = 0
@@ -57,12 +78,20 @@ enum MemoizeStats {
     }
 
     private static let counts = LockedValue<[String: Counts]>([:])
-    private static let registerExitReport: Void = {
+    /// Bumped on every recorded event, so the file writer rewrites only after a change.
+    private static let generation = LockedValue<UInt64>(0)
+
+    private static let startReporting: Void = {
         atexit { MemoizeStats.writeReport() }
+        if let filePath {
+            FileHandle.standardError.write(Data("SwiftModel memoize stats: writing to \(filePath)\n".utf8))
+            startFileWriter(path: filePath, intervalNanos: 1_000_000_000) { false }
+        }
     }()
 
     static func record(_ event: Event, for label: String) {
-        _ = registerExitReport
+        _ = startReporting
+        generation.withValue { $0 &+= 1 }
         counts.withValue { counts in
             switch event {
             case .first:
@@ -119,8 +148,41 @@ enum MemoizeStats {
     }
 
     private static func writeReport() {
+        if let filePath {
+            writeReport(toFile: filePath)
+            return
+        }
         let counts = snapshot()
         guard !counts.isEmpty else { return }
         FileHandle.standardError.write(Data(report(counts).utf8))
+    }
+
+    /// Replaces the file with the current report, atomically, so a reader (or a kill
+    /// mid-write) never sees half a table.
+    static func writeReport(toFile path: String) {
+        let counts = snapshot()
+        guard !counts.isEmpty else { return }
+        try? Data(report(counts).utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+
+    /// Rewrites the report file every `intervalNanos` while the counts change, on a plain
+    /// thread (not the cooperative pool or a dispatch queue, which a busy app can starve),
+    /// until `shouldStop` returns true. Without threads (WASM) only the exit report is written.
+    static func startFileWriter(path: String, intervalNanos: UInt64, shouldStop: @escaping @Sendable () -> Bool) {
+#if canImport(Dispatch)
+        let thread = Thread {
+            var written: UInt64 = 0
+            while !shouldStop() {
+                Thread.sleep(forTimeInterval: Double(intervalNanos) / 1_000_000_000)
+                let current = generation.value
+                if current != written {
+                    written = current
+                    writeReport(toFile: path)
+                }
+            }
+        }
+        thread.name = "SwiftModel memoize stats"
+        thread.start()
+#endif
     }
 }

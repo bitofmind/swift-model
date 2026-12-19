@@ -90,7 +90,10 @@ evaluations, background re-evaluations, *unread* background re-evaluations (noth
 the result before the next dependency change or the model's removal), and *read
 recomputes* (a read that beat the queued re-evaluation, which then computes again), with
 the `produce()` time of each. At process exit the table goes to standard error, sorted by
-the time spent on unread re-evaluations. Unread re-evaluations are what a lazy memoize
+the time spent on unread re-evaluations. Set it to a file path instead and the table is
+rewritten there once a second too, for processes that are killed rather than exit (an app
+ended by `simctl terminate`); a relative path lands in the process's temporary directory,
+which on iOS is inside the app's container. Unread re-evaluations are what a lazy memoize
 would save. In tests, `.memoizeStats` turns it on for one tree (see `MemoizeStatsTests`).
 
 ## Known gaps
