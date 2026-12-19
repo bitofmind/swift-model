@@ -397,21 +397,16 @@ extension Observed {
 }
 
 private extension ModelNode {
-    /// Memoize implementation with two-layer observation tracking:
+    /// The memoize implementation. `Docs/Contributing/Memoize.md` describes how it works and
+    /// lists every hazard it has to avoid, with the test that pins each one.
     ///
-    /// **Internal Tracking (dependency tracking):**
-    /// - Uses `update()` function to track which properties the computation depends on (e.g., model.value)
-    /// - When dependencies change, `update()`'s onChange fires → calls onUpdate callback
-    /// - Tracks them with an `AccessCollector` (see `update()`)
-    ///
-    /// **External Tracking (memoize property tracking):**
-    /// - Observers can track the memoized property itself via \Model[memoizeKey: key]
-    /// - willAccess() call allows ViewAccess (SwiftUI) to register onModify callbacks
-    /// - ObservationRegistrar willSet/didSet notify @Observable observers (iOS 17+)
-    /// - This is what SwiftUI uses to detect when to re-render views
-    ///
-    /// The dirty tracking optimization provides immediate fresh values when cache is dirty,
-    /// while still ensuring all external observers are notified via the onUpdate callback.
+    /// - **Dependencies**: `update()` evaluates `produce()` under an `AccessCollector`. A
+    ///   dependency change marks the entry dirty (`didModify`) and schedules a coalesced
+    ///   background re-evaluation, the only place that re-registers dependencies and the
+    ///   only notifier (`commit`).
+    /// - **Readers**: each read registers with the reader (`willAccess` for SwiftModel's own
+    ///   observers, the registrar's synthetic memoize path for Apple's). A read of a dirty
+    ///   entry recomputes inline, untracked, and stores the result silently.
     func memoize<T: Sendable>(for key: some Hashable&Sendable, produce: @Sendable @escaping () -> T, isSame: (@Sendable (T, T) -> Bool)?, debug: DebugOptions? = nil) -> T {
         // Without a context memoize is what it caches: a computed property. A model that
         // was never anchored, or was removed, computes uncached and silently, as its other
@@ -488,7 +483,6 @@ private extension ModelNode {
         if isTornDown { return produce() }
 
         if let entry = cachedEntry {
-            // If dirty tracking enabled and cache WAS dirty, recompute and return fresh value
             if shouldRecompute {
                 // Compute fresh value (needed for immediate return).
                 //
@@ -510,12 +504,8 @@ private extension ModelNode {
                 }
 
                 if !entry.isCoalesced {
-                    // Uncoalesced (`.disableMemoizeCoalescing`, tests only): update cache and
-                    // notify via the stored onUpdate callback. It handles:
-                    // - isSame duplicate checking (against the last NOTIFIED value)
-                    // - Cache updating (advances cleanVersion to capturedVersion)
-                    // - modifyCallbacks (ViewAccess for pre-iOS 17)
-                    // - willSet/didSet (ObservationRegistrar for iOS 17+)
+                    // Uncoalesced (`.disableMemoizeCoalescing`, tests only): store and notify
+                    // through `commit`, the same path a background re-evaluation takes.
                     entry.onUpdate?(fresh, capturedVersion)
                 } else {
                     // Coalesced: write the fresh value back SILENTLY — store it and advance cleanVersion to
@@ -656,6 +646,99 @@ private extension ModelNode {
                 // It must live out here, not in `onUpdate`, which runs once per evaluation.
                 let hasInitialized = LockedValue(false)
 
+                /// Stores a produced value and notifies observers if it changed. `version` is the
+                /// entry's `dirtyVersion` captured before that value's `produce()` ran.
+                ///
+                /// Called by `update()` for the first evaluation and every background
+                /// re-evaluation, and (as `entry.onUpdate`) by a dirty read in uncoalesced mode.
+                @Sendable func commit(_ value: T, version: UInt64) {
+                    var postLockCallbacks: [() -> Void] = []
+
+                    context.lock {
+                        let entry = context._memoizeCache[key]
+
+                        // Once the entry was removed (by resetMemoization, or by a teardown that
+                        // cancelled this tracking), don't create one: nothing would keep it fresh.
+                        // A teardown can also land during the first evaluation, which runs
+                        // without the lock, before any entry exists.
+                        if (hasInitialized.value && entry == nil) || context.unprotectedIsDestructed {
+                            return
+                        }
+                        hasInitialized.setValue(true)
+
+                        // Dedup against the last value observers were NOTIFIED about, not the
+                        // cached `value`: a dirty read writes its fresh value back silently, and
+                        // comparing against that would swallow the notification observers still
+                        // need. A forced change (`touch()`) always notifies.
+                        if let isSame, let prevNotified = entry?.notifiedValue as? T,
+                           !threadLocals.forceObservation, isSame(value, prevNotified) {
+                            // Unchanged, but this evaluation still incorporates every dependency
+                            // change up to `version`: mark those clean, or the entry would stay
+                            // dirty and every read would run produce() again.
+                            if var entry, entry.cleanVersion < version {
+                                entry.value = value
+                                entry.cleanVersion = version
+                                context._memoizeCache[key] = entry
+                            }
+                            return
+                        }
+
+                        // Value commits are last-writer-wins: a produce's value reflects the state
+                        // read during its produce window, which can be fresher than its version
+                        // suggests (an untracked write in the re-tracking gap moves state without
+                        // bumping dirtyVersion). Versions only bound which dependency changes the
+                        // dirty state may clear: advancing cleanVersion to exactly `version` leaves
+                        // the entry dirty if a write landed during produce() (dirtyVersion is
+                        // carried over untouched). See `MemoizeHazardTests` and `MemoizeThrashTests`.
+                        context._memoizeCache[key] = AnyContext.MemoizeCacheEntry(
+                            value: value,
+                            cancellable: entry?.cancellable,
+                            // A new entry inherits the dependency changes counted while the
+                            // first evaluation ran without the lock, so it starts dirty.
+                            dirtyVersion: entry?.dirtyVersion ?? context.memoizeSetupsInProgress[key] ?? 0,
+                            cleanVersion: max(entry?.cleanVersion ?? 0, version),
+                            notifiedValue: value,
+                            onUpdate: { anyValue, version in commit(anyValue as! T, version: version) },
+                            isCoalesced: isCoalesced,
+                            typeID: ObjectIdentifier(T.self)
+                        )
+
+                        // The first commit has no observers to tell.
+                        if entry != nil {
+                            context.onPostTransaction(callbacks: &postLockCallbacks) { callbacks in
+                                if let modifyCallbacks = context.modifyCallbacks[path()] {
+                                    for callback in modifyCallbacks.values {
+                                        if let postCallback = callback(false, false) {
+                                            callbacks.append(postCallback)
+                                        }
+                                    }
+                                }
+
+                                if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
+                                    callbacks.append {
+                                        context.invokeDidModifySyntheticPath(context.memoizeObserverToken(key))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for callback in postLockCallbacks { callback() }
+
+#if DEBUG
+                    // Print the change, skipping the first value (nothing to compare it with).
+                    if let debugPrint, let debugPreviousValue {
+                        let previous = debugPreviousValue.withValue { previous -> T? in
+                            defer { previous = value }
+                            return previous
+                        }
+                        if let previous {
+                            debugPrint(value, previous)
+                        }
+                    }
+#endif
+                }
+
                 return update(
                     initial: true,
                     isSame: nil,
@@ -714,230 +797,8 @@ private extension ModelNode {
                     }
                     lastProduced.setValue(value)
                     return (value, version)
-                } onUpdate: { @Sendable (produced: (value: T, version: UInt64)) in
-                    let value = produced.value
-                    var postLockCallbacks: [() -> Void] = []
-
-                    // update() calls this for the first evaluation and for every background
-                    // re-evaluation after it. wrappedOnUpdate (stored as entry.onUpdate) is the
-                    // uncoalesced dirty read's commit.
-                    let typeErasedIsSame: (@Sendable (Any, Any) -> Bool)?
-                    if let typed = isSame {
-                        typeErasedIsSame = { @Sendable (l: Any, r: Any) in
-                            guard let l = l as? T, let r = r as? T else { return false }
-                            return typed(l, r)
-                        }
-                    } else {
-                        typeErasedIsSame = nil
-                    }
-                    let typeID = ObjectIdentifier(T.self)
-
-                    context.lock {
-                        let entry = context._memoizeCache[key]
-                        let prevValue = entry?.value as? T
-                        let prevCancellable = entry?.cancellable
-
-                        // Once the entry was removed (by resetMemoization, or by a teardown that
-                        // cancelled this tracking), don't create one: nothing would keep it fresh.
-                        // A teardown can also land during the first evaluation, which runs
-                        // without the lock, before any entry exists.
-                        if (hasInitialized.value && entry == nil) || context.unprotectedIsDestructed {
-                            return
-                        }
-                        hasInitialized.setValue(true)
-
-                        // Value commits are last-writer-wins: a produce's value reflects
-                        // the state read during its produce window, which can be FRESHER
-                        // than its captured version suggests (an untracked write in the
-                        // re-tracking gap moves state without bumping dirtyVersion), so
-                        // versions cannot order value freshness — they only bound which
-                        // dependency-change signals the dirty-state clearing may consume.
-                        // performUpdate-vs-performUpdate ordering is already enforced by
-                        // update()'s stale-index check; only the newest run reaches here.
-                        let commitValue: T = value
-                        let commitVersion: UInt64 = produced.version
-
-                        // Dedup against the last value observers were NOTIFIED about —
-                        // not the cached `value`. A dirty access on the async path
-                        // writes its fresh value back silently; comparing against
-                        // `value` would see "unchanged" and swallow the notification
-                        // observers still need.
-                        //
-                        // Bypass isSame when forceObservation is set (e.g. from node.touch()
-                        // propagating through memoize). Without this bypass, a touch on a dependency
-                        // would be silently swallowed even though memoize's update() already decided
-                        // to fire onUpdate due to forceNext.
-                        let prevNotified = entry?.notifiedValue as? T
-                        if let isSame, let prevNotified, !threadLocals.forceObservation, isSame(commitValue, prevNotified) {
-                            // Value is unchanged, but the recompute still incorporates every
-                            // dependency change up to commitVersion — mark those clean.
-                            // Without this, the entry stays dirty indefinitely when the
-                            // recomputed value equals the cached value, causing every
-                            // subsequent access and performUpdate to call produce() again.
-                            if var currentEntry = context._memoizeCache[key], currentEntry.cleanVersion < commitVersion {
-                                currentEntry.value = commitValue
-                                currentEntry.cleanVersion = commitVersion
-                                context._memoizeCache[key] = currentEntry
-                            }
-                            return
-                        }
-
-                        // Store wrapped onUpdate callback that can be called from dirty path
-                        let wrappedOnUpdate: @Sendable (Any, UInt64) -> Void = { @Sendable anyValue, producedVersion in
-                            guard let typedValue = anyValue as? T else { return }
-                            var postCallbacks: [() -> Void] = []
-
-                            context.lock {
-                                guard let currentEntry = context._memoizeCache[key] else {
-                                    // Entry was removed by resetMemoization; don't re-create
-                                    // a stale entry with no observation subscription.
-                                    return
-                                }
-                                let currentPrevValue = currentEntry.value as? T
-                                let currentCancellable = currentEntry.cancellable
-                                let currentOnUpdate = currentEntry.onUpdate
-
-                                // Value commits are last-writer-wins; versions only bound
-                                // the dirty-state clearing (see outer onUpdate).
-                                let commitValue: T = typedValue
-                                let commitVersion: UInt64 = producedVersion
-
-                                // Dedup against the last NOTIFIED value (see outer onUpdate).
-                                let prevNotified = currentEntry.notifiedValue as? T
-                                if let isSame, let prevNotified, isSame(commitValue, prevNotified) {
-                                    // Unchanged value still incorporates the dependency
-                                    // changes up to commitVersion — mark those clean so
-                                    // an equal-value recompute settles the dirty state.
-                                    if currentEntry.cleanVersion < commitVersion {
-                                        var freshEntry = currentEntry
-                                        freshEntry.value = commitValue
-                                        freshEntry.cleanVersion = commitVersion
-                                        context._memoizeCache[key] = freshEntry
-                                    }
-                                    return
-                                }
-
-                                // dirtyVersion is carried over untouched: a concurrent
-                                // mutation between produce() and this lock acquisition
-                                // bumped it past commitVersion and the entry correctly
-                                // stays dirty.
-                                context._memoizeCache[key] = AnyContext.MemoizeCacheEntry(
-                                    value: commitValue,
-                                    cancellable: currentCancellable,
-                                    dirtyVersion: currentEntry.dirtyVersion,
-                                    cleanVersion: max(currentEntry.cleanVersion, commitVersion),
-                                    notifiedValue: commitValue,
-                                    onUpdate: currentOnUpdate,
-                                    isCoalesced: isCoalesced,
-                                    isSame: typeErasedIsSame,
-                                    typeID: typeID
-                                )
-
-                                if currentPrevValue != nil {
-                                    context.onPostTransaction(callbacks: &postCallbacks) { callbacks in
-                                        if let modifyCallbacks = context.modifyCallbacks[path()] {
-                                            for callback in modifyCallbacks.values {
-                                                if let postCallback = callback(false, false) {
-                                                    callbacks.append(postCallback)
-                                                }
-                                            }
-                                        }
-
-                                        if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-                                            callbacks.append {
-                                                context.invokeDidModifySyntheticPath(context.memoizeObserverToken(key))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            for callback in postCallbacks { callback() }
-
-#if DEBUG
-                            if let debugPrint, let debugPreviousValue {
-                                let prevForDirtyDebug = debugPreviousValue.withValue { prev -> T? in
-                                    defer { prev = typedValue }
-                                    return prev
-                                }
-                                // Skip if no previous value (initial setup hasn't run yet).
-                                if let prevForDirtyDebug {
-                                    debugPrint(typedValue, prevForDirtyDebug)
-                                }
-                            }
-#endif
-                        }
-
-                        // Versioned dirty handling across the entry replacement:
-                        //
-                        // `performUpdate` runs on the BackgroundCallQueue drain task,
-                        // concurrent with ongoing mutations. By the time
-                        // `update.update(with:index:)` calls us, mutations that occurred
-                        // between when the access closure captured `produced.version`
-                        // (under the context lock, before `produce()`) and now may have
-                        // bumped `dirtyVersion` via `didModifyCallback`. The captured
-                        // `value` is potentially stale relative to those mutations.
-                        //
-                        // Advancing `cleanVersion` to exactly `commitVersion` resolves
-                        // what a bool flag couldn't: the signals this produce incorporates
-                        // are cleared (so the entry doesn't stay permanently dirty after a
-                        // value-changing write — produce-per-access thrash, see
-                        // `MemoizeThrashTests`), while a concurrent mutation's bump keeps
-                        // `dirtyVersion > cleanVersion` and the next read recomputes
-                        // (the stale-cache race observed in
-                        // `testMemoizeWithNestedModelMutations` under parallel load).
-                        context._memoizeCache[key] = AnyContext.MemoizeCacheEntry(
-                            value: commitValue,
-                            cancellable: prevCancellable ?? {},
-                            // A new entry inherits the dependency changes counted while the
-                            // first evaluation ran without the lock, so it starts dirty.
-                            dirtyVersion: entry?.dirtyVersion ?? context.memoizeSetupsInProgress[key] ?? 0,
-                            cleanVersion: max(entry?.cleanVersion ?? 0, commitVersion),
-                            notifiedValue: commitValue,
-                            onUpdate: wrappedOnUpdate,
-                            isCoalesced: isCoalesced,
-                            isSame: typeErasedIsSame,
-                            typeID: typeID
-                        )
-
-                        if prevValue != nil {
-                            context.onPostTransaction(callbacks: &postLockCallbacks) { postCallbacks in
-                                if let modifyCallbacks = context.modifyCallbacks[path()] {
-                                    for callback in modifyCallbacks.values {
-                                        if let postCallback = callback(false, false) {
-                                            postCallbacks.append(postCallback)
-                                        }
-                                    }
-                                }
-
-                                if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
-                                    postCallbacks.append {
-                                        context.invokeDidModifySyntheticPath(context.memoizeObserverToken(key))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    for plc in postLockCallbacks { plc() }
-
-#if DEBUG
-                    // Debug: print trigger and change info after each update.
-                    // `prevValue` here is the value before this update (may be nil on first call).
-                    if let debugPrint, let debugPreviousValue {
-                        let prevForDebug = debugPreviousValue.withValue { prev -> T? in
-                            defer { prev = value }
-                            return prev
-                        }
-                        // Skip the initial memoize setup call (prevForDebug == nil means
-                        // this is the first time we've seen a value — not a real update).
-                        // debugPreviousValue has now been set to `value` so the next call
-                        // will see the previous value correctly.
-                        if let prevForDebug {
-                            debugPrint(value, prevForDebug)
-                        }
-                    }
-#endif
+                } onUpdate: { @Sendable produced in
+                    commit(produced.value, version: produced.version)
                 }
             }()
 

@@ -18,8 +18,10 @@ against all of them rather than only the one in front of you.
   re-tracking (under `isInsideMemoizeProduce`), and writes the result back silently. A
   dependency change schedules a coalesced *background re-evaluation* (`performUpdate` on
   the `BackgroundCallQueue`). This is the only place that re-registers dependencies and
-  the only place that notifies observers. It dedups against `notifiedValue`, not `value`,
-  so a silent write-back can't swallow a notification.
+  the only place that notifies observers. It stores its result through `commit`, which
+  dedups against `notifiedValue`, not `value`, so a silent write-back can't swallow a
+  notification. (With the test-only `.disableMemoizeCoalescing`, re-evaluations run
+  synchronously and a dirty read also stores through `commit`, notifying.)
 - **First evaluation** runs without the tree lock. `memoizeSetupsInProgress` counts writes
   that land before the entry exists, so the entry starts dirty.
 - **Memoize reads memoize.** `memoizeDependents` records which memoizes read which, and
@@ -61,7 +63,7 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 21 | AB-BA deadlock: tree lock then test write lock on first access | `MemoizeLockOrderDeadlockTests.memoizeFirstAccessConcurrentWithWritesStaysSettled` | stress |
 | 22 | Under a probe access, a nested memoize inverts the write-lock order | `MemoizeProbeLockInversionTests.memoizeUnderProbeAccessDoesNotInvertWriteLockOrder` | stress |
 | 23 | A nested memoize's first access crashes | `MemoizeTests.testDeeplyNestedMemoizeFirstAccess` | deterministic |
-| 24 | `touch()` on a dependency is swallowed by the equal-value check | `TouchTests.testTouchPropagatesThroughMemoize` | deterministic (coalesced only) |
+| 24 | `touch()` on a dependency is swallowed by the equal-value check | `TouchTests.testTouchPropagatesThroughMemoize`, `touchPropagatesThroughMemoizeReadInTheTransaction` | deterministic |
 | 25 | A model built inside `produce()` carries the collector out, so its writes bypass the tester | `MemoizedAncestorWriteTests.writeThroughMemoizedAncestorReachesTester` | deterministic |
 | 26 | A first read inside `withUntrackedModelReads` tracks nothing | `MemoizeThrashTests.firstAccessInsideUntrackedScopeStillTracksDependencies`, `UntrackedReadsTests.memoizeSetUpInsideUntrackedScopeStillTracks` | deterministic |
 | 27 | Reads inside (nested) transactions are stale | `MemoizeEdgeCaseTests.testNestedTransactions`, `MemoizeTests.testMemoizeRecomputationDuringTransactionDefer` | deterministic |
@@ -86,8 +88,6 @@ purpose:
 - Hazards 7, 8, 15, 17, 21 and 22 are pinned only by stress tests. The gated pattern in
   `MemoizeHazardTests` (own queue, a blocked queue, a held `produce()`) could make 7, 8
   and 15 deterministic.
-- `touch()` with `.disableMemoizeCoalescing`: the uncoalesced dirty read dedups without
-  checking `forceObservation`, and notifies from inside the read. The mode is test-only.
 - `memoizeDependents` edges are removed only when the inner memoize's context is torn
   down. A reader on another model that goes away leaves its edge behind (a closure and
   an extra dirty mark per change).

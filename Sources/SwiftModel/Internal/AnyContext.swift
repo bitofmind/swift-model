@@ -639,12 +639,10 @@ class AnyContext: @unchecked Sendable {
         /// `produce()` ran (see `cleanVersion`).
         var onUpdate: (@Sendable (Any, UInt64) -> Void)?
         var isCoalesced: Bool  // A dependency change schedules a performUpdate, the only notifier; a dirty read writes back silently
-        /// Type-erased identity comparison built once on first access via buildObservationIsSame.
-        var isSame: (@Sendable (Any, Any) -> Bool)?
         /// ObjectIdentifier of T — asserts same key is never reused with a different type.
         var typeID: ObjectIdentifier
 
-        init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, isCoalesced: Bool = false, isSame: (@Sendable (Any, Any) -> Bool)? = nil, typeID: ObjectIdentifier = ObjectIdentifier(Never.self)) {
+        init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, isCoalesced: Bool = false, typeID: ObjectIdentifier = ObjectIdentifier(Never.self)) {
             self.value = value
             self.cancellable = cancellable
             self.dirtyVersion = dirtyVersion
@@ -652,7 +650,6 @@ class AnyContext: @unchecked Sendable {
             self.notifiedValue = notifiedValue ?? value
             self.onUpdate = onUpdate
             self.isCoalesced = isCoalesced
-            self.isSame = isSame
             self.typeID = typeID
         }
     }

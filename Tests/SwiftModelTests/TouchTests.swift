@@ -141,4 +141,24 @@ struct TouchTests {
             model.c == 3
         }
     }
+
+    /// The same, with a read of the dirty memoize inside the touching transaction, coalesced
+    /// or not. Uncoalesced, that read stores and notifies itself (an equal value, so it
+    /// doesn't), and the forced re-evaluation after the transaction must still notify.
+    @Test(arguments: [false, true])
+    func touchPropagatesThroughMemoizeReadInTheTransaction(coalesced: Bool) async {
+        let options: ModelOption = coalesced ? [.disableObservationRegistrar] : [.disableObservationRegistrar, .disableMemoizeCoalescing]
+        let model = withModelOptions(options) { MemoTouchModel().withAnchor() }
+        await expect(model.c == 3)
+
+        model.node.transaction {
+            model.node.touch(\.a)
+            _ = model.c
+        }
+
+        await expect {
+            model.notifications == [3]
+            model.c == 3
+        }
+    }
 }
