@@ -1,0 +1,106 @@
+# Memoize: how it works and what can go wrong
+
+Read this before changing `memoize` (`Sources/SwiftModel/Model+Changes.swift`), the
+`update()` tracker and `AccessCollector` (`Sources/SwiftModel/Internal/ObservationTracking.swift`),
+or `MemoizeCacheEntry` / `markMemoizeDirty` (`Sources/SwiftModel/Internal/AnyContext.swift`).
+
+Memoize grew through many staleness fixes, and each fix closed one interleaving. The table
+below lists every hazard we know of and the test that pins it, so a change can be checked
+against all of them rather than only the one in front of you.
+
+## The moving parts
+
+- **Cache entry** (`MemoizeCacheEntry`): `value`, `notifiedValue`, and two counters.
+  `dirtyVersion` counts dependency changes; `cleanVersion` is the `dirtyVersion` the stored
+  value incorporates. An evaluation captures `dirtyVersion` *before* `produce()` and
+  advances `cleanVersion` to that, so a write during `produce()` keeps the entry dirty.
+- **Two ways to compute.** A *read* of a dirty entry recomputes inline, without
+  re-tracking (under `isInsideMemoizeProduce`), and writes the result back silently. A
+  dependency change schedules a coalesced *background re-evaluation* (`performUpdate` on
+  the `BackgroundCallQueue`). This is the only place that re-registers dependencies and
+  the only place that notifies observers. It dedups against `notifiedValue`, not `value`,
+  so a silent write-back can't swallow a notification.
+- **First evaluation** runs without the tree lock. `memoizeSetupsInProgress` counts writes
+  that land before the entry exists, so the entry starts dirty.
+- **Memoize reads memoize.** `memoizeDependents` records which memoizes read which, and
+  `markMemoizeDirty` marks readers dirty on an inner memoize's clean-to-dirty transition.
+- **Thread-locals**: `enclosingMemoize` (records the reader edge),
+  `isInsideMemoizeProduce` (shields an inline recompute's reads from the outer observer),
+  `isInsideAsyncPerformUpdate` (forces a background re-evaluation to run `produce()`),
+  `skipsObservationRegistrar` (keeps tracked evaluations off Apple's registrar), and
+  `forceObservation` (`touch()`).
+- **Lock order**: the test write lock is taken before the tree lock on first access.
+
+## Hazards and the tests that pin them
+
+*Deterministic* means the test fails on every run without the fix. *Stress* means it
+fails only when a race goes the wrong way, so a pass is weak evidence.
+
+| # | Hazard | Test | Strength |
+|---|---|---|---|
+| 1 | One value-changing write leaves the entry dirty for good, so every read runs `produce()` | `MemoizeThrashTests.produceCountSettlesAfterDependencyWrite` | deterministic |
+| 2 | While the background re-evaluation is starved, every read recomputes | `MemoizeThrashTests.starvedRevalidationDoesNotProducePerAccess` | deterministic |
+| 3 | A write during a background `produce()` is marked clean with the older value | `MemoizeHazardTests.writeDuringABackgroundReevaluationKeepsTheEntryDirty` | deterministic |
+| 4 | A reader marks the entry clean before its recompute is stored, so a second reader gets the old value | `MemoizeChainFreshnessTests.readDuringAnotherReadersRecomputeIsFresh` | deterministic |
+| 5 | A dirty read cleans the entry, the background re-evaluation then serves the cache, reads nothing and drops every subscription | `MemoizeHazardTests.reevaluationAfterADirtyReadStillTracks` | deterministic |
+| 6 | An equal-value recompute leaves the entry dirty or loses tracking | `MemoizeDirtyObservationTests.testMemoizeTrackingNotLostAfterIsSameTrue` (+ variants) | deterministic |
+| 7 | A memoize reading a memoize is stale between a write and the inner background update | `MemoizeChainFreshnessTests.firstWriteWithoutRegistrar`, `rapidWrites`, `threeLevels` | stress (10 iterations) |
+| 8 | An inner memoize first read during an outer inline recompute tracks nothing, for good | `MemoizeChainFreshnessTests.dependencyPickedUpLater` | stress |
+| 9 | A cycle of stale reader edges recurses forever | `MemoizeChainFreshnessTests.cycleOfStaleEdgesEnds` | deterministic |
+| 10 | The first `produce()` holds the tree lock | `MemoizeFirstEvaluationLockTests.treeLockIsFreeDuringFirstProduce` | deterministic |
+| 11 | A write during the first `produce()` is lost | `MemoizeFirstEvaluationLockTests.dependencyChangeDuringFirstProduceIsNotLost` | deterministic (same thread) |
+| 12 | An inline recompute's reads leak to the outer observer | `MemoizeIsolationTests.produceReadsAreShieldedFromOuterAccess` | deterministic |
+| 13 | A cold first read leaks the memoize's inputs to the reader's tracking | `MemoizeIsolationTests.coldReadDoesNotLeakInputsToOuterTracking`, `coldNestedMemoizeDoesNotLeakIntoOuterMemoize` | deterministic |
+| 14 | The same, through the second `produce()` a `debug:` memoize runs on first read | `MemoizeHazardTests.debugColdReadDoesNotLeakInputsToOuterTracking` | deterministic |
+| 15 | A re-evaluation racing a teardown runs `produce()` on a model with no ancestors | `MemoizeDuringTeardownTests.reevaluationRacingTeardownDoesNotRunTheProducer` | stress (60 iterations) |
+| 16 | A model removed during its first evaluation keeps an entry and live tracking on the dead context | `MemoizeHazardTests.removalDuringTheFirstEvaluationLeavesNoEntry` | deterministic |
+| 17 | A queued re-evaluation fires after the model is removed | `ConcurrencyTests.memoizeCallbackDoesNotFireAfterModelRemoved` | stress |
+| 18 | `resetMemoization` during a background re-evaluation leaves a clean entry with no tracking, stale for good | `MemoizeHazardTests.resetDuringABackgroundReevaluationLeavesNoStaleEntry` | deterministic |
+| 19 | `resetMemoization` then a read returns the old value | `MemoizeTests.testResetMemoizationThenImmediateReaccess` | deterministic |
+| 20 | Memoize on a removed or never-anchored model reports or caches | `RemovedModelReadTests.neverAnchoredModelComputesMemoizeSilently`, `removedChildReadsItsLiveAncestorsWithoutReporting` | deterministic |
+| 21 | AB-BA deadlock: tree lock then test write lock on first access | `MemoizeLockOrderDeadlockTests.memoizeFirstAccessConcurrentWithWritesStaysSettled` | stress |
+| 22 | Under a probe access, a nested memoize inverts the write-lock order | `MemoizeProbeLockInversionTests.memoizeUnderProbeAccessDoesNotInvertWriteLockOrder` | stress |
+| 23 | A nested memoize's first access crashes | `MemoizeTests.testDeeplyNestedMemoizeFirstAccess` | deterministic |
+| 24 | `touch()` on a dependency is swallowed by the equal-value check | `TouchTests.testTouchPropagatesThroughMemoize` | deterministic (coalesced only) |
+| 25 | A model built inside `produce()` carries the collector out, so its writes bypass the tester | `MemoizedAncestorWriteTests.writeThroughMemoizedAncestorReachesTester` | deterministic |
+| 26 | A first read inside `withUntrackedModelReads` tracks nothing | `MemoizeThrashTests.firstAccessInsideUntrackedScopeStillTracksDependencies`, `UntrackedReadsTests.memoizeSetUpInsideUntrackedScopeStillTracks` | deterministic |
+| 27 | Reads inside (nested) transactions are stale | `MemoizeEdgeCaseTests.testNestedTransactions`, `MemoizeTests.testMemoizeRecomputationDuringTransactionDefer` | deterministic |
+| 28 | An equal value notifies observers | `MemoizeTests.testEquatableMemoizeSuppressesObserverNotifications`, `MemoizeEdgeCaseTests.testIsSameWithDirtyPath` | deterministic |
+| 29 | `debug:` prints the wrong trigger or previous value | `MemoizedAttributeTests.debugOptionsArePassedThrough`, snapshot `DebugTests` | deterministic |
+
+## Today's recompute counts
+
+`MemoizeHazardTests` also pins how often `produce()` runs, which is behaviour rather than a
+bug. A change to *when* memoize recomputes (for example, a lazy memoize that waits for a
+read when nothing has read it since its last notification) should change these tests on
+purpose:
+
+- `reevaluatesAfterEveryWriteWithoutAReader`: one background re-evaluation per write, read
+  or not.
+- `writesWhileTheReevaluationIsQueuedCoalesce`: writes made while one is queued share it.
+- `aReadBeforeTheReevaluationComputesTwice`: a read that beats the queued re-evaluation
+  computes, and the re-evaluation computes again.
+
+## Known gaps
+
+- Hazards 7, 8, 15, 17, 21 and 22 are pinned only by stress tests. The gated pattern in
+  `MemoizeHazardTests` (own queue, a blocked queue, a held `produce()`) could make 7, 8
+  and 15 deterministic.
+- `touch()` with `.disableMemoizeCoalescing`: the uncoalesced dirty read dedups without
+  checking `forceObservation`, and notifies from inside the read. The mode is test-only.
+- `memoizeDependents` edges are removed only when the inner memoize's context is torn
+  down. A reader on another model that goes away leaves its edge behind (a closure and
+  an extra dirty mark per change).
+
+## Writing a memoize test
+
+Stage the race; don't loop over it. Give the suite `.backgroundCallIsolation` so the test
+owns its background queue, and do the memoize's first read on the test task so the
+memoize uses that queue. Then:
+
+- block the queue with `backgroundCall { semaphore.wait(...) }` to hold re-evaluations back;
+- hold one `produce()` with a gate (see `Gate` in `MemoizeHazardTests`, `ProduceGate` in
+  `MemoizeChainFreshnessTests`) to stage a write or a reset during an evaluation;
+- wait with `backgroundCall.waitUntilIdle(deadline:)` and `waitUntil`, never a sleep.
+
+Check a new test by reverting the fix it guards: it must fail on every run.

@@ -650,6 +650,12 @@ private extension ModelNode {
                 // this model has been torn down (see the destructed check below).
                 let lastProduced = LockedValue<T?>(nil)
 
+                // Set by the first commit. After it, a missing entry means `resetMemoization` or
+                // a teardown removed it (and cancelled this tracking), so a re-evaluation that was
+                // already running must not store a new entry: nothing would keep that one fresh.
+                // It must live out here, not in `onUpdate`, which runs once per evaluation.
+                let hasInitialized = LockedValue(false)
+
                 return update(
                     initial: true,
                     isSame: nil,
@@ -712,9 +718,9 @@ private extension ModelNode {
                     let value = produced.value
                     var postLockCallbacks: [() -> Void] = []
 
-                    // Build type-erased isSame once for cache entry storage.
-                    // onUpdate is the initial callback called exactly once by update(); wrappedOnUpdate
-                    // (stored as entry.onUpdate) handles all subsequent dirty-path updates.
+                    // update() calls this for the first evaluation and for every background
+                    // re-evaluation after it. wrappedOnUpdate (stored as entry.onUpdate) is the
+                    // uncoalesced dirty read's commit.
                     let typeErasedIsSame: (@Sendable (Any, Any) -> Bool)?
                     if let typed = isSame {
                         typeErasedIsSame = { @Sendable (l: Any, r: Any) in
@@ -725,16 +731,17 @@ private extension ModelNode {
                         typeErasedIsSame = nil
                     }
                     let typeID = ObjectIdentifier(T.self)
-                    let hasInitialized = LockedValue(false)
 
                     context.lock {
                         let entry = context._memoizeCache[key]
                         let prevValue = entry?.value as? T
                         let prevCancellable = entry?.cancellable
 
-                        // After initial setup, if the entry was removed (by resetMemoization),
-                        // don't recreate a stale entry with no active subscription.
-                        if hasInitialized.value, entry == nil {
+                        // Once the entry was removed (by resetMemoization, or by a teardown that
+                        // cancelled this tracking), don't create one: nothing would keep it fresh.
+                        // A teardown can also land during the first evaluation, which runs
+                        // without the lock, before any entry exists.
+                        if (hasInitialized.value && entry == nil) || context.unprotectedIsDestructed {
                             return
                         }
                         hasInitialized.setValue(true)
@@ -943,20 +950,27 @@ private extension ModelNode {
             // We run produce() through the DebugAccessCollector separately (after update() has
             // already run produce() via the AccessCollector) so that both collectors register
             // onModify callbacks for the same set of dependencies.
+            // Like the tracked evaluation, this one must not reach the registrar: a reader's
+            // own `withObservationTracking` would take the memoize's inputs as its own.
             if let collector = debugCollectorBox?.value {
-                _ = usingActiveAccess(collector) { produce() }
+                _ = usingActiveAccess(collector) {
+                    threadLocals.withValue(true, at: \.skipsObservationRegistrar) { produce() }
+                }
             }
 #endif
 
-            // Get the cached value that should have been set by onUpdate
-            // In rare cases (e.g., if produce() calls resetMemoization), the entry might not exist
-            let value: T? = context.lock {
-                guard var entry = context._memoizeCache[key] else { return nil }
+            // Hand the entry its cancellable. There may be no entry: produce() called
+            // resetMemoization, or the model was torn down during this first evaluation. Then
+            // nothing else will cancel this tracking, so cancel it here, and compute uncached.
+            let (hasEntry, value): (Bool, T?) = context.lock {
+                guard var entry = context._memoizeCache[key] else { return (false, nil) }
                 entry.cancellable = cancellable
                 context._memoizeCache[key] = entry
-                return entry.value as? T
+                return (true, entry.value as? T)
             }
-            // Fallback: compute without tracking if cache wasn't set
+            if !hasEntry {
+                cancellable()
+            }
             return value ?? produce()
         }
     }
