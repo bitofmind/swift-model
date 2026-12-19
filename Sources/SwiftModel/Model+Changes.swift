@@ -396,6 +396,14 @@ extension Observed {
     }
 }
 
+#if DEBUG
+/// Test-only: called by a background memoize re-evaluation, with its model's context, just
+/// before it takes the tree lock to check whether the model was torn down. A test holds the
+/// re-evaluation here to stage a teardown that lands after the re-evaluation passed its
+/// cancellation check (`MemoizeHazardTests`, hazard 15 in `Docs/Contributing/Memoize.md`).
+let _memoizeReevaluationWillCheckTeardown = LockedValue<(@Sendable (AnyContext) -> Void)?>(nil)
+#endif
+
 private extension ModelNode {
     /// The memoize implementation. `Docs/Contributing/Memoize.md` describes how it works and
     /// lists every hazard it has to avoid, with the test that pins each one.
@@ -419,13 +427,24 @@ private extension ModelNode {
         @Sendable func path() -> KeyPath<M._ModelState, AnyHashableSendable>&Sendable { \M._ModelState[memoizeKey: key] }
 
         if let enclosing = threadLocals.enclosingMemoize {
-            context.lock { context.memoizeDependents[key, default: [:]][enclosing.id] = enclosing.markDirty }
+            let isNew = context.lock {
+                let isNew = context.memoizeDependents[key]?[enclosing.id] == nil
+                context.memoizeDependents[key, default: [:]][enclosing.id] = enclosing.markDirty
+                return isNew
+            }
+            // A reader on another context records the edge, so its teardown removes it. (Our
+            // own teardown clears our edges.) If the reader is already torn down, remove it now.
+            if isNew, let reader = enclosing.context, reader !== context,
+               !reader.recordMemoizeRead(of: key, on: context, by: enclosing.id) {
+                context.removeMemoizeDependent(key, enclosing.id)
+            }
         }
         /// `produce()` with this memoize registered as the reader of any memoize it reads.
         @Sendable func produceRegisteringDependencies() -> T {
             let dependent = AnyContext.MemoizeDependent(
                 id: .init(context: ObjectIdentifier(context), key: key),
-                markDirty: { [weak context] in context?.markMemoizeDirty(key) }
+                markDirty: { [weak context] in context?.markMemoizeDirty(key) },
+                context: context
             )
             return threadLocals.withValue(dependent, at: \.enclosingMemoize) { produce() }
         }
@@ -809,6 +828,11 @@ private extension ModelNode {
                     // performUpdate's access() call. This avoids spurious extra computes from
                     // other access() call sites (initial registration,
                     // dirty-path sync reads).
+#if DEBUG
+                    if threadLocals.isInsideAsyncPerformUpdate, let hook = _memoizeReevaluationWillCheckTeardown.value {
+                        hook(context)
+                    }
+#endif
                     let (entry, version, isTornDown): (AnyContext.MemoizeCacheEntry?, UInt64, Bool) = context.lock {
                         let entry = context._memoizeCache[key]
                         return (entry, entry?.dirtyVersion ?? 0, context.unprotectedIsDestructed)

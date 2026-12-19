@@ -29,6 +29,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
   - **`resetMemoization` during a background re-evaluation** could leave the memoize stale for good. A re-evaluation already running when the reset landed stored its result as a new cache entry with no tracking behind it, so no later change to its inputs reached it. A guard meant to prevent this had never worked.
   - **A model removed during its memoize's first evaluation** kept a cache entry, and the tracking behind it, on the removed model.
   - **The first read of a memoize with `debug:` set** in a SwiftUI body or `withObservationTracking` made the reader depend on the memoize's inputs, not just its value. A change to an input that left the value the same still re-rendered the view, once. Debug builds only.
+- **A memoize that reads a memoize on another model no longer leaves a link behind when its model is removed.** The memoize it read kept the link (a closure, and an extra dirty mark on every change) until that memoize's own model went away. Rows whose memoizes read a parent's memoize added one more link with every row that was added and removed. The link is now removed with the reader's model.
 
 ### Documentation
 

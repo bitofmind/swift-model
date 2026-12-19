@@ -695,6 +695,8 @@ class AnyContext: @unchecked Sendable {
         }
         var id: ID
         var markDirty: @Sendable () -> Void
+        /// The reader's context, which records the edge so its teardown can remove it.
+        weak var context: AnyContext?
     }
 
     /// Per memoize key, the memoizes that read it. An outer memoize otherwise only learns of
@@ -702,6 +704,46 @@ class AnyContext: @unchecked Sendable {
     /// between returned the outer's old value. An edge can outlive the dependency (a later
     /// `produce()` may no longer read it); that costs one extra recompute. Guarded by `lock`.
     var memoizeDependents: [AnyHashableSendable: [MemoizeDependent.ID: @Sendable () -> Void]] = [:]
+
+    /// An edge one of this context's memoizes added to another context's `memoizeDependents`.
+    struct MemoizeReadEdge {
+        struct ID: Hashable {
+            var inner: ObjectIdentifier
+            var innerKey: AnyHashableSendable
+            var reader: MemoizeDependent.ID
+        }
+        weak var inner: AnyContext?
+        var innerKey: AnyHashableSendable
+        var reader: MemoizeDependent.ID
+    }
+
+    /// The edges this context's memoizes added to memoizes on other contexts. Those edges
+    /// live in the other context, which would keep them (a closure, and a dirty mark per
+    /// change) after this context is gone, so this context's teardown removes them.
+    /// Guarded by `lock`.
+    var memoizeReadEdges: [MemoizeReadEdge.ID: MemoizeReadEdge] = [:]
+
+    /// Records that a memoize on this context read the memoize `innerKey` on `inner`. Returns
+    /// false once this context is torn down: the caller then removes the edge it just added,
+    /// since the teardown that would have removed it has already run.
+    func recordMemoizeRead(of innerKey: AnyHashableSendable, on inner: AnyContext, by reader: MemoizeDependent.ID) -> Bool {
+        lock {
+            guard !unprotectedIsDestructed else { return false }
+            let id = MemoizeReadEdge.ID(inner: ObjectIdentifier(inner), innerKey: innerKey, reader: reader)
+            memoizeReadEdges[id] = MemoizeReadEdge(inner: inner, innerKey: innerKey, reader: reader)
+            return true
+        }
+    }
+
+    /// Removes the edge `reader` added to the memoize `key`.
+    func removeMemoizeDependent(_ key: AnyHashableSendable, _ reader: MemoizeDependent.ID) {
+        lock {
+            memoizeDependents[key]?[reader] = nil
+            if memoizeDependents[key]?.isEmpty == true {
+                memoizeDependents[key] = nil
+            }
+        }
+    }
 
     /// Marks the memoize `key` dirty, and on its clean-to-dirty transition every memoize that
     /// read it. An already dirty memoize has already marked its dependents, which also ends
@@ -1612,6 +1654,10 @@ class AnyContext: @unchecked Sendable {
         let memoizeEntries = Array(_memoizeCache.values)
         _memoizeCache.removeAll()
         memoizeDependents.removeAll()
+        // Edges our memoizes added to memoizes on other contexts: removed below, outside the
+        // lock, since each takes the other context's lock.
+        let readEdges = Array(memoizeReadEdges.values)
+        memoizeReadEdges.removeAll()
 
         for entry in contextStorage.values {
             entry.cleanup?()
@@ -1641,6 +1687,10 @@ class AnyContext: @unchecked Sendable {
             // performUpdate closures; releasing them here (single-threaded,
             // after cancellation) avoids the ARC race.
             withExtendedLifetime(memoizeEntries) {}
+
+            for edge in readEdges {
+                edge.inner?.removeMemoizeDependent(edge.innerKey, edge.reader)
+            }
         }
 
         for child in children {

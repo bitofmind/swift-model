@@ -26,6 +26,8 @@ against all of them rather than only the one in front of you.
   that land before the entry exists, so the entry starts dirty.
 - **Memoize reads memoize.** `memoizeDependents` records which memoizes read which, and
   `markMemoizeDirty` marks readers dirty on an inner memoize's clean-to-dirty transition.
+  A reader on another context also records the edge in its own `memoizeReadEdges`, and its
+  teardown removes the edge from the inner context.
 - **Thread-locals**: `enclosingMemoize` (records the reader edge),
   `isInsideMemoizeProduce` (shields an inline recompute's reads from the outer observer),
   `isInsideAsyncPerformUpdate` (forces a background re-evaluation to run `produce()`),
@@ -46,15 +48,15 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 4 | A reader marks the entry clean before its recompute is stored, so a second reader gets the old value | `MemoizeChainFreshnessTests.readDuringAnotherReadersRecomputeIsFresh` | deterministic |
 | 5 | A dirty read cleans the entry, the background re-evaluation then serves the cache, reads nothing and drops every subscription | `MemoizeHazardTests.reevaluationAfterADirtyReadStillTracks` | deterministic |
 | 6 | An equal-value recompute leaves the entry dirty or loses tracking | `MemoizeDirtyObservationTests.testMemoizeTrackingNotLostAfterIsSameTrue` (+ variants) | deterministic |
-| 7 | A memoize reading a memoize is stale between a write and the inner background update | `MemoizeChainFreshnessTests.firstWriteWithoutRegistrar`, `rapidWrites`, `threeLevels` | stress (10 iterations) |
-| 8 | An inner memoize first read during an outer inline recompute tracks nothing, for good | `MemoizeChainFreshnessTests.dependencyPickedUpLater` | stress |
+| 7 | A memoize reading a memoize is stale between a write and the inner background update | `MemoizeHazardTests.aMemoizeReadingAMemoizeIsFreshBeforeTheInnerReevaluation` (+ `MemoizeChainFreshnessTests` loops) | deterministic |
+| 8 | An inner memoize first read during an outer inline recompute tracks nothing, for good | `MemoizeHazardTests.aMemoizeFirstReadDuringAnInlineRecomputeTracksItsInputs` (+ `MemoizeChainFreshnessTests.dependencyPickedUpLater`) | deterministic |
 | 9 | A cycle of stale reader edges recurses forever | `MemoizeChainFreshnessTests.cycleOfStaleEdgesEnds` | deterministic |
 | 10 | The first `produce()` holds the tree lock | `MemoizeFirstEvaluationLockTests.treeLockIsFreeDuringFirstProduce` | deterministic |
 | 11 | A write during the first `produce()` is lost | `MemoizeFirstEvaluationLockTests.dependencyChangeDuringFirstProduceIsNotLost` | deterministic (same thread) |
 | 12 | An inline recompute's reads leak to the outer observer | `MemoizeIsolationTests.produceReadsAreShieldedFromOuterAccess` | deterministic |
 | 13 | A cold first read leaks the memoize's inputs to the reader's tracking | `MemoizeIsolationTests.coldReadDoesNotLeakInputsToOuterTracking`, `coldNestedMemoizeDoesNotLeakIntoOuterMemoize` | deterministic |
 | 14 | The same, through the second `produce()` a `debug:` memoize runs on first read | `MemoizeHazardTests.debugColdReadDoesNotLeakInputsToOuterTracking` | deterministic |
-| 15 | A re-evaluation racing a teardown runs `produce()` on a model with no ancestors | `MemoizeDuringTeardownTests.reevaluationRacingTeardownDoesNotRunTheProducer` | stress (60 iterations) |
+| 15 | A re-evaluation racing a teardown runs `produce()` on the removed model | `MemoizeHazardTests.aReevaluationHeldAcrossATeardownDoesNotRunTheProducer` (DEBUG only; + `MemoizeDuringTeardownTests` loop) | deterministic |
 | 16 | A model removed during its first evaluation keeps an entry and live tracking on the dead context | `MemoizeHazardTests.removalDuringTheFirstEvaluationLeavesNoEntry` | deterministic |
 | 17 | A queued re-evaluation fires after the model is removed | `ConcurrencyTests.memoizeCallbackDoesNotFireAfterModelRemoved` | stress |
 | 18 | `resetMemoization` during a background re-evaluation leaves a clean entry with no tracking, stale for good | `MemoizeHazardTests.resetDuringABackgroundReevaluationLeavesNoStaleEntry` | deterministic |
@@ -69,6 +71,7 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 27 | Reads inside (nested) transactions are stale | `MemoizeEdgeCaseTests.testNestedTransactions`, `MemoizeTests.testMemoizeRecomputationDuringTransactionDefer` | deterministic |
 | 28 | An equal value notifies observers | `MemoizeTests.testEquatableMemoizeSuppressesObserverNotifications`, `MemoizeEdgeCaseTests.testIsSameWithDirtyPath` | deterministic |
 | 29 | `debug:` prints the wrong trigger or previous value | `MemoizedAttributeTests.debugOptionsArePassedThrough`, snapshot `DebugTests` | deterministic |
+| 30 | A removed reader on another model leaves its edge in `memoizeDependents` (a closure, and a dirty mark per change) | `MemoizeHazardTests.removedReadersLeaveNoEdgesOnTheMemoizeTheyRead` | deterministic |
 
 ## Today's recompute counts
 
@@ -105,12 +108,8 @@ error. In tests, `.memoizeStats` turns it on for one tree (see `MemoizeStatsTest
 
 ## Known gaps
 
-- Hazards 7, 8, 15, 17, 21 and 22 are pinned only by stress tests. The gated pattern in
-  `MemoizeHazardTests` (own queue, a blocked queue, a held `produce()`) could make 7, 8
-  and 15 deterministic.
-- `memoizeDependents` edges are removed only when the inner memoize's context is torn
-  down. A reader on another model that goes away leaves its edge behind (a closure and
-  an extra dirty mark per change).
+- Hazards 17, 21 and 22 are pinned only by stress tests. 21 and 22 are lock-order
+  inversions, which a lock-order checker would catch on one thread, every run.
 
 ## Writing a memoize test
 
@@ -121,6 +120,8 @@ memoize uses that queue. Then:
 - block the queue with `backgroundCall { semaphore.wait(...) }` to hold re-evaluations back;
 - hold one `produce()` with a gate (see `Gate` in `MemoizeHazardTests`, `ProduceGate` in
   `MemoizeChainFreshnessTests`) to stage a write or a reset during an evaluation;
+- hold a background re-evaluation just before its teardown check with the DEBUG-only
+  `_memoizeReevaluationWillCheckTeardown` hook (filter on your model's context);
 - wait with `backgroundCall.waitUntilIdle(deadline:)` and `waitUntil`, never a sleep.
 
 Check a new test by reverting the fix it guards: it must fail on every run.

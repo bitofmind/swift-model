@@ -167,6 +167,115 @@ struct MemoizeHazardTests {
         #expect(context.lock { context._memoizeCache.isEmpty })
     }
 
+    // MARK: - Memoize reads memoize
+
+    /// Hazard 7. A memoize that reads another memoize must be fresh right after a write, before
+    /// the inner memoize's background re-evaluation has run. The queue is blocked, so every
+    /// read below comes before it; without the reader edges (`memoizeDependents`), the outer
+    /// memoizes would serve their cached values.
+    @Test(arguments: UpdatePath.allCases)
+    func aMemoizeReadingAMemoizeIsFreshBeforeTheInnerReevaluation(updatePath: UpdatePath) async {
+        let model = updatePath.withOptions { ChainedModel().withAnchor() }
+        #expect(model.outer == 21)
+
+        var blocker = blockQueue()
+        model.base = 2
+        #expect(model.middle == 40)
+        #expect(model.outer == 41)
+        model.base = 3
+        #expect(model.outer == 61)
+        blocker.signal()
+        await idle()
+        #expect(model.outer == 61)
+
+        blocker = blockQueue()
+        model.base = 4
+        #expect(model.outer == 81)
+        blocker.signal()
+        await idle()
+        #expect(model.outer == 81)
+    }
+
+    /// Hazard 8. An inner memoize first read during an outer memoize's inline (dirty-read)
+    /// recompute must still track its own inputs. That recompute suppresses tracking, and the
+    /// inner memoize's first evaluation used to inherit it: it registered nothing and never
+    /// saw another change.
+    @Test(arguments: UpdatePath.allCases)
+    func aMemoizeFirstReadDuringAnInlineRecomputeTracksItsInputs(updatePath: UpdatePath) async {
+        let model = updatePath.withOptions { SwitchingMemoModel().withAnchor() }
+        #expect(model.selected == 2)
+
+        var blocker = blockQueue()
+        model.useSecond = true
+        #expect(model.selected == 30)       // inline recompute: `secondMemo`'s first read
+        blocker.signal()
+        await idle()
+
+        blocker = blockQueue()
+        model.second = 4
+        #expect(model.secondMemo == 40)
+        #expect(model.selected == 40)
+        blocker.signal()
+        await idle()
+        #expect(model.selected == 40)
+    }
+
+    /// Readers on other models leave no edges behind when they are removed. An edge lives in
+    /// the inner memoize's context; it used to stay there (a closure, and a dirty mark per
+    /// change) until that context itself went away.
+    @Test func removedReadersLeaveNoEdgesOnTheMemoizeTheyRead() async throws {
+        let parent = SharedMemoParent(rows: (0..<4).map { _ in ReaderRow() }).withAnchor()
+        for row in parent.rows { #expect(row.scaled == 20) }
+        #expect(parent.readerEdgeCount == 4)
+
+        parent.rows.removeLast(3)
+        #expect(parent.readerEdgeCount == 1)
+
+        parent.rows.append(ReaderRow())
+        #expect(parent.rows[1].scaled == 20)
+        #expect(parent.readerEdgeCount == 2)
+        parent.base = 2
+        #expect(parent.rows[0].scaled == 40)
+        #expect(parent.rows[1].scaled == 40)
+
+        parent.rows = []
+        #expect(parent.readerEdgeCount == 0)
+    }
+
+    // MARK: - Teardown racing a re-evaluation
+
+#if DEBUG
+    /// Hazard 15. A background re-evaluation that passed its cancellation check, then waited
+    /// for the tree lock while a teardown ran, must not run `produce()` on the removed model.
+    /// It did, and a producer that fell back to a fresh model when it found no ancestor then
+    /// reported "unanchored model node" from the background queue, unattributed to any test.
+    /// The test holds the re-evaluation at that point (a DEBUG hook) and runs the whole
+    /// teardown meanwhile.
+    @Test func aReevaluationHeldAcrossATeardownDoesNotRunTheProducer() async throws {
+        let parent = AncestorParent(child: AncestorReader()).withAnchor()
+        let child = try #require(parent.child)
+        #expect(child.parentValue == 1)
+        let childContext = ObjectIdentifier(try #require(child.node._context))
+
+        let arrived = LockIsolated(false)
+        let proceed = DispatchSemaphore(value: 0)
+        _memoizeReevaluationWillCheckTeardown.setValue { context in
+            guard ObjectIdentifier(context) == childContext else { return }
+            arrived.setValue(true)
+            _ = proceed.wait(timeout: .now() + 10)
+        }
+        defer { _memoizeReevaluationWillCheckTeardown.setValue(nil) }
+
+        parent.value = 2                    // the child's memoize re-evaluates, and is held
+        try await waitUntil(arrived.value)
+        parent.child = nil                  // the whole teardown runs meanwhile
+        proceed.signal()
+        await idle()
+
+        #expect(child.produceCount.value == 1, "produce() ran on the removed model")
+    }
+#endif
+
     // MARK: - Isolation
 
 #if DEBUG
@@ -261,6 +370,57 @@ private final class Gate: @unchecked Sendable {
 
 @Model private struct ParentModel {
     var child: CountingModel?
+}
+
+@Model private struct ChainedModel {
+    var base = 1
+    var inner: Int { node.memoize(for: "inner") { base * 2 } }
+    var middle: Int { node.memoize(for: "middle") { inner * 10 } }
+    var outer: Int { node.memoize(for: "outer") { middle + 1 } }
+}
+
+@Model private struct SwitchingMemoModel {
+    var useSecond = false
+    var first = 1
+    var second = 3
+    var firstMemo: Int { node.memoize(for: "first") { first * 2 } }
+    var secondMemo: Int { node.memoize(for: "second") { second * 10 } }
+    var selected: Int { node.memoize(for: "selected") { useSecond ? secondMemo : firstMemo } }
+}
+
+@Model private struct SharedMemoParent {
+    var base = 1
+    var rows: [ReaderRow]
+    var doubled: Int { node.memoize(for: "doubled") { base * 2 } }
+
+    var readerEdgeCount: Int {
+        let context = node._context!
+        return context.lock { context.memoizeDependents[AnyHashableSendable("doubled")]?.count ?? 0 }
+    }
+}
+
+@Model private struct ReaderRow: Identifiable {
+    let id = UUID()
+    var scaled: Int {
+        node.memoize(for: "scaled") {
+            (node.mapHierarchy(for: .ancestors) { $0 as? SharedMemoParent }.first?.doubled ?? 0) * 10
+        }
+    }
+}
+
+@Model private struct AncestorParent {
+    var value = 1
+    var child: AncestorReader?
+}
+
+@Model private struct AncestorReader {
+    let produceCount = LockIsolated(0)
+    var parentValue: Int {
+        node.memoize(for: "parentValue") {
+            produceCount.withValue { $0 += 1 }
+            return node.mapHierarchy(for: .ancestors, transform: { $0 as? AncestorParent }).first?.value ?? -1
+        }
+    }
 }
 
 #if DEBUG
