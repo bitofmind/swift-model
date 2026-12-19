@@ -252,7 +252,7 @@ struct MemoizeHazardTests {
     /// The test holds the re-evaluation at that point (a DEBUG hook) and runs the whole
     /// teardown meanwhile.
     @Test func aReevaluationHeldAcrossATeardownDoesNotRunTheProducer() async throws {
-        let parent = AncestorParent(child: AncestorReader()).withAnchor()
+        let parent = withModelOptions([.memoizeReevaluationHook]) { AncestorParent(child: AncestorReader()).withAnchor() }
         let child = try #require(parent.child)
         #expect(child.parentValue == 1)
         let childContext = ObjectIdentifier(try #require(child.node._context))
