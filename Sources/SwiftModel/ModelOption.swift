@@ -123,7 +123,9 @@ public struct ModelOption: OptionSet, Sendable {
     /// turns the same audit on for every tree, without recording.
     internal static let auditOwnership = ModelOption(rawValue: 1 << 4)
 
-    /// Count this tree's memoize evaluations (see `MemoizeStats`). The environment variable
-    /// `SWIFT_MODEL_MEMOIZE_STATS` turns the same counting on for every tree.
-    internal static let memoizeStats = ModelOption(rawValue: 1 << 6)
+#if DEBUG
+    /// Call `_memoizeReevaluationWillCheckTeardown` from this tree's background memoize
+    /// re-evaluations (tests only, see `MemoizeHazardTests`). Other trees never look at it.
+    internal static let memoizeReevaluationHook = ModelOption(rawValue: 1 << 6)
+#endif
 }

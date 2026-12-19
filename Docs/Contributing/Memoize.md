@@ -86,25 +86,18 @@ purpose:
 - `aReadBeforeTheReevaluationComputesTwice`: a read that beats the queued re-evaluation
   computes, and the re-evaluation computes again.
 
-## Measuring recomputes in an app
+## Should memoize wait for a read? (measured, December 2026)
 
-Set `SWIFT_MODEL_MEMOIZE_STATS=1` to count, per memoize (model type and key), its first
-evaluations, background re-evaluations, *unread* background re-evaluations (nothing read
-the result before the next dependency change or the model's removal), *unobserved*
-background re-evaluations (nothing had read the memoize since its observers were last
-notified, so no observer was live), and *read recomputes* (a read that computed a dirty
-value inline), with the `produce()` time of each. At process exit the table goes to
-standard error, sorted by the time spent on unobserved, then unread, re-evaluations.
-
-Unobserved is what a lazy memoize would save. Unread is larger: it also counts
-re-evaluations for live observers that found the value unchanged and so notified nobody.
-A lazy memoize still has to run those to know whether to notify.
-
-Set it to a file path instead and the table is rewritten there once a second too, for
-processes that are killed rather than exit (an app ended by `simctl terminate`). A
-relative path lands in the process's temporary directory, which on iOS is inside the
-app's container. Use a file under `xcodebuild` too: it drops the test process's standard
-error. In tests, `.memoizeStats` turns it on for one tree (see `MemoizeStatsTests`).
+A lazy memoize would skip a background re-evaluation when nothing has read the memoize
+since its observers were last notified. We measured how much that would save with a
+per-memoize counter (`SWIFT_MODEL_MEMOIZE_STATS`, added in 6e26770 and extended in
+d2a7b6c, 4c04ada and 7a1e1f3, then removed unreleased; revert the removal to measure
+again). In a large downstream app's editor scenarios, re-evaluations nobody was observing
+cost about 2.4 s of 4.7 s of background work in the heaviest 160 s scenario. Three
+expensive memoizes (40 to 120 ms per evaluation) accounted for almost all of it, and every
+other scenario spent 120 ms or less. A lazy memoize would also move that cost onto the
+thread that reads the value next, often the main thread. So memoize stays eager; the fix
+for an expensive memoize is in the app.
 
 ## Known gaps
 
@@ -121,7 +114,8 @@ memoize uses that queue. Then:
 - hold one `produce()` with a gate (see `Gate` in `MemoizeHazardTests`, `ProduceGate` in
   `MemoizeChainFreshnessTests`) to stage a write or a reset during an evaluation;
 - hold a background re-evaluation just before its teardown check with the DEBUG-only
-  `_memoizeReevaluationWillCheckTeardown` hook (filter on your model's context);
+  `_memoizeReevaluationWillCheckTeardown` hook (anchor with `.memoizeReevaluationHook`,
+  and filter on your model's context);
 - wait with `backgroundCall.waitUntilIdle(deadline:)` and `waitUntil`, never a sleep.
 
 Check a new test by reverting the fix it guards: it must fail on every run.
