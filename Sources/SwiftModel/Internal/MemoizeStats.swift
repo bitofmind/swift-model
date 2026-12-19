@@ -162,7 +162,13 @@ enum MemoizeStats {
     static func writeReport(toFile path: String) {
         let counts = snapshot()
         guard !counts.isEmpty else { return }
+#if os(WASI)
+        // No atomic writes on WASI (no temporary files). Nor threads: only the exit report
+        // writes, so no reader sees a half-written file.
+        try? Data(report(counts).utf8).write(to: URL(fileURLWithPath: path))
+#else
         try? Data(report(counts).utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+#endif
     }
 
     /// Rewrites the report file every `intervalNanos` while the counts change, on a plain
