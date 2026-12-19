@@ -646,6 +646,11 @@ class AnyContext: @unchecked Sendable {
         /// With stats on: the `produce()` time of a background re-evaluation that nothing has
         /// read yet. The next dependency change counts it as unread.
         var unreadBackgroundNanos: UInt64?
+        /// With stats on: whether anything read the memoize since observers were last
+        /// notified of a change. Observers stay subscribed only by reading again, so when this
+        /// is false no observer is live, and a background re-evaluation is one a lazy memoize
+        /// would skip.
+        var readSinceNotification = true
 
         init(value: Any & Sendable, cancellable: (@Sendable () -> Void)? = nil, dirtyVersion: UInt64 = 0, cleanVersion: UInt64 = 0, notifiedValue: (Any & Sendable)? = nil, onUpdate: (@Sendable (Any, UInt64) -> Void)? = nil, isCoalesced: Bool = false, typeID: ObjectIdentifier = ObjectIdentifier(Never.self), statsLabel: String? = nil, unreadBackgroundNanos: UInt64? = nil) {
             self.value = value

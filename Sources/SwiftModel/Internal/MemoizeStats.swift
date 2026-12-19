@@ -12,12 +12,18 @@ import Dispatch
 // - first: first evaluations;
 // - background: background re-evaluations, and their total `produce()` time;
 // - unread: background re-evaluations whose result nothing read before the next dependency
-//   change or the model's removal. A lazy memoize would have skipped these;
-// - read recomputes: reads that found the value dirty and computed it inline, before the
-//   queued background re-evaluation, which then computes it again.
+//   change or the model's removal. This includes re-evaluations for live observers that
+//   found the value unchanged and so notified nobody (nothing re-reads then);
+// - unobserved: background re-evaluations run when nothing had read the memoize since its
+//   observers were last notified. Observers stay subscribed only by reading again, so none
+//   was live: these are what a lazy memoize (re-evaluate in the background only for a
+//   possible live observer, otherwise wait for a read) would skip;
+// - read recomputes: reads that found the value dirty and computed it inline. Usually the
+//   queued background re-evaluation computes it again; for a memoize made dirty only by a
+//   memoize it reads, none is queued and the read is the only computation.
 //
 // The report is a table, per memoize (model type and key) sorted by the time spent on
-// unread re-evaluations, then the totals. A value left unread at the end is not counted as
+// unobserved, then unread, re-evaluations, then the totals. A value left unread at the end is not counted as
 // unread: nothing changed after it.
 //
 // - `SWIFT_MODEL_MEMOIZE_STATS=1` writes it to standard error at process exit.
@@ -58,6 +64,8 @@ enum MemoizeStats {
         var unreadNanos: UInt64 = 0
         var readRecomputes = 0
         var readRecomputeNanos: UInt64 = 0
+        var unobserved = 0
+        var unobservedNanos: UInt64 = 0
 
         mutating func add(_ other: Counts) {
             first += other.first
@@ -67,6 +75,8 @@ enum MemoizeStats {
             unreadNanos += other.unreadNanos
             readRecomputes += other.readRecomputes
             readRecomputeNanos += other.readRecomputeNanos
+            unobserved += other.unobserved
+            unobservedNanos += other.unobservedNanos
         }
     }
 
@@ -75,6 +85,7 @@ enum MemoizeStats {
         case background(nanos: UInt64)
         case unread(nanos: UInt64)
         case readRecompute(nanos: UInt64)
+        case unobserved(nanos: UInt64)
     }
 
     private static let counts = LockedValue<[String: Counts]>([:])
@@ -105,6 +116,9 @@ enum MemoizeStats {
             case .readRecompute(let nanos):
                 counts[label, default: Counts()].readRecomputes += 1
                 counts[label, default: Counts()].readRecomputeNanos += nanos
+            case .unobserved(let nanos):
+                counts[label, default: Counts()].unobserved += 1
+                counts[label, default: Counts()].unobservedNanos += nanos
             }
         }
     }
@@ -133,12 +147,13 @@ enum MemoizeStats {
             "\(label)\tfirst \(c.first)\tbackground \(c.background) (\(ms(c.backgroundNanos)) ms)"
                 + "\tunread \(c.unread) (\(ms(c.unreadNanos)) ms)"
                 + "\tread recomputes \(c.readRecomputes) (\(ms(c.readRecomputeNanos)) ms)"
+                + "\tunobserved \(c.unobserved) (\(ms(c.unobservedNanos)) ms)"
         }
 
         var total = Counts()
         for c in counts.values { total.add(c) }
         let rows = counts.sorted {
-            ($0.value.unreadNanos, $0.value.unread, $0.key) > ($1.value.unreadNanos, $1.value.unread, $1.key)
+            ($0.value.unobservedNanos, $0.value.unreadNanos, $0.key) > ($1.value.unobservedNanos, $1.value.unreadNanos, $1.key)
         }
 
         var lines = ["SwiftModel memoize stats (SWIFT_MODEL_MEMOIZE_STATS)"]

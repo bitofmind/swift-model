@@ -87,14 +87,21 @@ purpose:
 
 Set `SWIFT_MODEL_MEMOIZE_STATS=1` to count, per memoize (model type and key), its first
 evaluations, background re-evaluations, *unread* background re-evaluations (nothing read
-the result before the next dependency change or the model's removal), and *read
-recomputes* (a read that beat the queued re-evaluation, which then computes again), with
-the `produce()` time of each. At process exit the table goes to standard error, sorted by
-the time spent on unread re-evaluations. Set it to a file path instead and the table is
-rewritten there once a second too, for processes that are killed rather than exit (an app
-ended by `simctl terminate`); a relative path lands in the process's temporary directory,
-which on iOS is inside the app's container. Unread re-evaluations are what a lazy memoize
-would save. In tests, `.memoizeStats` turns it on for one tree (see `MemoizeStatsTests`).
+the result before the next dependency change or the model's removal), *unobserved*
+background re-evaluations (nothing had read the memoize since its observers were last
+notified, so no observer was live), and *read recomputes* (a read that computed a dirty
+value inline), with the `produce()` time of each. At process exit the table goes to
+standard error, sorted by the time spent on unobserved, then unread, re-evaluations.
+
+Unobserved is what a lazy memoize would save. Unread is larger: it also counts
+re-evaluations for live observers that found the value unchanged and so notified nobody.
+A lazy memoize still has to run those to know whether to notify.
+
+Set it to a file path instead and the table is rewritten there once a second too, for
+processes that are killed rather than exit (an app ended by `simctl terminate`). A
+relative path lands in the process's temporary directory, which on iOS is inside the
+app's container. Use a file under `xcodebuild` too: it drops the test process's standard
+error. In tests, `.memoizeStats` turns it on for one tree (see `MemoizeStatsTests`).
 
 ## Known gaps
 
