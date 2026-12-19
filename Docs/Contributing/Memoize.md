@@ -83,6 +83,16 @@ purpose:
 - `aReadBeforeTheReevaluationComputesTwice`: a read that beats the queued re-evaluation
   computes, and the re-evaluation computes again.
 
+## Measuring recomputes in an app
+
+Set `SWIFT_MODEL_MEMOIZE_STATS=1` to count, per memoize (model type and key), its first
+evaluations, background re-evaluations, *unread* background re-evaluations (nothing read
+the result before the next dependency change or the model's removal), and *read
+recomputes* (a read that beat the queued re-evaluation, which then computes again), with
+the `produce()` time of each. At process exit the table goes to standard error, sorted by
+the time spent on unread re-evaluations. Unread re-evaluations are what a lazy memoize
+would save. In tests, `.memoizeStats` turns it on for one tree (see `MemoizeStatsTests`).
+
 ## Known gaps
 
 - Hazards 7, 8, 15, 17, 21 and 22 are pinned only by stress tests. The gated pattern in
