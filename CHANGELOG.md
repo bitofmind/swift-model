@@ -12,6 +12,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.13.1] — Fix a memoize that could keep an old value
+
+### Fixed
+
+- **A memoize could keep an old value for good when a dependency changed during its first evaluation.** New in 1.13.0. The change starts a background re-evaluation, and if that one overtook the first evaluation at the wrong moment, the first evaluation found nothing stored, took the memoize for removed, and cancelled its tracking. The value stored right after was then never updated again. The window is very small, but it exists in apps as well as in tests.
+
+---
+
 ## [1.13.0] — Clearer reports for common mistakes, faster reads and removals, memoize fixes
 
 ### Added
