@@ -10,7 +10,7 @@ import SwiftModel
 // load-independent quiescence signal — instead of the `.deferential`/`.background`
 // quiet-check that macOS starves under parallel load (the root cause of the
 // false `settle() timed out: model still has active tasks`). See
-// docs/test-determinism-executor-drain.md.
+// Docs/Contributing/TestDeterminismHistory.md.
 
 @Model private struct DrainParent: Sendable {
     var items: [DrainItem] = []

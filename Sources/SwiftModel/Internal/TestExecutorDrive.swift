@@ -9,7 +9,7 @@ import Synchronization
 // MARK: - Executor-drain quiescence (primary resolution for expect/settle/waitUntil)
 //
 // The durable fix for `.modelTesting` load-flakiness (see
-// docs/test-determinism-executor-drain.md). Under `.modelTesting`, model tasks
+// Docs/Contributing/TestDeterminismHistory.md). Under `.modelTesting`, model tasks
 // run on a per-test harness executor; the wait verbs resolve on the EXECUTOR
 // DRAIN FIXPOINT — a load-independent, non-starvable "the model is quiescent"
 // signal — rather than a wall-clock budget or a `.background`-QoS quiet-check
@@ -637,7 +637,7 @@ extension TestAccess {
             // onChange/Observed/event `expect`s under parallel load — the
             // satisfying consumer write was merely pending on this queue past the
             // grace (the dominant residual item-2 race). See
-            // docs/test-determinism-executor-drain.md (Update 12).
+            // Docs/Contributing/TestDeterminismHistory.md (Update 12).
             let main = self.context.mainCallQueue
             // Quiescence = executor idle AND bg idle AND main-observation idle AND
             // no task pending its first run AND NO ACTIVITY OF ANY KIND for a
