@@ -56,7 +56,7 @@ regression gate (caught the OR-path race fixed in 497c2ab). Parallel validates
 the framework's parallel-test claim; it was informational while a small
 `waitUntil`-based tail flaked on the small CI runners (`testSharedDependency`, the
 unsupported `testObservedStream`), but both causes are fixed (see
-`Docs/test-determinism-executor-drain.md` Updates 22–24) and it has been verified
+`Docs/Contributing/TestDeterminismHistory.md` Updates 22–24) and it has been verified
 green across repeated runs. `fail-fast: false` so one mode's flake doesn't
 suppress the other's signal.
 

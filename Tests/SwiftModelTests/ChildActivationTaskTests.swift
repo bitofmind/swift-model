@@ -34,7 +34,7 @@ import SwiftModel
 ///     under load never trips it — the load-independence the drive is built to
 ///     provide. This mirrors the validated `DrainItem` shape in
 ///     `ExecutorDrainSettleTests.settleIsLoadIndependentAcrossChildTasks` (run
-///     60× under CPU load). See `Docs/test-determinism-executor-drain.md`.
+///     60× under CPU load). See `Docs/Contributing/TestDeterminismHistory.md`.
 ///
 /// The teardown race under test is unchanged: the task is still unkeyed and must
 /// unregister() naturally around checkExhaustion — `Task.yield` vs `clock.sleep`

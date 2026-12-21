@@ -1,6 +1,10 @@
 # Test determinism: from wall-clock quiescence to executor-drain quiescence
 
-**Status:** design note + validated spike (branch `claude/spike-drain-executor`).
+> **This is history.** It records how the test harness came to work the way it does, update by
+> update, including ideas that were later dropped. Parts of it no longer match the code. For how
+> it works today, read [TestInfrastructure.md](TestInfrastructure.md).
+
+**Status:** implemented; kept for its history.
 **Audience:** SwiftModel maintainers.
 **TL;DR:** `.modelTesting`'s load-sensitivity is not a bug in any one wait
 mechanism — it is intrinsic to *defining "the model has reacted" as "the wall
