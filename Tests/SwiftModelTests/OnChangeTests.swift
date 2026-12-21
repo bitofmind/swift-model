@@ -1,6 +1,5 @@
 import Testing
 @testable import SwiftModel
-import Clocks
 
 // MARK: - Tests
 
@@ -106,7 +105,7 @@ struct OnChangeTests {
 
     @available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)
     @Test func testOnChangeCancelPreviousDiscardsStalework() async {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let model = OnChangeCancelPreviousModel().withAnchor {
             $0.continuousClock = clock
         }
@@ -117,14 +116,10 @@ struct OnChangeTests {
         // between the writes makes the cancelPrevious ordering deterministic
         // under the executor drive: after value=1, task 1 is parked mid-sleep
         // (the stale work); value=2 then cancels that in-flight sleep and starts
-        // task 2; settling again parks task 2's sleep so it is *registered* with
-        // the TestClock before we advance. (Previously this relied on Task.yield()
-        // ordering to win a registration race against advance — a TestClock
-        // scheduling property, not a model invariant. See testClockStepByStep.)
+        // task 2. `advance` waits for task 2 to reach its sleep.
         model.value = 1
         await settle {}
         model.value = 2
-        await settle {}
         await clock.advance(by: .seconds(1))
         await expect {
             model.value == 2

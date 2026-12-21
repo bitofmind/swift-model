@@ -8,6 +8,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Added
 
+- **`ModelTestClock`, a test clock that waits for the model, and the `SteppableTestClock` protocol behind it.** `await clock.advance(by: .seconds(3))` moves the time one sleep at a time and lets the model finish what each wake-up starts before the next one. A one-second timer ticks three times, with no `settle()` before or after. Main-actor tasks are waited for too. Unlike `settle()`, it doesn't clear changes the test hasn't asserted. If you have your own clock type, conform it to `SteppableTestClock` (three members) and it gets the same `advance(to:)`.
 - **`@Model` reports two mistakes it can see in the declaration.**
   - **`@Dependency` or a SwiftUI/Combine property wrapper on a property** (`@State`, `@Published`, `@AppStorage`, …) is now one clear error. For `@Dependency` it suggests `@ModelDependency`. These never compiled, but the compiler's errors came from inside the macro expansion ("value of type '_State' has no member …").
   - **An `onActivate` that SwiftModel never calls** is now a warning. That covers one that is `async`, `throws`, `static`, takes parameters or returns a value, and a near miss such as `onActivated()`. These compiled silently and simply never ran.

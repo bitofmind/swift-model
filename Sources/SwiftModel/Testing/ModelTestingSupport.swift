@@ -44,6 +44,9 @@ package protocol _AnyModelTestScope: AnyObject, Sendable {
     func setExhaustionNote(_ note: String?)
     func cancelAndCleanup()
     func waitForTeardown() async
+    /// Lets the model run until `wait` holds, or until the model is idle and `isDone`: false
+    /// if given up, `nil` if this scope can't tell (no model anchored yet, or no test executor).
+    func waitForModel(_ wait: _ModelWait, orUntil isDone: @Sendable () -> Bool) async -> Bool?
     var exhaustivity: _ExhaustivityBits { get set }
     /// Test-side `excluding:` / `including:` overrides in effect, outermost scope first.
     var exclusionLayers: [ExclusionLayer] { get set }
@@ -210,6 +213,10 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
     /// `0` before that (the trait cap's window then rests on executor activity
     /// alone, exactly as before this signal existed).
     package var progressNs: UInt64 { concrete?.progressNs ?? 0 }
+
+    package func waitForModel(_ wait: _ModelWait, orUntil isDone: @Sendable () -> Bool) async -> Bool? {
+        await concrete?.waitForModel(wait, orUntil: isDone) ?? nil
+    }
 
     package var rootModelTypeName: String { concrete?.rootModelTypeName ?? "an unregistered model" }
 
@@ -389,6 +396,37 @@ package final class _ConcreteModelTestScope<M: Model>: _AnyModelTestScope, @unch
         tester.access.context.onRemoval()
         tester.access.signalWork.cancelAll()
         tester.access.releaseLastSeen()
+    }
+
+    package func waitForModel(_ wait: _ModelWait, orUntil isDone: @Sendable () -> Bool) async -> Bool? {
+        guard tester.access._isExecutorDriveActive else { return nil }
+        guard await driveForClock(graceNs: 0) else { return false }
+        guard wait == .quiet else { return true }
+        // Usually `isDone` comes true within a few trips through the main queue, long before
+        // the grace that proving silence takes.
+        for _ in 0..<20 {
+            if isDone() { return true }
+            await TestAccess<M>._passThroughMainQueue()
+            guard await driveForClock(graceNs: 0) else { return false }
+        }
+        return await driveForClock(graceNs: TestAccess<M>._settleGraceNs)
+    }
+
+    private func driveForClock(graceNs: UInt64) async -> Bool {
+        let outcome = await tester.access._driveToStableFixpoint(
+            hangDeadlineNs: _driveCeilingDeadlineNs(),
+            graceNs: graceNs,
+            runawayBound: TestAccess<M>._settleRunawayFireBound
+        )
+        switch outcome {
+        case .reached:
+            return true
+        case let .runaway(site, count), let .runawayTask(site, count):
+            reportIssue("Advancing the clock never got past one step: the work started here ran \(count) times without the model becoming idle.", fileID: site.fileID, filePath: site.filePath, line: site.line, column: site.column)
+            return false
+        case .gaveUp:
+            return false
+        }
     }
 
     package func waitForTeardown() async {

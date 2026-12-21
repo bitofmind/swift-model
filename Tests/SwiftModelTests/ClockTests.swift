@@ -33,29 +33,19 @@ private struct TimerModel {
 // its in-suite concurrency is the available test-side lever.)
 @Suite(.modelTesting, .serialized)
 struct ClockTests {
-    /// TestClock lets you advance time explicitly and assert intermediate states.
+    /// `ModelTestClock` lets you advance time explicitly and assert intermediate states.
     @available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)
     @Test func testClockStepByStep() async {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let model = TimerModel().withAnchor {
             $0.continuousClock = clock
         }
-        // The `forEach(clock.timer(...))` consumer subscribes to the clock
-        // lazily, on its first `next()`. Settling here (and between steps)
-        // guarantees the timer has registered its next sleep *before* we
-        // advance — otherwise `advance` can fire before the subscription
-        // exists and that tick is lost. This is a TestClock registration
-        // ordering property, not a model invariant; `settle()` is the
-        // documented way to make it deterministic.
-        await settle()
-
+        // No `settle()` in between: `advance` waits for the timer to reach its sleep.
         await clock.advance(by: .seconds(1))
         await expect(model.secondsElapsed == 1)
-        await settle()
 
         await clock.advance(by: .seconds(1))
         await expect(model.secondsElapsed == 2)
-        await settle()
 
         await clock.advance(by: .seconds(1))
         await expect(model.secondsElapsed == 3)
