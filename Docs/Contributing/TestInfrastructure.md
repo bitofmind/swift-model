@@ -98,6 +98,14 @@ list — `ClockTests.testImmediateClock`, `ChildActivationTaskTests.childTasksCo
 — are now stable on the drive via two distinct mechanisms, because they were two
 distinct classes of problem:
 
+- **Main-actor work can't be counted.** A main-actor job goes straight to the main queue
+  and no hook reports it, so an idle executor plus a grace of silence also describes a
+  model whose next step is stuck behind a busy main thread. Before
+  `_driveToStableFixpoint` says `.reached` it therefore goes through the main queue
+  (`_mainQueueStaysSilent`): the queue runs in order, so once a job enqueued now has run,
+  so has everything that waited there. Twenty rounds without any activity are required,
+  because a task may go round again (`Task.yield()`) without doing anything visible.
+  Pinned by `SettleMainActorTests`.
 - **Premature-fixpoint (work routed *through* the executor)** — `testImmediateClock`
   and `childTasksCompleteBeforeTeardown`. Their pending work (immediate-clock ticks,
   child activation tasks) runs on the drain executor, so it's countable. Fixed by the

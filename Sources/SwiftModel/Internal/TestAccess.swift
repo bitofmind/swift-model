@@ -127,6 +127,9 @@ enum TestAccessOverrides {
     /// Meta-test override for how long a test must be quiet on its own before an unmet
     /// `expect` fails while other tests are busy (`TestAccess._expectOwnQuietBoundNs`).
     @TaskLocal static var expectOwnQuietBoundNanoseconds: UInt64? = nil
+    /// Meta-test override for the silence `expect` requires before it fails
+    /// (`TestAccess._expectGraceNs`).
+    @TaskLocal static var expectGraceNanoseconds: UInt64? = nil
 }
 
 // Key for tracking context storage writes on dependency models (which have no root-relative keypath).
