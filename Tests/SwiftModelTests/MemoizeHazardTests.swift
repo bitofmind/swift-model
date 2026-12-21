@@ -274,6 +274,39 @@ struct MemoizeHazardTests {
 
         #expect(child.produceCount.value == 1, "produce() ran on the removed model")
     }
+
+    /// Hazard 31. A dependency changes during the first evaluation, and the re-evaluation that
+    /// starts overtakes it: the first evaluation's result is dropped as outdated, while the
+    /// re-evaluation has not stored its own yet. Finding no entry, the first evaluation took
+    /// the memoize for removed and cancelled its tracking. The re-evaluation then stored a
+    /// clean entry that no later change reached.
+    /// The test holds the re-evaluation when it has its value but has not stored it (a DEBUG hook).
+    @Test func reevaluationOvertakingTheFirstEvaluationKeepsTracking() async throws {
+        let model = OvertakenModel().withAnchor()
+        let proceed = DispatchSemaphore(value: 0)
+        let isHeld = LockIsolated(false)
+        _updateWillDeliver.setValue { [reevaluationIsHeld = model.reevaluationIsHeld, thread = model.reevaluationThread] in
+            // Other tests' re-evaluations come through here too.
+            guard thread.value == ObjectIdentifier(Thread.current), isHeld.withValue({ held in defer { held = true }; return !held }) else { return }
+            reevaluationIsHeld.signal()
+            _ = proceed.wait(timeout: .now() + 10)
+        }
+        defer { _updateWillDeliver.setValue(nil) }
+
+        let first = model.doubled
+        #expect(isHeld.value)
+        #expect(first == 2 || first == 4)
+        // No read here: it would find no entry either, and set up tracking of its own.
+        proceed.signal()
+        await idle()
+        #expect(model.doubled == 4)
+
+        model.value = 10
+        #expect(model.doubled == 20)        // was 4, for good
+        await idle()
+        model.value = 11
+        #expect(model.doubled == 22)
+    }
 #endif
 
     // MARK: - Isolation
@@ -432,6 +465,28 @@ private final class SilentPrinter: TextOutputStream, Sendable {
     var value = 1
     var bucket: Int {
         node.memoize(for: "bucket", debug: DebugOptions(printer: SilentPrinter())) { value / 10 }
+    }
+}
+#endif
+#if DEBUG
+/// The first evaluation of `doubled` changes `value`, then waits until the re-evaluation that
+/// starts is about to store its result.
+@Model private struct OvertakenModel {
+    var value = 1
+    let reevaluationIsHeld = DispatchSemaphore(value: 0)
+    let reevaluationThread = LockIsolated<ObjectIdentifier?>(nil)
+
+    var doubled: Int {
+        node.memoize(for: "doubled") {
+            let current = value
+            if current == 1 {
+                value = 2
+                _ = reevaluationIsHeld.wait(timeout: .now() + 10)
+            } else if current == 2, reevaluationThread.value == nil {
+                reevaluationThread.setValue(ObjectIdentifier(Thread.current))
+            }
+            return current * 2
+        }
     }
 }
 #endif
