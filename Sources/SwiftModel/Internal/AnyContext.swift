@@ -2308,8 +2308,26 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
+    /// Runs `setup` (a dependency's first resolution) under the tree's lock, taking the
+    /// test's write lock before it, as every writer does.
+    ///
+    /// Setting up a dependency model runs its `onActivate()` with the tree's lock held. A
+    /// write there takes the test's lock: tree lock, then test lock, the reverse of a writer
+    /// on another thread, and the two deadlock. #170 fixed one hook on this path; this
+    /// covers whatever `onActivate()` does. No-op outside tests.
+    private func withDependencySetupLocks<T>(_ setup: () -> T) -> T {
+        let writeLockHolder = fallbackTestAccess?.writeLockOwner
+        writeLockHolder?.acquireWriteLock()
+        defer { writeLockHolder?.releaseWriteLock() }
+        return lock { setup() }
+    }
+
     func dependency<Value>(for keyPath: KeyPath<DependencyValues, Value>&Sendable) -> Value {
-        lock {
+        // Resolved before: the tree's lock is enough, and a test's writers don't block it.
+        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: keyPath) as? Value : nil }) {
+            return value
+        }
+        return withDependencySetupLocks {
             if !ignoredDependencyOverrides.isEmpty {
                 reportIgnoredDependencyOverride(AnyHashableSendable(keyPath))
             }
@@ -2349,8 +2367,11 @@ class AnyContext: @unchecked Sendable {
     }
 
     func dependency<Value: DependencyKey>(for type: Value.Type) -> Value where Value.Value == Value {
-        lock {
-            let key = ObjectIdentifier(type)
+        let key = ObjectIdentifier(type)
+        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: key) as? Value : nil }) {
+            return value
+        }
+        return withDependencySetupLocks {
             if !ignoredDependencyOverrides.isEmpty {
                 reportIgnoredDependencyOverride(AnyHashableSendable(key))
             }
