@@ -23,6 +23,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# Stop at the first lock taken out of order (Sources/SwiftModel/Internal/LockOrder.swift).
+export SWIFT_MODEL_LOCK_ORDER="${SWIFT_MODEL_LOCK_ORDER:-trap}"
+
 LOOP_COUNT=1
 EXTRA_ARGS=()
 SAW_PARALLEL_FLAG=0

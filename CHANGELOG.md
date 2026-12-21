@@ -8,6 +8,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
+- **A test could deadlock when a dependency model wrote state in its `onActivate()`.** A dependency model is set up on first use, with the model tree's lock held. A write in its `onActivate()` then waited for the test's own lock, while a model task writing on another thread held that lock and waited for the tree's. The setup now takes the locks in the same order as every other write. Tests only: apps don't have the second lock.
 - **`settle()` waits for main-actor work when the main thread is busy.** SwiftModel can count a test model's background work, but not its main-actor jobs, so it waited for 30 ms of silence instead. On a loaded machine a `@MainActor` task, or a task that calls a main-actor function, could be held back for longer than that, and `settle()` returned before it had run. A failing `expect` had the same flaw, with a silence of 2 seconds. Both now go through the main queue before they decide. Tests need no change.
 
 ---
