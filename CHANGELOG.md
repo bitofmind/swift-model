@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- **A test could deadlock when a dependency model wrote state in its `onActivate()`.** A dependency model is set up on first use, with the model tree's lock held. A write in its `onActivate()` then waited for the test's own lock, while a model task writing on another thread held that lock and waited for the tree's. The setup now takes the locks in the same order as every other write. Tests only: apps don't have the second lock.
+
 ---
 
 ## [1.13.1] — Fix a memoize that could keep an old value

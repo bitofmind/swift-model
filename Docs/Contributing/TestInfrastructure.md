@@ -34,6 +34,28 @@ A per-test 30 s wall-clock cap is enforced by the `.modelTesting` trait. Hangs s
 
 **`SWIFT_MODEL_TIMEOUT_SCALE`** — multiplier on every test-infrastructure timeout: `expect` (5 s default), in-test `settle` (5 s), cleanup `settle` (25 s), trait cap (30 s), `waitUntil`'s drive backstop (120 s), the drive's termination ceiling (2× the trait ceiling), the meta-test bounds, and **every `waitUntil` call** (default 5 s and any explicit `timeout:` arg). Note the drive's *fail* verdicts are evidence-based, not wall-clock (runaway-fire bound; see `Docs/test-determinism-executor-drain.md` Update 27) — the scale only stretches backstops and budgets, never the discriminator. Defaults to `1.0` for fast local feedback. CI sets this to `3` so the `.deferential` `.background` QoS callbacks have wall-clock to actually fire on small parallel-saturated runners. Bump to 2–4 in any environment where you see meta-test or budget timeouts that aren't real bugs. Explicit `waitUntil(..., timeout: X)` is scaled too — that's deliberate, so individual tests don't need to know about CI tolerance.
 
+## Lock order
+
+A thread takes SwiftModel's locks in this order (`LockRank` in `LockOrder.swift`):
+
+1. `TestAccess.lock`, the test harness's record of the model. Tests only.
+2. `AnyContext.lock`, one per model tree.
+3. `Context.Reference.lock`, one per model.
+
+It may re-enter a lock it already holds. Code that takes the tree lock and might write a
+property, or run user code that does, calls `acquireWriteLock()` first, as
+`Context.transaction` does.
+
+`SWIFT_MODEL_LOCK_ORDER=trap` checks this on every acquisition and stops at the first one
+out of order. `scripts/test` and CI's macOS jobs set it (Apple platforms only: elsewhere
+`NSRecursiveLock` can't be subclassed). `log` prints each distinct stack and carries
+on: use it to survey a change. A wrong order is found on one thread, every run, without
+the race that turns it into a deadlock, but only on code paths a test runs. When it's off,
+the locks are plain `NSRecursiveLock`s.
+
+Not checked: the order between two trees' locks (a model grafted into another tree keeps
+its own lock), and the small leaf locks (`racyLock`, `parentsLock`, `LockedValue`, …).
+
 ## Global-job routing (`GlobalJobRouting.swift`)
 
 A plain `Task {}` doesn't inherit a task-executor preference (SE-0417), so its jobs go to the global executor, which the drive can't count. Third-party operators start such tasks internally (AsyncAlgorithms' `combineLatest`, `merge`, `zip`, `debounce`, …; upstream apple/swift-async-algorithms#341), so a write → operator task → model consumer chain had a hop `settle()` couldn't see. On a loaded machine `settle()` returned before a `TestClock` sleep behind the operator was registered, and the following `advance` missed it.

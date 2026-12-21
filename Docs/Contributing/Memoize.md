@@ -102,8 +102,12 @@ for an expensive memoize is in the app.
 
 ## Known gaps
 
-- Hazards 17, 21 and 22 are pinned only by stress tests. 21 and 22 are lock-order
-  inversions, which a lock-order checker would catch on one thread, every run.
+- Hazard 17 is pinned only by a stress test.
+- Hazards 21 and 22 are lock-order inversions. `LockOrder` (see
+  [TestInfrastructure.md](TestInfrastructure.md#lock-order)) now stops any test that takes
+  the locks in the wrong order, on one thread. But since the first evaluation runs without
+  the tree lock (hazard 10), removing the write lock that `memoize` takes on first access
+  no longer causes an inversion in any test, so nothing pins that line.
 
 ## Writing a memoize test
 
