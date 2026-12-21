@@ -1,7 +1,6 @@
 import Testing
 @testable import SwiftModel
 import ConcurrencyExtras
-import Clocks
 import Foundation
 import IssueReporting
 
@@ -56,18 +55,15 @@ struct TeardownWorkTests {
     // and steps forward only as the test advances it — deterministic, no polling.
     @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
     @Test func fadeParksOnFrozenClockAndStepsWithIt() async {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let events = TestProbe()
         let host = PlayerHost(player: FadingPlayer(events: events)).withAnchor {
             $0.continuousClock = clock
         }
 
         host.player = nil
-        for _ in 1...9 {
-            await settle()                               // fade parked on its next sleep
-            await clock.advance(by: .milliseconds(30))
-        }
-        await settle()
+        await expect(host.player == nil)
+        await clock.advance(by: .milliseconds(9 * 30))   // nine steps
         #expect(events.count == 0)                       // one step left: still fading
 
         await clock.advance(by: .milliseconds(30))
@@ -82,7 +78,7 @@ struct TeardownWorkTests {
         await withIssueReporters([reporter]) {
             await withModelTesting {
                 let host = PlayerHost(player: FadingPlayer(events: TestProbe())).withAnchor {
-                    $0.continuousClock = TestClock()
+                    $0.continuousClock = ModelTestClock()
                 }
                 host.player = nil
                 await settle()
@@ -101,7 +97,7 @@ struct TeardownWorkTests {
         await withIssueReporters([reporter]) {
             await withModelTesting {
                 _ = PlayerHost(player: FadingPlayer(events: events)).withAnchor {
-                    $0.continuousClock = TestClock()
+                    $0.continuousClock = ModelTestClock()
                 }
             }
         }
@@ -118,7 +114,7 @@ extension TeardownWorkTests {
         let released = LockIsolated(false)
         await withModelTesting {
             _ = ReleasingPlayer(released: released).withAnchor {
-                $0.continuousClock = TestClock()
+                $0.continuousClock = ModelTestClock()
             }
         }
         #expect(released.value)

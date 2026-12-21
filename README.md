@@ -134,7 +134,7 @@ Because tests assert the *outcome* — not the sequence of steps that produced i
 
 **[The model hierarchy](Docs/Hierarchy.md)** — typed events up and down the tree, top-down environment and bottom-up preferences, and `mapHierarchy` / `reduceHierarchy` for querying state across any region.
 
-**[Testing](Docs/Testing.md)** — `expect { }`, `settle()`, `require()`, `TestProbe`, exhaustivity control per category, time-control with `TestClock`, and `withModelTesting` for non-trait contexts.
+**[Testing](Docs/Testing.md)** — `expect { }`, `settle()`, `require()`, `TestProbe`, exhaustivity control per category, time-control with `ModelTestClock`, and `withModelTesting` for non-trait contexts.
 
 **[Debugging](Docs/Debugging.md)** — `withDebug()`, diff styles, trigger tracing, and `DebugOptions` for `memoize`, `Observed`, and `observeModifications`.
 

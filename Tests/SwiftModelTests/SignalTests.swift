@@ -1,7 +1,6 @@
 import Testing
 @testable import SwiftModel
 import ConcurrencyExtras
-import Clocks
 import Foundation
 import IssueReporting
 
@@ -160,7 +159,7 @@ struct SignalTests {
     @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
     @Test func cancellingTheCallerCancelsItsRuns() async {
         let log = LockIsolated<[String]>([])
-        let model = Parking(log: log).withAnchor { $0.continuousClock = TestClock() }
+        let model = Parking(log: log).withAnchor { $0.continuousClock = ModelTestClock() }
 
         let caller = Task { await model.node.signal(Lifecycle.flush) }
         await settle()                                   // run 1 parked on the frozen clock
@@ -172,7 +171,7 @@ struct SignalTests {
     @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
     @Test func cancelPreviousCancelsTheRunningOne() async {
         let log = LockIsolated<[String]>([])
-        let model = Parking(log: log).withAnchor { $0.continuousClock = TestClock() }
+        let model = Parking(log: log).withAnchor { $0.continuousClock = ModelTestClock() }
 
         let first = Task { await model.node.signal(Lifecycle.flush) }
         await settle()                                   // run 1 parked on the frozen clock
