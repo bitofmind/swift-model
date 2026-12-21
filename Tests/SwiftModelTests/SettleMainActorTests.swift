@@ -52,6 +52,19 @@ struct SettleMainActorTests {
         }
     }
 
+    @Test func requireWaitsForABusyMainThread() async throws {
+        try await TestAccessOverrides.$expectGraceNanoseconds.withValue(30_000_000) {
+            let model = MainActorWorkModel().withAnchor()
+            await settle()
+            async let busy: Void = blockMainThread(0.15, times: 6)
+            await visitMainActor()
+            model.start(.onMainActor)
+            let done = try await require(model.done == 1 ? model.done : nil)
+            #expect(done == 1)
+            await busy
+        }
+    }
+
     @Test func passingThroughTheMainQueueCanBeCancelled() async {
         async let busy: Void = blockMainThread(0.5, times: 1)
         await visitMainActor()
