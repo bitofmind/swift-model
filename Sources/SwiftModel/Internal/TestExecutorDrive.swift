@@ -1,4 +1,5 @@
 import Foundation
+import ConcurrencyExtras
 #if canImport(Dispatch)
 import Dispatch
 #endif
@@ -712,7 +713,11 @@ extension TestAccess {
                     let lastActivity = max(self._lastActivityNsLocked, exec.activityNs)
                     let sinceActivity = _drainMonotonicNs() &- lastActivity
                     if sinceActivity >= graceNs {
-                        return .reached   // idle, and no activity of any kind for a full grace window
+                        // Idle, and no activity of any kind for a full grace window. Main-actor
+                        // jobs aren't counted, though, and a busy main thread can hold one back
+                        // for longer than any grace.
+                        if await self._mainQueueStaysSilent(exec, since: lastActivity) { return .reached }
+                        continue
                     }
                     // Idle but recent activity — wait out the remainder of the
                     // grace (non-starvable), then re-check; a resuming task will
@@ -724,6 +729,48 @@ extension TestAccess {
         }
         #endif
         return .reached
+    }
+
+    #if canImport(Dispatch)
+    /// Whether the main queue holds no work of this test: false as soon as going through it
+    /// brings any activity, or on cancellation.
+    ///
+    /// The main queue runs in order, so once a job enqueued now has run, everything that was
+    /// waiting there has run too. A main-actor task may go round again without doing anything
+    /// the harness sees (a `Task.yield()`), hence several rounds. With a free main thread they
+    /// take microseconds each.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+    private func _mainQueueStaysSilent(_ exec: _DrainTestExecutor, since lastActivity: UInt64) async -> Bool {
+        for _ in 0..<20 {
+            await Self._passThroughMainQueue()
+            if Task.isCancelled { return false }
+            guard exec.isExecutorIdle, backgroundCall.isIdle, context.mainCallQueue.isIdle, !hasPendingStartWork,
+                  max(_lastActivityNsLocked, exec.activityNs) == lastActivity else { return false }
+        }
+        return true
+    }
+    #endif
+
+    /// Returns when a main-actor job enqueued now has run, or when cancelled: a main thread
+    /// that is stuck for good must not keep a wait alive past the test's time limit.
+    static func _passThroughMainQueue() async {
+        let waiting = LockIsolated<(done: Bool, continuation: CheckedContinuation<Void, Never>?)>((false, nil))
+        let finish: @Sendable () -> Void = {
+            waiting.withValue { state in
+                defer { state = (true, nil) }
+                return state.continuation
+            }?.resume()
+        }
+        Task.detached { @MainActor in finish() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let done = waiting.withValue { state in
+                    if !state.done { state.continuation = continuation }
+                    return state.done
+                }
+                if done { continuation.resume() }
+            }
+        } onCancel: { finish() }
     }
 
     /// How often `_driveToStableFixpoint` re-checks while the only thing keeping the model
@@ -825,7 +872,7 @@ extension TestAccess {
     /// is the discriminator and `_driveCeilingDeadlineNs` the termination
     /// backstop.)
     static var _expectGraceNs: UInt64 {
-        UInt64(2_000_000_000 * ModelTestingTraitOptions.timeoutScale)
+        TestAccessOverrides.expectGraceNanoseconds ?? UInt64(2_000_000_000 * ModelTestingTraitOptions.timeoutScale)
     }
 
     /// How long THIS test must show no activity of its own (executor, model writes and
