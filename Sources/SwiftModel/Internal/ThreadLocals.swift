@@ -20,6 +20,8 @@ import Foundation
 /// Fields off both paths keep the default checking.
 @usableFromInline
 final class ThreadLocals: @unchecked Sendable {
+    /// The ranked locks this thread holds. Only used while `LockOrder` is on.
+    var heldLocks: [LockOrder.Held] = []
     @exclusivity(unchecked) var postTransactions: [(inout [() -> Void]) -> Void]? = nil
     @exclusivity(unchecked) @usableFromInline var forceDirectAccess = false
     /// Set by the public `withUntrackedModelReads { }` scope. While `true`, the

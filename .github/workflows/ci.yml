@@ -58,6 +58,7 @@ jobs:
         # `swift test --filter SwiftModelBenchmarkTests`).
         env:
           SWIFT_MODEL_TIMEOUT_SCALE: "3"
+          SWIFT_MODEL_LOCK_ORDER: trap
         run: swift test ${{ matrix.flag }} --skip SwiftModelBenchmarkTests
 
   tsan:
@@ -98,6 +99,7 @@ jobs:
       - name: Build and test under ThreadSanitizer (parallel)
         env:
           SWIFT_MODEL_TIMEOUT_SCALE: "6"
+          SWIFT_MODEL_LOCK_ORDER: trap
         run: |
           set -o pipefail
           swift test --parallel \
@@ -204,6 +206,7 @@ jobs:
         # occurrences), so it keeps calling `swift test` directly.
         env:
           SWIFT_MODEL_TIMEOUT_SCALE: "3"
+          SWIFT_MODEL_LOCK_ORDER: trap
         run: scripts/ci-test ${{ matrix.flag }} --skip SwiftModelBenchmarkTests
 
   android:
