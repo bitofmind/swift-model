@@ -656,9 +656,10 @@ private extension ModelNode {
                 // then the only notifier: a dirty read writes its fresh value back silently.
                 let isCoalesced = useCoalescing
 
-                // The last value `produce()` returned, served instead of re-producing once
-                // this model has been torn down (see the destructed check below).
-                let lastProduced = LockedValue<T?>(nil)
+                // The last value `produce()` returned, with its version: served instead of
+                // re-producing once this model has been torn down (see the destructed check
+                // below), and stored if a re-evaluation overtook the first evaluation.
+                let lastProduced = LockedValue<(value: T, version: UInt64)?>(nil)
 
                 // Set by the first commit. After it, a missing entry means `resetMemoization` or
                 // a teardown removed it (and cancelled this tracking), so a re-evaluation that was
@@ -671,11 +672,17 @@ private extension ModelNode {
                 ///
                 /// Called by `update()` for the first evaluation and every background
                 /// re-evaluation, and (as `entry.onUpdate`) by a dirty read in uncoalesced mode.
-                @Sendable func commit(_ value: T, version: UInt64) {
+                /// With `onlyIfFirst`, it does nothing once there has been a commit.
+                @Sendable func commit(_ value: T, version: UInt64, onlyIfFirst: Bool = false) {
                     var postLockCallbacks: [() -> Void] = []
+                    var isSuperfluous = false
 
                     context.lock {
                         let entry = context._memoizeCache[key]
+                        if onlyIfFirst, hasInitialized.value {
+                            isSuperfluous = true
+                            return
+                        }
 
                         // Once the entry was removed (by resetMemoization, or by a teardown that
                         // cancelled this tracking), don't create one: nothing would keep it fresh.
@@ -743,6 +750,8 @@ private extension ModelNode {
                         }
                     }
 
+                    if isSuperfluous { return }
+
                     for callback in postLockCallbacks { callback() }
 
 #if DEBUG
@@ -759,7 +768,7 @@ private extension ModelNode {
 #endif
                 }
 
-                return update(
+                let tracking = update(
                     initial: true,
                     isSame: nil,
                     useCoalescing: useCoalescing,
@@ -810,7 +819,7 @@ private extension ModelNode {
                     // result would be discarded anyway (the cache is gone), so serve the
                     // last produced value.
                     if isTornDown, let last = lastProduced.value {
-                        return (last, version)
+                        return (last.value, version)
                     }
                     if !threadLocals.isInsideAsyncPerformUpdate, let entry = entry, !entry.isDirty {
                         return (entry.value as! T, version)
@@ -821,11 +830,21 @@ private extension ModelNode {
                     let value = threadLocals.withValue(false, at: \.isInsideMemoizeProduce) {
                         produceRegisteringDependencies()
                     }
-                    lastProduced.setValue(value)
+                    lastProduced.setValue((value, version))
                     return (value, version)
                 } onUpdate: { @Sendable produced in
                     commit(produced.value, version: produced.version)
                 }
+
+                // A dependency changed during the first evaluation, and the re-evaluation that
+                // started overtook it: `update()` dropped the first result as outdated, but the
+                // re-evaluation may not have stored its own yet. Store a value now, so there is
+                // an entry for the cancellable below and for changes to mark dirty. It starts
+                // dirty (the change was counted), and the re-evaluation replaces it.
+                if let last = lastProduced.value {
+                    commit(last.value, version: last.version, onlyIfFirst: true)
+                }
+                return tracking
             }()
 
             // Wire up the forceNext box so that didModifyCallback can signal memoize's update()
@@ -846,8 +865,8 @@ private extension ModelNode {
             }
 #endif
 
-            // Hand the entry its cancellable. There may be no entry: produce() called
-            // resetMemoization, or the model was torn down during this first evaluation. Then
+            // Hand the entry its cancellable. There may be no entry: resetMemoization removed it,
+            // or the model was torn down during this first evaluation. Then
             // nothing else will cancel this tracking, so cancel it here, and compute uncached.
             let (hasEntry, value): (Bool, T?) = context.lock {
                 guard var entry = context._memoizeCache[key] else { return (false, nil) }
