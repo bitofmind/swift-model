@@ -7,7 +7,7 @@ import Dependencies
 @Suite(.modelTesting)
 struct RecordMeetingTests {
     @Test func testTimer() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onSave = TestProbe()
 
         let recordMeeting = RecordMeeting(
@@ -74,7 +74,7 @@ struct RecordMeetingTests {
     }
 
     @Test(.modelTesting(exhaustivity: .off)) func testRecordTranscript() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onSave = TestProbe()
 
         let recordMeeting = RecordMeeting(
@@ -114,7 +114,7 @@ struct RecordMeetingTests {
     }
 
     @Test func testEndMeetingSave() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onSave = TestProbe()
 
         let recordMeeting = RecordMeeting(
@@ -136,7 +136,7 @@ struct RecordMeetingTests {
     }
 
     @Test func testEndMeetingDiscard() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onDiscard = TestProbe()
 
         let recordMeeting = RecordMeeting(
@@ -156,7 +156,7 @@ struct RecordMeetingTests {
     }
 
     @Test func testNextSpeaker() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onSave = TestProbe()
 
         let recordMeeting = RecordMeeting(
@@ -197,7 +197,7 @@ struct RecordMeetingTests {
     }
 
     @Test func testSpeechRecognitionFailure_Continue() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onSave = TestProbe()
 
         let recordMeeting = RecordMeeting(
@@ -249,7 +249,7 @@ struct RecordMeetingTests {
     }
 
     @Test func testSpeechRecognitionFailure_Discard() async throws {
-        let clock = TestClock()
+        let clock = ModelTestClock()
         let onDiscard = TestProbe()
 
         let recordMeeting = RecordMeeting(

@@ -194,4 +194,4 @@ based on evidence and progress, not wall-clock time.
 | [Docs/Contributing/TestInfrastructure.md](Docs/Contributing/TestInfrastructure.md) | Touching `Sources/SwiftModel/Testing/`, writing lifecycle tests, investigating a flaky or timing-out test |
 | [Docs/Contributing/CI.md](Docs/Contributing/CI.md) | A CI job fails, or changing the workflow, platform conditions or `scripts/ci-test` |
 | [Docs/Contributing/Releasing.md](Docs/Contributing/Releasing.md) | Cutting a release |
-| [Docs/test-determinism-executor-drain.md](Docs/test-determinism-executor-drain.md) | Deep history of the executor-drive test design |
+| [Docs/Contributing/TestDeterminismHistory.md](Docs/Contributing/TestDeterminismHistory.md) | History only: how the executor-drive test design came about |

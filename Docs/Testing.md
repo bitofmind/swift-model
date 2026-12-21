@@ -464,28 +464,38 @@ await settle { !model.timedOut }   // quiet, and still not timed out
 
 ### Time control
 
-Inject a clock to test timers without real delays. A `TestClock` (from [swift-clocks](https://github.com/pointfreeco/swift-clocks)) advances explicitly; an `ImmediateClock` fires everything synchronously when you only care about the end state:
+Inject a `ModelTestClock` to test timers without real delays. Time stands still until the test advances it:
 
 ```swift
-let clock = TestClock()
+let clock = ModelTestClock()
 let model = TimerModel().withAnchor { $0.continuousClock = clock }
 
-await settle()   // the timer has registered its first sleep
-await clock.advance(by: .seconds(1))
-await expect(model.secondsElapsed == 1)
+await clock.advance(by: .seconds(3))   // ticks at 1, 2 and 3 seconds
+await expect(model.secondsElapsed == 3)
 ```
 
-A `TestClock` only wakes sleeps that were already registered when you call `advance`. A sleep that starts later gets its deadline from the clock's advanced time, so the advance never reaches it and the test waits until it times out. Call `settle()` before each `advance` so the model's tasks reach their `sleep` first.
+`advance` wakes one sleep at a time, each at its own deadline, and lets the model finish what that starts before it wakes the next. It also waits for the model before it starts and before it returns, so you don't need `settle()` around it. Unlike `settle()`, it doesn't clear changes the test hasn't asserted.
 
-Prefer `TestClock` for anything that sleeps inside model work. `ImmediateClock` "sleeps" by awaiting detached background tasks, which run outside the test's scheduler and can starve when tests run in parallel.
+If your app has its own clock type, conform its test clock to `SteppableTestClock` to get the same `advance(to:)`. The protocol has three members: the next deadline, waking one sleeper, and whether a given task is asleep. It doesn't refine Swift's `Clock`, so a clock built on `Date` can conform too:
+
+```swift
+extension MyTestClock: SteppableTestClock {
+    var nextDeadline: Date? { … }                                   // earliest deadline of all sleeps
+    func wakeNext(through limit: Date) -> TestClockSleeper? { … }   // move the time there, wake that one
+    func isSleeping(_ sleeper: TestClockSleeper) -> Bool { … }
+}
+```
+
+Read `TestClockSleeper.current` inside the clock's sleep, and store it with the sleep.
+
+The clocks in [swift-clocks](https://github.com/pointfreeco/swift-clocks) work as well, with two things to know. Its `TestClock` only wakes sleeps that were already registered when you call `advance`, so call `settle()` before each `advance`. Its `ImmediateClock` "sleeps" by awaiting detached background tasks, which run outside the test's scheduler and can starve when tests run in parallel.
 
 ### Signals and teardown work
 
-`await node.signal(…)` returns once every handler it reached has finished, so you can assert on the result right after it. Work started by `onTeardown` or a handler's final `.removed` call runs on the test's executor even though its model is gone. `settle()` waits for it, and if the test removed the model and the work is still running when the test ends, it's reported as an active task. A fade parked on a `TestClock` steps forward as you advance the clock:
+`await node.signal(…)` returns once every handler it reached has finished, so you can assert on the result right after it. Work started by `onTeardown` or a handler's final `.removed` call runs on the test's executor even though its model is gone. `settle()` waits for it, and if the test removed the model and the work is still running when the test ends, it's reported as an active task. A fade parked on a `ModelTestClock` steps forward as you advance the clock:
 
 ```swift
 host.player = nil                             // starts the player's onTeardown fade
-await settle()                                // fade parked on its next sleep
 await clock.advance(by: .seconds(1))
 await expect(events.wasCalled(with: "stopped"))
 ```

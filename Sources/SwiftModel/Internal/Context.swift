@@ -2538,7 +2538,7 @@ extension Context {
     @usableFromInline
     final class Reference: @unchecked Sendable {
         let modelID: ModelID
-        private let lock = NSRecursiveLock()
+        private let lock = LockOrder.makeLock(.reference)
         @exclusivity(unchecked) private weak var _context: Context<M>?
         /// Strong reference to the live context's hierarchy lock, maintained in exact
         /// lockstep with `_context` (set in `setContext`, cleared in

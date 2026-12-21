@@ -127,6 +127,9 @@ enum TestAccessOverrides {
     /// Meta-test override for how long a test must be quiet on its own before an unmet
     /// `expect` fails while other tests are busy (`TestAccess._expectOwnQuietBoundNs`).
     @TaskLocal static var expectOwnQuietBoundNanoseconds: UInt64? = nil
+    /// Meta-test override for the silence `expect` requires before it fails
+    /// (`TestAccess._expectGraceNs`).
+    @TaskLocal static var expectGraceNanoseconds: UInt64? = nil
 }
 
 // Key for tracking context storage writes on dependency models (which have no root-relative keypath).
@@ -146,7 +149,7 @@ private struct DependencyMetadataKey: Hashable, @unchecked Sendable {
 }
 
 final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
-    let lock = NSRecursiveLock()
+    let lock = LockOrder.makeLock(.testAccess)
     let context: Context<Root>
 
     // The most recent fully-settled snapshot of the root model. Updated by didModify
@@ -533,7 +536,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         lastState = model.mirrorCopy
         self.fileAndLine = fileAndLine
         self.tickScheduler = tickScheduler
-        context = Context(model: model, lock: NSRecursiveLock(), dependencies: dependencies, parent: nil)
+        context = Context(model: model, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
 
         super.init(useWeakReference: true, ownsWriteLock: true)
 

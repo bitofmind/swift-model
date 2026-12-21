@@ -114,7 +114,7 @@ extension Model {
     func _returningAnchor(function: String, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
         assertInitialState(function: function)
         let context = ModelOption.$current.withValue(ModelOption.current.union(options)) {
-            Context(model: self, lock: NSRecursiveLock(), dependencies: dependencies, parent: nil)
+            Context(model: self, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
         }
         var model = self
         model.withContextAdded(context: context)

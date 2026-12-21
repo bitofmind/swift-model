@@ -6,6 +6,15 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- **`ModelTestClock`, a test clock that waits for the model, and the `SteppableTestClock` protocol behind it.** `await clock.advance(by: .seconds(3))` moves the time one sleep at a time and lets the model finish what each wake-up starts before the next one. A one-second timer ticks three times, with no `settle()` before or after. Main-actor tasks are waited for too. Unlike `settle()`, it doesn't clear changes the test hasn't asserted. If you have your own clock type, conform it to `SteppableTestClock` (three members) and it gets the same `advance(to:)`.
+
+### Fixed
+
+- **A test could deadlock when a dependency model wrote state in its `onActivate()`.** A dependency model is set up on first use, with the model tree's lock held. A write in its `onActivate()` then waited for the test's own lock, while a model task writing on another thread held that lock and waited for the tree's. The setup now takes the locks in the same order as every other write. Tests only: apps don't have the second lock.
+- **`settle()` waits for main-actor work when the main thread is busy.** SwiftModel can count a test model's background work, but not its main-actor jobs, so it waited for 30 ms of silence instead. On a loaded machine a `@MainActor` task, or a task that calls a main-actor function, could be held back for longer than that, and `settle()` returned before it had run. A failing `expect` had the same flaw, with a silence of 2 seconds. Both now go through the main queue before they decide. Tests need no change.
+
 ---
 
 ## [1.13.1] — Fix a memoize that could keep an old value

@@ -32,7 +32,29 @@ Direct use of `ModelTester(model, ...)` (requires `@testable import SwiftModel`)
 
 A per-test 30 s wall-clock cap is enforced by the `.modelTesting` trait. Hangs surface as `[TRAIT timeout]` rather than freezing CI. Override the absolute value via the `SWIFT_MODEL_TEST_TIMEOUT` env var (seconds, float).
 
-**`SWIFT_MODEL_TIMEOUT_SCALE`** — multiplier on every test-infrastructure timeout: `expect` (5 s default), in-test `settle` (5 s), cleanup `settle` (25 s), trait cap (30 s), `waitUntil`'s drive backstop (120 s), the drive's termination ceiling (2× the trait ceiling), the meta-test bounds, and **every `waitUntil` call** (default 5 s and any explicit `timeout:` arg). Note the drive's *fail* verdicts are evidence-based, not wall-clock (runaway-fire bound; see `Docs/test-determinism-executor-drain.md` Update 27) — the scale only stretches backstops and budgets, never the discriminator. Defaults to `1.0` for fast local feedback. CI sets this to `3` so the `.deferential` `.background` QoS callbacks have wall-clock to actually fire on small parallel-saturated runners. Bump to 2–4 in any environment where you see meta-test or budget timeouts that aren't real bugs. Explicit `waitUntil(..., timeout: X)` is scaled too — that's deliberate, so individual tests don't need to know about CI tolerance.
+**`SWIFT_MODEL_TIMEOUT_SCALE`** — multiplier on every test-infrastructure timeout: `expect` (5 s default), in-test `settle` (5 s), cleanup `settle` (25 s), trait cap (30 s), `waitUntil`'s drive backstop (120 s), the drive's termination ceiling (2× the trait ceiling), the meta-test bounds, and **every `waitUntil` call** (default 5 s and any explicit `timeout:` arg). Note the drive's *fail* verdicts are evidence-based, not wall-clock (runaway-fire bound; see `Docs/Contributing/TestDeterminismHistory.md` Update 27) — the scale only stretches backstops and budgets, never the discriminator. Defaults to `1.0` for fast local feedback. CI sets this to `3` so the `.deferential` `.background` QoS callbacks have wall-clock to actually fire on small parallel-saturated runners. Bump to 2–4 in any environment where you see meta-test or budget timeouts that aren't real bugs. Explicit `waitUntil(..., timeout: X)` is scaled too — that's deliberate, so individual tests don't need to know about CI tolerance.
+
+## Lock order
+
+A thread takes SwiftModel's locks in this order (`LockRank` in `LockOrder.swift`):
+
+1. `TestAccess.lock`, the test harness's record of the model. Tests only.
+2. `AnyContext.lock`, one per model tree.
+3. `Context.Reference.lock`, one per model.
+
+It may re-enter a lock it already holds. Code that takes the tree lock and might write a
+property, or run user code that does, calls `acquireWriteLock()` first, as
+`Context.transaction` does.
+
+`SWIFT_MODEL_LOCK_ORDER=trap` checks this on every acquisition and stops at the first one
+out of order. `scripts/test` and CI's macOS jobs set it (Apple platforms only: elsewhere
+`NSRecursiveLock` can't be subclassed). `log` prints each distinct stack and carries
+on: use it to survey a change. A wrong order is found on one thread, every run, without
+the race that turns it into a deadlock, but only on code paths a test runs. When it's off,
+the locks are plain `NSRecursiveLock`s.
+
+Not checked: the order between two trees' locks (a model grafted into another tree keeps
+its own lock), and the small leaf locks (`racyLock`, `parentsLock`, `LockedValue`, …).
 
 ## Global-job routing (`GlobalJobRouting.swift`)
 
@@ -76,6 +98,14 @@ list — `ClockTests.testImmediateClock`, `ChildActivationTaskTests.childTasksCo
 — are now stable on the drive via two distinct mechanisms, because they were two
 distinct classes of problem:
 
+- **Main-actor work can't be counted.** A main-actor job goes straight to the main queue
+  and no hook reports it, so an idle executor plus a grace of silence also describes a
+  model whose next step is stuck behind a busy main thread. Before
+  `_driveToStableFixpoint` says `.reached` it therefore goes through the main queue
+  (`_mainQueueStaysSilent`): the queue runs in order, so once a job enqueued now has run,
+  so has everything that waited there. Twenty rounds without any activity are required,
+  because a task may go round again (`Task.yield()`) without doing anything visible.
+  Pinned by `SettleMainActorTests`.
 - **Premature-fixpoint (work routed *through* the executor)** — `testImmediateClock`
   and `childTasksCompleteBeforeTeardown`. Their pending work (immediate-clock ticks,
   child activation tasks) runs on the drain executor, so it's countable. Fixed by the
@@ -109,7 +139,7 @@ The remaining flake surface is tests where the assertion's success depends on a 
   • `DualRegistrarTests.testObservedStreamWithModelAccessingObservable` — Observable interop, not officially supported. Listed for completeness; expected to flake.
   • `UpdateStreamTests.testRaceVariant` (and `testRace`) — two unstructured `Task {}` (one writes `count = 7`, one starts a `forEach(Observed)` collector) racing the Observed registration gap; asserts convergence (`counts.last == 7`). A lost update in the gap (rare, ~per-1000) fails it. Pre-existing on both flag states; not specific to the executor-drive.
 
-These are a small remnant of a much larger tail that the executor-drive removed: on the legacy wall-clock path (which now survives only as the automatic fallback for test hosts that can't run the drive — pre-macOS-15 / pre-iOS-18 / older Swift / WASM), the dev-machine `--parallel` flake population was ~5–10× larger. The drive is the unconditional default wherever it can run; there is no opt-out flag. See `Docs/test-determinism-executor-drain.md`.
+These are a small remnant of a much larger tail that the executor-drive removed: on the legacy wall-clock path (which now survives only as the automatic fallback for test hosts that can't run the drive — pre-macOS-15 / pre-iOS-18 / older Swift / WASM), the dev-machine `--parallel` flake population was ~5–10× larger. The drive is the unconditional default wherever it can run; there is no opt-out flag. See `Docs/Contributing/TestDeterminismHistory.md`.
 
 When investigating new load flakes, check first whether the test matches this pattern (asserting a property whose truth requires N cooperative-pool slots to land within a fixed wall-clock budget, or relying on coalescing/observation timing that the cooperative scheduler doesn't guarantee) before chasing a library bug.
 
