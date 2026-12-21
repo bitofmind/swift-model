@@ -22,6 +22,9 @@ enum LockRank: Int, Sendable {
 /// Turned on with `SWIFT_MODEL_LOCK_ORDER`: `trap` stops the process at the first
 /// acquisition out of order, `log` prints each distinct one and carries on. When it's off
 /// (the default) the locks are plain `NSRecursiveLock`s, so it costs nothing.
+///
+/// Apple platforms only: elsewhere `NSRecursiveLock` can't be subclassed. The order is the
+/// same code everywhere, so the macOS runs cover it.
 enum LockOrder {
     enum Mode: Sendable { case off, log, trap }
 
@@ -34,10 +37,10 @@ enum LockOrder {
     }()
 
     static func makeLock(_ rank: LockRank) -> NSRecursiveLock {
-        #if os(WASI)
-        NSRecursiveLock()  // one thread: nothing to deadlock with, and no `Thread` for the report
-        #else
+        #if canImport(ObjectiveC)
         mode == .off ? NSRecursiveLock() : OrderedRecursiveLock(rank: rank)
+        #else
+        NSRecursiveLock()  // swift-corelibs-foundation's can't be subclassed
         #endif
     }
 
@@ -55,7 +58,7 @@ enum LockOrder {
         !held.contains { $0.id == id } && held.contains { $0.rank.rawValue > rank.rawValue || ($0.rank == rank && rank != .tree) }
     }
 
-    #if !os(WASI)
+    #if canImport(ObjectiveC)
     private static let reported = LockedValue<Set<[UInt]>>([])
 
     static func violation(acquiring rank: LockRank, holding held: [Held]) {
@@ -69,7 +72,7 @@ enum LockOrder {
     #endif
 }
 
-#if !os(WASI)
+#if canImport(ObjectiveC)
 
 /// `NSRecursiveLock` that checks `LockOrder` before it blocks, so an inversion is named even
 /// on the run where it would have deadlocked.

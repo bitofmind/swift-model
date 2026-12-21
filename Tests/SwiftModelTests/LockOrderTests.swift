@@ -5,7 +5,7 @@ import Dependencies
 @testable import SwiftModel
 
 /// The rule `LockOrder` checks. The suite itself runs with `SWIFT_MODEL_LOCK_ORDER=trap`
-/// (`scripts/test`, CI), which applies it to every lock taken by every test.
+/// (`scripts/test` and CI's macOS jobs), which applies it to every lock taken by every test.
 struct LockOrderTests {
     private final class Lock {}
 
@@ -41,6 +41,7 @@ struct LockOrderTests {
         #expect(!isOutOfOrder(.tree, Lock(), holding: [held(Lock(), .tree)]))
     }
 
+    #if canImport(ObjectiveC)
     /// The bookkeeping behind the rule: what a thread holds, through re-entry and release.
     @Test func heldLocksFollowLockAndUnlock() {
         let outer = OrderedRecursiveLock(rank: .testAccess)
@@ -57,4 +58,5 @@ struct LockOrderTests {
         }
         #expect(threadLocals.heldLocks.count == before)
     }
+    #endif
 }

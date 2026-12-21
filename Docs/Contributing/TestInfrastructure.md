@@ -47,7 +47,8 @@ property, or run user code that does, calls `acquireWriteLock()` first, as
 `Context.transaction` does.
 
 `SWIFT_MODEL_LOCK_ORDER=trap` checks this on every acquisition and stops at the first one
-out of order. `scripts/test` and CI set it. `log` prints each distinct stack and carries
+out of order. `scripts/test` and CI's macOS jobs set it (Apple platforms only: elsewhere
+`NSRecursiveLock` can't be subclassed). `log` prints each distinct stack and carries
 on: use it to survey a change. A wrong order is found on one thread, every run, without
 the race that turns it into a deadlock, but only on code paths a test runs. When it's off,
 the locks are plain `NSRecursiveLock`s.
