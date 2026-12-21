@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cut a SwiftModel release from the CHANGELOG's [Unreleased] section.
+# Cut a SwiftModel release from the unreleased changes in Changes/*.md.
 #
 # Usage:
 #   scripts/release <version> "<short title>" [--dry-run] [--yes]
@@ -9,9 +9,9 @@
 #
 # Mirrors how 1.0.0–1.0.3 were cut manually:
 #   1. Preflight: clean tree on an up-to-date `main`, `gh` authed, version not
-#      yet tagged, CHANGELOG has a non-empty [Unreleased] section.
-#   2. Stamps CHANGELOG.md: "## [Unreleased]" becomes "## [<version>] — <title>"
-#      with a fresh empty [Unreleased] section inserted above it.
+#      yet tagged, and there are unreleased changes (scripts/changelog).
+#   2. Moves the changes into CHANGELOG.md under "## [<version>] — <title>"
+#      and deletes their files.
 #   3. Commits as "Add <version> changelog entry" and pushes to main.
 #   4. Waits for the CI run on that push to finish — aborts before tagging if
 #      it fails.
@@ -68,17 +68,8 @@ if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
     exit 1
 fi
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not authenticated" >&2; exit 1; }
-grep -q '^## \[Unreleased\]' CHANGELOG.md || { echo "error: no [Unreleased] section in CHANGELOG.md" >&2; exit 1; }
-
-# Extract the [Unreleased] body (everything up to the next "## [" heading).
-UNRELEASED_BODY="$(awk '/^## \[Unreleased\]/{flag=1; next} /^## \[/{flag=0} flag' CHANGELOG.md)"
-if ! printf '%s\n' "$UNRELEASED_BODY" | grep -q '[^[:space:]-]'; then
-    echo "error: [Unreleased] section is empty — nothing to release" >&2
-    exit 1
-fi
-
-# Release notes: the section body minus the trailing "---" separators.
-NOTES="$(printf '%s\n' "$UNRELEASED_BODY" | sed -e '/^---$/d' | sed -e '/./,$!d')"
+# Release notes: every unreleased change. Fails when there are none.
+NOTES="$(scripts/changelog)"
 
 echo "Release:  $VERSION — $TITLE"
 echo "Tagging:  $(git rev-parse --short HEAD) + the changelog commit"
@@ -99,20 +90,9 @@ fi
 
 # ── Stamp CHANGELOG ──────────────────────────────────────────────────────────
 
-awk -v ver="$VERSION" -v title="$TITLE" '
-    /^## \[Unreleased\]$/ && !done {
-        print "## [Unreleased]"
-        print ""
-        print "---"
-        print ""
-        print "## [" ver "] — " title
-        done=1
-        next
-    }
-    { print }
-' CHANGELOG.md > CHANGELOG.md.tmp && mv CHANGELOG.md.tmp CHANGELOG.md
+scripts/changelog --stamp "$VERSION" "$TITLE"
 
-git add CHANGELOG.md
+git add -A CHANGELOG.md Changes
 git commit -m "Add $VERSION changelog entry"
 git push origin main
 SHA="$(git rev-parse HEAD)"
