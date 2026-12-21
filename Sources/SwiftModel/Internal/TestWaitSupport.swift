@@ -92,7 +92,7 @@ extension TestAccess {
         // `.background` quiet-check (which macOS starves under parallel load,
         // the root cause of the false `settle() timed out`). Waits as long as
         // necessary; only a genuine deadlock (no fixpoint within the watchdog)
-        // fails. See docs/test-determinism-executor-drain.md.
+        // fails. See Docs/Contributing/TestDeterminismHistory.md.
         if _isExecutorDriveActive {
             let outcome = await _driveToStableFixpoint(
                 hangDeadlineNs: _driveCeilingDeadlineNs(),
@@ -275,7 +275,7 @@ extension TestAccess {
              A reactive source (node.forEach / node.onChange) that keeps firing never reaches a
              fixpoint. It almost certainly emits a non-isSame value each evaluation, or sits in a
              feedback loop (a write that re-triggers it). Make the emitted value isSame/Equatable-
-             stable, or break the cycle. See Docs/test-determinism-executor-drain.md.
+             stable, or break the cycle.
         """
     }
 }
