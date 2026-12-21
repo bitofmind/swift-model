@@ -165,8 +165,13 @@ based on evidence and progress, not wall-clock time.
   anywhere here: code, comments, test fixtures, docs, `CHANGELOG.md`, commit
   messages, PR titles and descriptions, review comments, release notes. Describe it
   generically ("a downstream app's editor tests") and keep the technical facts.
-- Every PR that changes the library adds its entries under `## [Unreleased]` in
-  `CHANGELOG.md`, so a release only has to stamp that section.
+- Every PR that changes the library adds its changelog entries as a new file,
+  `Changes/<topic>.md` (format: `Changes/README.md`). Don't edit `CHANGELOG.md`:
+  open PRs that all did so conflicted, and each merge made the others' CI run again.
+- With several PRs ready, bring them to merge one at a time. Push updates to the next one
+  only when the one before it has merged: macOS runners are few, and four PRs running
+  at once delay each other. Merging `main` in is only needed for a conflict or a
+  dependency on what merged.
 - Run `scripts/test` (and `--no-parallel` for anything touching
   observation or settling) before pushing.
 - After opening a PR, watch its CI until every check has finished

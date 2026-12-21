@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to a pull request stops the run it replaces: macOS runners are few, and the old
+# run's result no longer matters. Runs on `main` and `release/**` always finish, since a
+# release waits for one.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -43,6 +50,8 @@ jobs:
           xcode-version: latest
       - name: Show the Swift version
         run: swift --version
+      - name: Check the changelog entries (Changes/README.md)
+        run: scripts/changelog --check
       - name: Build and test (${{ matrix.mode }})
         # `--parallel` validates the framework's parallel-safety claim — a real
         # differentiator vs. e.g. TCA's enforced `@MainActor`. `--no-parallel` is

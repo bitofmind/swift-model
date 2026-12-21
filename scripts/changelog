@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Collect the unreleased changes in Changes/*.md.
+
+  scripts/changelog                        print the next release's notes
+  scripts/changelog --check                only check that every file is well formed
+  scripts/changelog --stamp 1.2.3 "Title"  move them into CHANGELOG.md under that version,
+                                           and delete the files
+
+Entries already under "## [Unreleased]" in CHANGELOG.md are included, before the files'.
+"""
+import pathlib
+import re
+import sys
+
+ORDER = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Performance", "Tests", "Documentation"]
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CHANGELOG = ROOT / "CHANGELOG.md"
+UNRELEASED = "## [Unreleased]\n"
+
+
+def fail(message):
+    sys.exit(f"error: {message}")
+
+
+def parse(text, name):
+    """The entries below each "### Heading" of `text`, as {heading: [text, ...]}."""
+    sections, heading = {}, None
+    in_code = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        match = None if in_code else re.fullmatch(r"### (.+?)\s*", line)
+        if match:
+            heading = match.group(1)
+            if heading not in ORDER:
+                fail(f"{name}: unknown heading '### {heading}' (use one of {', '.join(ORDER)})")
+            sections.setdefault(heading, []).append([])
+        elif not in_code and re.match(r"##? ", line):
+            fail(f"{name}: '{line}' would end the release's section; use '###' headings")
+        elif heading is not None:
+            sections[heading][-1].append(line)
+        elif line.strip():
+            fail(f"{name}: text before the first '### ' heading: {line!r}")
+    result = {}
+    for heading, blocks in sections.items():
+        blocks = ["\n".join(block).strip("\n") for block in blocks]
+        if not all(block.strip() for block in blocks):
+            fail(f"{name}: '### {heading}' has no entries")
+        result[heading] = blocks
+    return result
+
+
+def split_changelog():
+    """CHANGELOG.md as (before the Unreleased heading, its body, from the next version on)."""
+    text = CHANGELOG.read_text(encoding="utf-8")
+    if text.count(UNRELEASED) != 1:
+        fail("CHANGELOG.md must have exactly one '## [Unreleased]' heading")
+    before, rest = text.split(UNRELEASED)
+    match = re.search(r"^## \[", rest, re.MULTILINE)
+    end = match.start() if match else len(rest)
+    body = "\n".join(line for line in rest[:end].splitlines() if line != "---")
+    return before, body, rest[end:]
+
+
+def main(arguments):
+    stamp = None
+    if arguments[:1] == ["--stamp"] and len(arguments) == 3:
+        stamp = arguments[1:]
+    elif arguments not in ([], ["--check"]):
+        sys.exit(__doc__)
+
+    before, unreleased, after = split_changelog()
+    files = sorted(path for path in (ROOT / "Changes").glob("*.md") if path.name != "README.md")
+    merged = {}
+    sources = [(unreleased, "CHANGELOG.md [Unreleased]")]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        if not text.strip():
+            fail(f"Changes/{path.name} is empty")
+        sources.append((text, f"Changes/{path.name}"))
+    for text, name in sources:
+        for heading, blocks in parse(text, name).items():
+            merged.setdefault(heading, []).extend(blocks)
+    if arguments == ["--check"]:
+        return
+
+    notes = "\n\n".join(
+        f"### {heading}\n\n" + "\n".join(merged[heading]) for heading in ORDER if heading in merged
+    )
+    if not notes:
+        fail("no unreleased changes")
+    if stamp is None:
+        print(notes)
+        return
+    version, title = stamp
+    CHANGELOG.write_text(
+        f"{before}{UNRELEASED}\n---\n\n## [{version}] — {title}\n\n{notes}\n\n---\n\n{after}",
+        encoding="utf-8",
+    )
+    for path in files:
+        path.unlink()
+
+
+main(sys.argv[1:])
