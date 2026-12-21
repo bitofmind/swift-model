@@ -327,6 +327,9 @@ internal func update<T: Sendable>(
                 return (value, last.index)
             }
 
+#if DEBUG
+            _updateWillDeliver.value?()
+#endif
             update(with: value, index: index)
         }
 
@@ -366,6 +369,13 @@ internal func update<T: Sendable>(
         }
     )
 }
+
+#if DEBUG
+/// Test-only: called when a re-evaluation has its value and is about to deliver it, on the
+/// thread that evaluated it. A test holds it here (`MemoizeHazardTests`, hazard 31 in
+/// `Docs/Contributing/Memoize.md`).
+let _updateWillDeliver = LockedValue<(@Sendable () -> Void)?>(nil)
+#endif
 
 private final class AccessCollector: ModelAccess, @unchecked Sendable {
     let onModify: @Sendable (AccessCollector, Bool) -> (@Sendable () -> Void)?
