@@ -1900,7 +1900,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///
     /// `index` is the property's index, `get`/`set` its projection and write-back; `path`
     /// (autoclosure) is formed only where a key path is needed — see `finishWrite`.
-    func stateTransaction<Value, T>(index: Int, isSame: (Value, Value) -> Bool, accessBox: _ModelAccessBox, get: (M._ModelState) -> Value, set: (inout M._ModelState, Value) -> Void, path: @autoclosure () -> WritableKeyPath<M._ModelState, Value>, modify: (inout Value) throws -> T) rethrows -> T {
+    func stateTransaction<Value>(index: Int, isSame: (Value, Value) -> Bool, accessBox: _ModelAccessBox, get: (M._ModelState) -> Value, set: (inout M._ModelState, Value) -> Void, path: @autoclosure () -> WritableKeyPath<M._ModelState, Value>, modify: (inout Value) throws -> Void) rethrows {
         // See the matching comment in `beginDirectWrite`.
         // Take the access's write lock BEFORE the context lock so we match the reader's
         // lock order (TestAccess.lock → context.lock) and writers don't race the
@@ -1924,38 +1924,38 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         writeLockHolder?.acquireWriteLock()
         defer { writeLockHolder?.releaseWriteLock() }
         lock.lock()
-        let result: T
         if unprotectedIsDestructed {
+            // Removed since the caller found it alive. `modify` must not run: it registers and
+            // removes child contexts, and this context has let go of its children for good. The
+            // old child was no longer found among them (an assertion failure in debug builds),
+            // and a new one was attached to a removed model.
             if reference._stateCleared, !reference._hasGenesis {
                 reportModelUseIssue("Modifying a fully destructed \(modelTypeName(M.self)) model\(propertyLabel(path())) with no last-seen snapshot.", .write)
             }
-            var value = get(reference.state)
-            result = try modify(&value)
             lock.unlock()
         } else {
             let oldValue = get(reference.state)
             var value = oldValue
-            result = try modify(&value)
+            try modify(&value)
             set(&reference.state, value)
 
             if isSame(value, oldValue) {
                 lock.unlock()
-                return result
+                return
             }
 
             finishWrite(index: index, activeAccess: activeAccess, tl: threadLocals, path: path())
         }
-        return result
     }
 
     /// Key-path form of `stateTransaction(index:…)` for callers that hold only a key path
     /// (undo restore of a scalar property). Resolves the index once through the per-context
     /// table; `statePath` must name a tracked property.
-    func stateTransaction<Value, T>(at statePath: WritableKeyPath<M._ModelState, Value>, isSame: (Value, Value) -> Bool, accessBox: _ModelAccessBox, modify: (inout Value) throws -> T) rethrows -> T {
+    func stateTransaction<Value>(at statePath: WritableKeyPath<M._ModelState, Value>, isSame: (Value, Value) -> Bool, accessBox: _ModelAccessBox, modify: (inout Value) throws -> Void) rethrows {
         guard let index = lock({ trackedIndex(of: statePath) }) else {
             preconditionFailure("SwiftModel: stateTransaction(at:) on a key path that is not a tracked property — this is a bug in SwiftModel.")
         }
-        return try stateTransaction(index: index, isSame: isSame, accessBox: accessBox, get: { $0[keyPath: statePath] }, set: { $0[keyPath: statePath] = $1 }, path: statePath, modify: modify)
+        try stateTransaction(index: index, isSame: isSame, accessBox: accessBox, get: { $0[keyPath: statePath] }, set: { $0[keyPath: statePath] = $1 }, path: statePath, modify: modify)
     }
 
 #if DEBUG
