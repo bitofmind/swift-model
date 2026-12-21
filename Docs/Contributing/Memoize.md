@@ -72,6 +72,7 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 28 | An equal value notifies observers | `MemoizeTests.testEquatableMemoizeSuppressesObserverNotifications`, `MemoizeEdgeCaseTests.testIsSameWithDirtyPath` | deterministic |
 | 29 | `debug:` prints the wrong trigger or previous value | `MemoizedAttributeTests.debugOptionsArePassedThrough`, snapshot `DebugTests` | deterministic |
 | 30 | A removed reader on another model leaves its edge in `memoizeDependents` (a closure, and a dirty mark per change) | `MemoizeHazardTests.removedReadersLeaveNoEdgesOnTheMemoizeTheyRead` | deterministic |
+| 31 | A re-evaluation overtakes the first evaluation; the first finds no entry yet and cancels the tracking, so the entry stored next is stale for good | `MemoizeHazardTests.reevaluationOvertakingTheFirstEvaluationKeepsTracking` (DEBUG only) | deterministic |
 
 ## Today's recompute counts
 
