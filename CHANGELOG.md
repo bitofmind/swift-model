@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.13.0] — Clearer reports for common mistakes, faster reads and removals, memoize fixes
+
 ### Added
 
 - **`@Model` reports two mistakes it can see in the declaration.**
