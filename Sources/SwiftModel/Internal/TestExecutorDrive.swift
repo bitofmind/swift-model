@@ -73,13 +73,13 @@ func _executorHangWindowNs() -> UInt64 {
 /// evidence never arrives (a deadlocked drain, a non-reactive `while true`
 /// writer) still terminates in contexts the trait cap doesn't cover
 /// (`withModelTesting` installs the drive but no cap). Derived from the trait
-/// cap's own constants at 2× its absolute ceiling, so wherever the trait IS
+/// cap's own constants, past the 2× its absolute ceiling that ends a test in real time, so wherever the trait IS
 /// present, its more specific inactivity-watchdog / ceiling diagnostics always
 /// fire first and cancel this wait (which settle reports silently — the trait
 /// already did).
 func _driveCeilingDeadlineNs() -> UInt64 {
     let ceilingSeconds = ModelTestingTraitOptions.testWallClockSeconds
-        * Double(2 * ModelTestingTraitOptions.absoluteCeilingMultiple)
+        * Double(3 * ModelTestingTraitOptions.absoluteCeilingMultiple)
     return _drainMonotonicNs() &+ UInt64(ceilingSeconds * 1_000_000_000)
 }
 
@@ -127,7 +127,7 @@ func _makeTestExecutorBox() -> (any Sendable)? {
     #if canImport(Dispatch)
     if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) {
         _ensureGlobalJobRouting()
-        return _DrainTestExecutor()
+        return _DrainTestExecutor(enclosing: _TestExecutorBox.current as? _DrainTestExecutor)
     }
     #endif
     return nil
@@ -197,6 +197,15 @@ private let _sharedDrainQueue: DispatchQueue = {
     #endif
     return DispatchQueue(label: "swift-model.test-drain.shared", attributes: .concurrent)
 }()
+
+/// `_ServedTime`'s probe of the queue the test executors run on.
+func _testDrainQueueProbe(_ done: @escaping @Sendable () -> Void) {
+    if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) {
+        _sharedDrainQueue.async(execute: done)
+    } else {
+        done()
+    }
+}
 
 /// Routed global jobs run here, not on `_sharedDrainQueue`. They came from the global
 /// executor, so they must compete for the CPU as they would have there: neither above the
@@ -279,7 +288,7 @@ private final class _RunningTestJob {
 }
 
 /// CPU time `thread` has used, or nil when the system won't say.
-private func _threadCPUTimeNs(_ thread: pthread_t) -> UInt64? {
+func _threadCPUTimeNs(_ thread: pthread_t) -> UInt64? {
     #if canImport(Darwin)
     var info = thread_basic_info()
     var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
@@ -346,7 +355,26 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
     /// returns at once is the usual cause.
     private var _taskResumes: [FileAndLine: (count: Int, lastFireNs: UInt64)] = [:]
     var isRetired: Bool { _retired.load(ordering: .relaxed) }
-    func retire() { _retired.store(true, ordering: .relaxed) }
+    func retire() {
+        _retired.store(true, ordering: .relaxed)
+        enclosing?.lock.withLock { enclosing?.nested.removeAll { $0 === self } }
+        enclosing?.noteNestedProgress()
+    }
+
+    /// The executor of the scope this one was made in: a `withModelTesting` inside a
+    /// `.modelTesting` test. What the inner scope does is progress of the test, which its
+    /// own executor would otherwise not see: a test running many such scopes one after the
+    /// other timed out as "did nothing" on a busy machine.
+    private weak let enclosing: _DrainTestExecutor?
+    private var nested: [_DrainTestExecutor] = []
+    private var _nestedProgressNs: UInt64 = 0
+    private func noteNestedProgress() { lock.withLock { _nestedProgressNs = _drainMonotonicNs() } }
+
+    init(enclosing: _DrainTestExecutor? = nil) {
+        self.enclosing = enclosing
+        enclosing?.lock.withLock { enclosing?.nested.append(self) }
+        enclosing?.noteNestedProgress()
+    }
 
     /// The address of the test body's own task (0 until `_markTestBodyTask`).
     /// The body inherits `_TestExecutorBox.current` like any task it starts, but it is the
@@ -429,10 +457,15 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
     /// A job still queued counts as active: that is the machine being slow to give it a
     /// thread. (Not the held low-priority ones, which wait for this test's own jobs.)
     var watchdogActivityNs: UInt64 {
+        let nested = lock.withLock { self.nested }
+        return nested.reduce(ownWatchdogActivityNs) { max($0, $1.watchdogActivityNs) }
+    }
+
+    private var ownWatchdogActivityNs: UInt64 {
         lock.withLock {
             let now = _drainMonotonicNs()
             if outstanding > running.count + heldLowPriority.count { return now }
-            var latest = max(_birthNs, max(_lastEnqueueNs, _lastCompletionNs))
+            var latest = max(_birthNs, max(_nestedProgressNs, max(_lastEnqueueNs, _lastCompletionNs)))
             for job in running.values { latest = max(latest, job.lastActiveNs(now: now)) }
             return latest
         }
@@ -1009,6 +1042,7 @@ extension TestAccess {
             let exec = _TestExecutorBox.current as? _DrainTestExecutor
             return Task { [weak self] in
                 guard let self else { return }
+                let quiet = _ServedStopwatch()
                 while !Task.isCancelled {
                     let outcome = await self._driveToStableFixpoint(hangDeadlineNs: hang, graceNs: grace, runawayBound: Self._settleRunawayFireBound)
                     // CRITICAL: bail the instant this driver is cancelled, BEFORE
@@ -1070,8 +1104,10 @@ extension TestAccess {
                     // gate shut and the expect waited silently until the run ended or an
                     // outer kill (an xcodebuild per-test allowance) fired first.
                     let ownLastActivity = max(self._progressNs, exec?.activityNs ?? 0)
-                    let ownQuietNs = _drainMonotonicNs() &- ownLastActivity
-                    if globalQuiescent || (reached && ownQuietNs >= ownQuietBound) {
+                    // In served time (`ServedTime.swift`): a machine that has yet to give this
+                    // test its turns has not shown that the test is quiet.
+                    let ownQuietNs = quiet.quietNs(lastActivity: ownLastActivity)
+                    if !reached || (globalQuiescent && ownQuietNs >= grace) || ownQuietNs >= ownQuietBound {
                         self._resolveUnmetPredicatesAtFixpoint()  // fail still-unmet predicates
                         if !reached { break }                     // ceiling tripped (deadlock)
                         await Task.yield()

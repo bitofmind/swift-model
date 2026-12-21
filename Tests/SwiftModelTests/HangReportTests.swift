@@ -69,16 +69,17 @@ private final class Timing: Sendable {
         }
     }
 
-    /// The whole chain: `settle()` waits for a blocked task, the watchdog fires after its
-    /// window instead of at the ceiling ten windows later, and the failure names both.
+    /// The whole chain: `settle()` waits for a blocked task, the test times out, and the
+    /// failure names both. (That it is the window that ends it and not the ceiling follows from
+    /// `aBlockedTaskIsNotActivity`. It isn't asserted here: with a window of only one second, a
+    /// machine 20 times too slow reaches the ceiling's limit in real time first.)
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-    @Test func aDeadlockFailsWithinTheWindowAndSaysWhere() async throws {
+    @Test func aDeadlockSaysWhereItIs() async throws {
         let executor = try #require(_TestExecutorBox.current as? _DrainTestExecutor)
         let semaphore = DispatchSemaphore(value: 0)
         defer { semaphore.signal() }
         let model = Blocker().withAnchor()
         let log = _TestWaitLog()
-        let timing = Timing()
         let stuck = LockIsolated("")
         let line = LockIsolated<UInt>(0)
         try await withKnownIssue {
@@ -97,7 +98,6 @@ private final class Timing: Sendable {
         } matching: { issue in
             issue.error is _TestTimeoutError || issue.comments.contains { $0.rawValue.contains("is blocking its thread") }
         }
-        #expect(timing.seconds < 9, "the ceiling is at 10 s")
         #expect(stuck.value.contains("The test was waiting in settle at SwiftModelTests/HangReportTests.swift:\(line.value)"), "\(stuck.value)")
         #expect(stuck.value.contains("A model task started at SwiftModelTests/HangReportTests.swift:"), "\(stuck.value)")
     }

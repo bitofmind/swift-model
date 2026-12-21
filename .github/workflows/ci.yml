@@ -58,15 +58,12 @@ jobs:
         # the deterministic regression gate (caught the OR-path race in 497c2ab).
         # `fail-fast: false` so one mode's flake doesn't cancel the other's signal.
         #
-        # `SWIFT_MODEL_TIMEOUT_SCALE=3` multiplies all test-infrastructure budgets
-        # (expect/settle 5 s → 15 s; cleanup settle 25 s → 75 s; trait cap 30 s →
-        # 90 s; meta-test bounds scale too). The small CI runners stall under
-        # saturation; locally tests use scale=1 (default) for fast feedback.
+        # No timeout scale: the harness counts its limits in time the machine actually
+        # served the test (`ServedTime.swift`), so a slow runner gets longer by itself.
         #
         # Benchmarks live in `SwiftModelBenchmarkTests` (skipped from CI; run via
         # `swift test --filter SwiftModelBenchmarkTests`).
         env:
-          SWIFT_MODEL_TIMEOUT_SCALE: "3"
           SWIFT_MODEL_LOCK_ORDER: trap
           SWIFT_MODEL_STALL_SAMPLE_DIR: ${{ runner.temp }}/stalls
         run: swift test ${{ matrix.flag }} --skip SwiftModelBenchmarkTests
@@ -94,13 +91,6 @@ jobs:
     #     documented-unsupported test (plain `@Observable` interop) that races
     #     BY DESIGN in its own test code — see "Known load-sensitive tests" in
     #     Docs/Contributing/TestInfrastructure.md. Everything else must be clean.
-    #   • `SWIFT_MODEL_TIMEOUT_SCALE=6` (not 3): TSan slows execution 5–15×,
-    #     so wait budgets need more headroom than the plain jobs. The first CI
-    #     run of this job caught `withTestTimeout_cancelsBodyThroughWaitPrimitive`
-    #     flaking because its cancel-propagation margin was a FIXED 5 s (the
-    #     timer→cancelAll→resume chain measured > 5 s wall-clock under TSan on
-    #     the saturated runner); that margin now scales with this env var like
-    #     the file's other bounds, so raising the scale is safe if ever needed.
     #   • TSan reports do NOT fail `swift test`'s exit code (no
     #     `halt_on_error`); the follow-up step scans the log and fails on any
     #     `WARNING: ThreadSanitizer`, printing the full reports. Running to
@@ -115,7 +105,6 @@ jobs:
         run: swift --version
       - name: Build and test under ThreadSanitizer (parallel)
         env:
-          SWIFT_MODEL_TIMEOUT_SCALE: "6"
           SWIFT_MODEL_LOCK_ORDER: trap
           SWIFT_MODEL_STALL_SAMPLE_DIR: ${{ runner.temp }}/stalls
         run: |
@@ -164,8 +153,6 @@ jobs:
         with:
           xcode-version: latest
       - name: Build and test the examples
-        env:
-          SWIFT_MODEL_TIMEOUT_SCALE: "3"
         run: scripts/test-examples
 
   linux:
@@ -212,8 +199,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-swift-6.4-${{ matrix.mode }}-v2-${{ hashFiles('Package.swift') }}
       - name: Build and test (${{ matrix.mode }})
-        # See the macOS job for the dual-mode rationale and
-        # `SWIFT_MODEL_TIMEOUT_SCALE` justification.
+        # See the macOS job for the dual-mode rationale.
         #
         # Linux goes through `scripts/ci-test` rather than calling `swift test`
         # directly. On Linux, swift-syntax's compiler-plugin message handler
@@ -229,8 +215,6 @@ jobs:
         # success and still fails hard on any genuine test/build failure — it
         # does NOT retry or mask real failures. macOS is unaffected (zero
         # occurrences), so it keeps calling `swift test` directly.
-        env:
-          SWIFT_MODEL_TIMEOUT_SCALE: "3"
         run: scripts/ci-test ${{ matrix.flag }} --skip SwiftModelBenchmarkTests
 
   android:

@@ -157,14 +157,10 @@ struct SettleBudgetCapStarvationTests {
 
         let bg = BackgroundCallQueue()        // idle
         let quietNs: UInt64 = 50_000_000
-        // Far past the quiet window, AND scaled: the backstop deadline is armed at
-        // registration time, but the `_drivenTick` below uses `DispatchTime.now()`
-        // *at tick time* — under ThreadSanitizer on a saturated CI runner the
-        // registration→tick gap has measured > 5 s wall-clock, which reached an
-        // unscaled 5 s backstop deadline and made BOTH entries fire (`fired == 2`).
-        // Scaling by `timeoutScale` (6 under the TSan job) keeps the backstop
-        // unreachable, which is the property this control test isolates.
-        let budgetNs = UInt64(5_000_000_000 * ModelTestingTraitOptions.timeoutScale)
+        // Never reached: the test moves the scheduler's time itself, but the backstop's
+        // deadline is set from the real clock when it registers, and a busy machine can take
+        // many seconds from there to the tick below.
+        let budgetNs: UInt64 = 3_600_000_000_000
 
         let task = Task {
             await access.awaitSettled(
@@ -179,7 +175,7 @@ struct SettleBudgetCapStarvationTests {
         #expect(scheduler._pendingCount == 2)
 
         // Deliver the primary at the quiet window. The backstop's deadline
-        // (now + 5 s) is far in the future, so this tick fires ONLY the
+        // (now + 1 h) is far in the future, so this tick fires ONLY the
         // primary — not the backstop.
         let fired = scheduler._drivenTick(
             nowNs: DispatchTime.now().uptimeNanoseconds + quietNs + 1_000_000,

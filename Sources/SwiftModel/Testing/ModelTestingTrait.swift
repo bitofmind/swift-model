@@ -856,11 +856,11 @@ package func _withTestTimeout<R: Sendable>(
             // which is worse than the hang — this only guarantees TERMINATION via a
             // ceiling no test finishing in a sane time can reach.
             //
-            // Scales with the window, so `SWIFT_MODEL_TIMEOUT_SCALE` carries through
-            // (the TSan job at scale 6 gets 6× this too).
-            let ceilingNs = monotonicNanoseconds() &+ windowNs &* UInt64(_traitAbsoluteCeilingMultiple)
+            // Counted in served time like the window, or a busy machine would reach it first.
+            // Twice as long in real time ends a process so stuck that served time stands still.
+            let ceilingNs = windowNs &* UInt64(_traitAbsoluteCeilingMultiple)
             group.addTask {
-                await _parkUntilDeadlineOrCancel(deadlineNs: ceilingNs)
+                await _parkUntilServedOrCancel(ns: ceilingNs, realDeadlineNs: startNs &+ 2 &* ceilingNs)
                 return Task.isCancelled ? .cancelled : .timeout(.absoluteCeiling)
             }
         }
@@ -1121,18 +1121,37 @@ private func _parkUntilDeadlineOrCancel(deadlineNs: UInt64) async {
 /// `Task.isCancelled` after the inner park returns, which exits the loop.
 @Sendable
 private func _parkUntilInactiveOrCancel(windowNs: UInt64, activityProbe: @Sendable () -> UInt64) async {
+    let stopwatch = _ServedStopwatch()
     while !Task.isCancelled {
-        let target = activityProbe() &+ windowNs
-        let now = monotonicNanoseconds()
-        if now >= target {
+        // The window is served time (`ServedTime.swift`): the machine must have given the test
+        // its turns, and the test done nothing with them.
+        let quietNs = stopwatch.quietNs(lastActivity: activityProbe())
+        if quietNs >= windowNs {
             return   // a full window with no fresh activity → trip
         }
+        let now = monotonicNanoseconds()
         // Look several times per window: a running job's CPU use shows only as a difference
         // between two looks (`watchdogActivityNs`).
-        await _parkUntilDeadlineOrCancel(deadlineNs: min(target, now &+ max(windowNs / 6, 1)))
+        await _parkUntilDeadlineOrCancel(deadlineNs: now &+ max(min(windowNs &- quietNs, windowNs / 6), 1_000_000))
+    }
+}
+
+/// Park until `ns` of served time have passed, the real deadline, or cancellation.
+@Sendable
+private func _parkUntilServedOrCancel(ns: UInt64, realDeadlineNs: UInt64) async {
+    let stopwatch = _ServedStopwatch()
+    while !Task.isCancelled {
+        let now = monotonicNanoseconds(), elapsed = stopwatch.elapsedNs
+        if elapsed >= ns || now >= realDeadlineNs { return }
+        await _parkUntilDeadlineOrCancel(deadlineNs: min(realDeadlineNs, now &+ max(ns &- elapsed, _ServedTime.intervalNs)))
     }
 }
 #else
+@Sendable
+private func _parkUntilServedOrCancel(ns: UInt64, realDeadlineNs: UInt64) async {
+    await _parkUntilDeadlineOrCancel(deadlineNs: realDeadlineNs)
+}
+
 @Sendable
 private func _parkUntilDeadlineOrCancel(deadlineNs: UInt64) async {
     // Fallback for platforms without Dispatch (WASM): cooperative-pool

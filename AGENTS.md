@@ -148,8 +148,9 @@ struct MyTests {
 - `@Suite(.modelTesting(exhaustivity: .off))` for suites that use `#expect`
   directly; opt individual tests back in with `@Test(.modelTesting(exhaustivity: .preference))`.
 - Tests covering both observation mechanisms use `options: [.disableObservationRegistrar]` in `withAnchor(options:)`.
-- The trait caps each test at 30 s (`[TRAIT timeout]`). `SWIFT_MODEL_TIMEOUT_SCALE`
-  multiplies every test-infra timeout (CI uses 3, TSan uses 6).
+- The trait fails a test that does nothing for 30 s (`[TRAIT timeout]`), counted in time the
+  machine actually served the test, so a busy machine needs no longer limits. In a test, wait
+  for an event or use `waitUntil`; don't assert how long something took.
 
 Using `ModelTester` directly is reserved for post-deallocation tests and for
 testing the test framework itself. For that, and for timeouts, the
