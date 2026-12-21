@@ -144,12 +144,14 @@ struct ModelTestClockTests {
 }
 
 struct ModelTestClockWithoutAModelTests {
+    /// Without a model test nothing says when the woken task is done, so which time it reads
+    /// is not promised, only that it wakes.
     @Test func advanceWakesPlainTasks() async throws {
         let clock = ModelTestClock()
-        let task = Task { try await clock.sleep(for: .seconds(1)); return clock.now.offset }
+        let task = Task { try await clock.sleep(for: .seconds(1)) }
         while clock.nextDeadline == nil { await Task.yield() }
         await clock.advance(by: .seconds(5))
-        #expect(try await task.value == .seconds(1))
+        try await task.value
         #expect(clock.now.offset == .seconds(5))
     }
 
