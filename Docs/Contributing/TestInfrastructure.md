@@ -32,6 +32,10 @@ Direct use of `ModelTester(model, ...)` (requires `@testable import SwiftModel`)
 
 A per-test 30 s wall-clock cap is enforced by the `.modelTesting` trait. Hangs surface as `[TRAIT timeout]` rather than freezing CI. Override the absolute value via the `SWIFT_MODEL_TEST_TIMEOUT` env var (seconds, float).
 
+The cap is an inactivity window (`_DrainTestExecutor.watchdogActivityNs`). A queued job counts as activity, since the machine has yet to give it a thread. A running job counts only while its thread uses CPU, so a deadlock goes quiet and fails after one window. A job that spins is active, and only the ceiling (10 windows) ends it. The failure names the wait the test was in (`_TestWaitLog`) and the site of any blocked model task.
+
+**`SWIFT_MODEL_TEST_ALLOWANCE`** — the per-test limit of whatever runs the tests, in seconds. The test is failed 10 s ahead of it (a fifth ahead of a limit under 50 s), never scaled. If the process is too stuck to record that, the message goes to standard error halfway through what is left.
+
 **`SWIFT_MODEL_TIMEOUT_SCALE`** — multiplier on every test-infrastructure timeout: `expect` (5 s default), in-test `settle` (5 s), cleanup `settle` (25 s), trait cap (30 s), `waitUntil`'s drive backstop (120 s), the drive's termination ceiling (2× the trait ceiling), the meta-test bounds, and **every `waitUntil` call** (default 5 s and any explicit `timeout:` arg). Note the drive's *fail* verdicts are evidence-based, not wall-clock (runaway-fire bound; see `Docs/test-determinism-executor-drain.md` Update 27) — the scale only stretches backstops and budgets, never the discriminator. Defaults to `1.0` for fast local feedback. CI sets this to `3` so the `.deferential` `.background` QoS callbacks have wall-clock to actually fire on small parallel-saturated runners. Bump to 2–4 in any environment where you see meta-test or budget timeouts that aren't real bugs. Explicit `waitUntil(..., timeout: X)` is scaled too — that's deliberate, so individual tests don't need to know about CI tolerance.
 
 ## Lock order

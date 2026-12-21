@@ -59,7 +59,15 @@ jobs:
         env:
           SWIFT_MODEL_TIMEOUT_SCALE: "3"
           SWIFT_MODEL_LOCK_ORDER: trap
+          SWIFT_MODEL_STALL_SAMPLE_DIR: ${{ runner.temp }}/stalls
         run: swift test ${{ matrix.flag }} --skip SwiftModelBenchmarkTests
+      - name: Upload the stacks of stalled test processes
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: stalls-macos-${{ matrix.mode }}
+          path: ${{ runner.temp }}/stalls
+          if-no-files-found: ignore
 
   tsan:
     name: macOS (TSan)
@@ -100,6 +108,7 @@ jobs:
         env:
           SWIFT_MODEL_TIMEOUT_SCALE: "6"
           SWIFT_MODEL_LOCK_ORDER: trap
+          SWIFT_MODEL_STALL_SAMPLE_DIR: ${{ runner.temp }}/stalls
         run: |
           set -o pipefail
           swift test --parallel \
@@ -118,6 +127,13 @@ jobs:
             exit 1
           fi
           echo "ThreadSanitizer: clean (0 warnings)"
+      - name: Upload the stacks of stalled test processes
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: stalls-tsan
+          path: ${{ runner.temp }}/stalls
+          if-no-files-found: ignore
 
   examples:
     name: Examples

@@ -38,6 +38,8 @@ extension SteppableTestClock {
     /// It returns once the model is quiet, so no `settle()` is needed around it. Unlike
     /// `settle()` it leaves exhaustivity tracking alone.
     public func advance(to deadline: Instant) async {
+        let endWait = _TestWaitLog.begin("a test clock's advance")
+        defer { endWait() }
         // Work started before the call: a task must reach its sleep before time moves.
         guard await _waitForModel(.quiet) else { return }
         while !Task.isCancelled {

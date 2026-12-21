@@ -257,6 +257,49 @@ private let _runningExecutorKey: pthread_key_t = {
     return key
 }()
 
+/// A job a `_DrainTestExecutor` is running. Guarded by that executor's lock, which also keeps
+/// the thread alive while it is read: the job is removed under the lock before it returns.
+private final class _RunningTestJob {
+    let site: FileAndLine?
+    private let thread = pthread_self()
+    private var lastCPUNs: UInt64 = 0
+    private var _lastActiveNs = _drainMonotonicNs()
+
+    init(site: FileAndLine?) { self.site = site }
+
+    /// When the job's thread was last seen to have used the CPU since the previous call.
+    func lastActiveNs(now: UInt64) -> UInt64 {
+        guard let cpuNs = _threadCPUTimeNs(thread) else { return now }   // unknown: assume active
+        if cpuNs != lastCPUNs {
+            lastCPUNs = cpuNs
+            _lastActiveNs = now
+        }
+        return _lastActiveNs
+    }
+}
+
+/// CPU time `thread` has used, or nil when the system won't say.
+private func _threadCPUTimeNs(_ thread: pthread_t) -> UInt64? {
+    #if canImport(Darwin)
+    var info = thread_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) { pointer in
+        pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            thread_info(pthread_mach_thread_np(thread), thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+        }
+    }
+    guard result == KERN_SUCCESS else { return nil }
+    let microseconds = UInt64(info.user_time.seconds + info.system_time.seconds) * 1_000_000
+        + UInt64(info.user_time.microseconds + info.system_time.microseconds)
+    return microseconds * 1_000
+    #else
+    var clock = clockid_t()
+    var time = timespec()
+    guard pthread_getcpuclockid(thread, &clock) == 0, clock_gettime(clock, &time) == 0 else { return nil }
+    return UInt64(time.tv_sec) * 1_000_000_000 + UInt64(time.tv_nsec)
+    #endif
+}
+
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
 final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
     private let lock = NSLock()
@@ -275,6 +318,8 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
     /// executor first, swiftlang/swift#74395. Tests use it to tell the two apart (see
     /// `_sharedDrainQueue`).
     private(set) var enqueuesWhileBusy = 0
+    /// The jobs running right now, for `watchdogActivityNs`.
+    private var running: [ObjectIdentifier: _RunningTestJob] = [:]
     /// Closures that fire (at most once each) when `outstanding` hits 0.
     private var idleWaiters: [(id: UInt64, fire: @Sendable () -> Void)] = []
     /// Jobs enqueued on this executor itself (model work, not routed global jobs) that
@@ -377,6 +422,39 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
         }
     }
 
+    /// `activityNs` for the trait's inactivity watchdog, except that a job which has started
+    /// only counts as activity while its thread uses the CPU. A deadlocked job never finishes,
+    /// so to `activityNs` it is busy for good; here it goes quiet like any other stall.
+    ///
+    /// A job still queued counts as active: that is the machine being slow to give it a
+    /// thread. (Not the held low-priority ones, which wait for this test's own jobs.)
+    var watchdogActivityNs: UInt64 {
+        lock.withLock {
+            let now = _drainMonotonicNs()
+            if outstanding > running.count + heldLowPriority.count { return now }
+            var latest = max(_birthNs, max(_lastEnqueueNs, _lastCompletionNs))
+            for job in running.values { latest = max(latest, job.lastActiveNs(now: now)) }
+            return latest
+        }
+    }
+
+    /// Names the running jobs whose threads have used no CPU for `seconds`, or nil.
+    func blockedJobsDescription(forAtLeast seconds: Double) -> String? {
+        let limit = UInt64(seconds * 1_000_000_000)
+        let blocked: [(site: FileAndLine?, ns: UInt64)] = lock.withLock {
+            let now = _drainMonotonicNs()
+            return running.values
+                .map { (site: $0.site, ns: now &- $0.lastActiveNs(now: now)) }
+                .filter { $0.ns >= limit }
+                .sorted { $0.ns > $1.ns }
+        }
+        guard !blocked.isEmpty else { return nil }
+        return blocked.map { job in
+            let what = job.site.map { "A model task started at \($0._shortDescription)" } ?? "A task the test or its model started"
+            return "\(what) is blocking its thread, and has used no CPU for \(_wholeSeconds(Double(job.ns) / 1_000_000_000)): a deadlock, or a call that waits for something that never comes."
+        }.joined(separator: "\n")
+    }
+
     func enqueue(_ job: consuming ExecutorJob) {
         enqueueCounted(UnownedJob(job), routed: false)
     }
@@ -392,7 +470,7 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
             s.lastFireNs = now
             _taskResumes[site] = s
         }
-        enqueueCounted(job, routed: false, runOn: runOn)
+        enqueueCounted(job, routed: false, runOn: runOn, site: site)
     }
 
     /// Snapshot of `_taskResumes`.
@@ -407,7 +485,7 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
         enqueueCounted(job, routed: true)
     }
 
-    private func enqueueCounted(_ unowned: UnownedJob, routed: Bool, runOn: UnownedTaskExecutor? = nil) {
+    private func enqueueCounted(_ unowned: UnownedJob, routed: Bool, runOn: UnownedTaskExecutor? = nil, site: FileAndLine? = nil) {
         lock.withLock {
             if outstanding > 0 { enqueuesWhileBusy += 1 }
             outstanding += 1
@@ -426,6 +504,8 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
             // executor hop with no current task, so `GlobalJobRouting` can't read the task-local
             // then; this thread-local still attributes it.
             let previous = _DrainTestExecutor.setRunningOnThisThread(self)
+            let runningJob = _RunningTestJob(site: site)
+            self.lock.withLock { self.running[ObjectIdentifier(runningJob)] = runningJob }
             if routed {
                 unowned.runSynchronously(on: globalConcurrentExecutor.asUnownedTaskExecutor())
             } else {
@@ -434,6 +514,7 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
             _ = _DrainTestExecutor.setRunningOnThisThread(previous)
             let (toFire, released): ([@Sendable () -> Void], [@Sendable () -> Void]) = self.lock.withLock {
                 self.outstanding -= 1
+                self.running[ObjectIdentifier(runningJob)] = nil
                 self._lastCompletionNs = _drainMonotonicNs()
                 var released: [@Sendable () -> Void] = []
                 if !routed {

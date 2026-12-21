@@ -61,6 +61,8 @@ package func waitUntil(
     line: UInt = #line
 ) async throws {
     if condition() { return }
+    let endWait = _TestWaitLog.begin("waitUntil", at: "\(file):\(line)")
+    defer { endWait() }
     // With the per-test harness executor active, the wall-clock budget is not
     // the right cap: `waitUntil` already polls via GTS (non-starvable), so the
     // only failure mode under load was the deadline firing before the model —
