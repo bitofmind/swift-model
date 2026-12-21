@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- **`settle()` waits for main-actor work when the main thread is busy.** SwiftModel can count a test model's background work, but not its main-actor jobs, so it waited for 30 ms of silence instead. On a loaded machine a `@MainActor` task, or a task that calls a main-actor function, could be held back for longer than that, and `settle()` returned before it had run. A failing `expect` had the same flaw, with a silence of 2 seconds. Both now go through the main queue before they decide. Tests need no change.
+
+---
+
+## [1.13.0] — Clearer reports for common mistakes, faster reads and removals, memoize fixes
+
 ### Added
 
 - **`@Model` reports two mistakes it can see in the declaration.**
@@ -21,7 +29,6 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
-- **`settle()` waits for main-actor work when the main thread is busy.** SwiftModel can count a test model's background work, but not its main-actor jobs, so it waited for 30 ms of silence instead. On a loaded machine a `@MainActor` task, or a task that calls a main-actor function, could be held back for longer than that, and `settle()` returned before it had run. A failing `expect` had the same flaw, with a silence of 2 seconds. Both now go through the main queue before they decide. Tests need no change.
 - **A frozen copy can't change after it is made.** Before 1.0.0, a frozen copy was a plain value copy. When 1.0.0 moved a model's state into a shared object, frozen copies kept rejecting writes from your code ("Modifying a frozen copy … is not allowed"), but SwiftModel's own test harness got a back door: while it updated its record of the last state, any frozen copy accepted writes. Only the harness's own record is written that way now. Every other frozen copy (the ones you get from `frozenCopy`, diffs, undo, and the harness's copies of recorded values) is immutable once built, and an internal write to one is reported as a SwiftModel bug.
 - **Reports about how code used a model no longer stall an app.** Since 1.10.0, a report such as "Calling `task` on an unanchored node" or "Modifying a frozen copy" names the calling stack, and building it symbolicated and demangled every frame of the stack. In a Debug build of an app with a 150-frame-deep stack (a SwiftUI gesture handler), that took about 100 ms per report, so an app that hit such a report on every touch felt slow. The stack is now resolved only until its six reported frames are found (about 10 ms the first time a call site reports), and a repeat report from the same call site reuses the result (about 55 µs). The report text is unchanged.
 
