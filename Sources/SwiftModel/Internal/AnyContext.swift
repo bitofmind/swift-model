@@ -733,6 +733,10 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
+    /// Asks whether a reader needs every change to what it reads. The set holds the memoizes
+    /// already asked, which ends the walk on a cycle of stale subscriptions.
+    typealias NeedsEveryChange = @Sendable (_ visited: inout Set<MemoizeDependent.ID>) -> Bool
+
     /// Marks the memoize `key` dirty, and on its clean-to-dirty transition every memoize that
     /// read it. An already dirty memoize has already marked its dependents, which also ends
     /// the walk on a cycle of stale edges. Reading a dirty memoize recomputes it.

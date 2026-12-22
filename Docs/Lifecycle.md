@@ -75,7 +75,7 @@ When a change arrives while the previous run is still working, a helper either *
 | `onChange(of:)` | default | `cancelPrevious: true` |
 | `forEach(_:)` | default | `cancelPrevious: true` |
 
-**Wait** finishes the running closure, then runs the next value. Every distinct value is handled, in order; only rapid bursts are merged when `coalesceUpdates` is on. Use it when each change must take effect, such as saving a draft or appending to a log:
+**Wait** finishes the running closure, then runs the next value. Every distinct value is handled, in order; the writes in one `node.transaction { }` count as one change, and `coalesceUpdates: true` also merges rapid bursts. Use it when each change must take effect, such as saving a draft or appending to a log:
 
 ```swift
 node.onChange(of: draft) { _, draft in

@@ -772,6 +772,10 @@ private extension ModelNode {
                     initial: true,
                     isSame: nil,
                     useCoalescing: useCoalescing,
+                    needsEveryChange: { visited in
+                        guard visited.insert(.init(context: ObjectIdentifier(context), key: key)).inserted else { return false }
+                        return context.hasReaderNeedingEveryChange(of: path(), visited: &visited)
+                    },
                     didModify: didModifyCallback
                 ) { @Sendable () -> (value: T, version: UInt64) in
                     // The produced value travels with the entry's dirtyVersion captured

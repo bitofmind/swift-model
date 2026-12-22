@@ -22,6 +22,11 @@ against all of them rather than only the one in front of you.
   dedups against `notifiedValue`, not `value`, so a silent write-back can't swallow a
   notification. (With the test-only `.disableMemoizeCoalescing`, re-evaluations run
   synchronously and a dirty read also stores through `commit`, notifying.)
+- **Readers that need every change.** `onChange`, `Observed` and `task(id:)` don't merge
+  changes by default. While one of them reads a memoize, directly or through another memoize,
+  a dependency change re-evaluates it at once on the writing thread instead of queueing
+  (`hasReaderNeedingEveryChange`, asked at each change). Other readers, such as SwiftUI, never
+  cause that. The writes of one transaction re-evaluate it once.
 - **First evaluation** runs without the tree lock. `memoizeSetupsInProgress` counts writes
   that land before the entry exists, so the entry starts dirty.
 - **Memoize reads memoize.** `memoizeDependents` records which memoizes read which, and
@@ -73,6 +78,8 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 29 | `debug:` prints the wrong trigger or previous value | `MemoizedAttributeTests.debugOptionsArePassedThrough`, snapshot `DebugTests` | deterministic |
 | 30 | A removed reader on another model leaves its edge in `memoizeDependents` (a closure, and a dirty mark per change) | `MemoizeHazardTests.removedReadersLeaveNoEdgesOnTheMemoizeTheyRead` | deterministic |
 | 31 | A re-evaluation overtakes the first evaluation; the first finds no entry yet and cancels the tracking, so the entry stored next is stale for good | `MemoizeHazardTests.reevaluationOvertakingTheFirstEvaluationKeepsTracking` (DEBUG only) | deterministic |
+| 32 | An observer that doesn't merge changes misses changes to a memoized value it reads | `EveryChangeTests.aMemoizeDeliversEveryChange`, `aMemoizeReadingAMemoizeDeliversEveryChange` | deterministic |
+| 33 | A memoize recomputes on the writing thread with no such observer, or once per write in a transaction | `EveryChangeTests.aMemoizeWithoutSuchAnObserverMerges`, `aMemoizeMergesAgainOnceTheObserverIsGone`, `aTransactionDeliversOneChange` | deterministic |
 
 ## Today's recompute counts
 
