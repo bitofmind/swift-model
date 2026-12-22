@@ -10,15 +10,15 @@ enum _ModelDriverLocals {
 /// EXPERIMENT: drives a live model, outside any test, on a clock that stands still. Moves to
 /// the next sleep, waits until the model has finished what that started, and stops there.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-final class ModelDriver<C: SteppableTestClock>: @unchecked Sendable {
-    let clock: C
+@_spi(ModelDriver) public final class ModelDriver<C: SteppableTestClock>: @unchecked Sendable {
+    public let clock: C
     private let executor: _DrainTestExecutor
     private let box: any Sendable
     private let context = LockIsolated<AnyContext?>(nil)
     /// Work the driver can't see (a request, a video loading), by name.
     private let external = LockIsolated<(count: Int, lastChangeNs: UInt64)>((0, 0))
 
-    init(clock: C) {
+    public init(clock: C) {
         self.clock = clock
         box = _makeTestExecutorBox()!
         executor = box as! _DrainTestExecutor
@@ -32,14 +32,14 @@ final class ModelDriver<C: SteppableTestClock>: @unchecked Sendable {
         _driverBackgroundCallQueue.setValue(nil)
     }
 
-    func anchor<M: Model>(_ make: () -> M) -> M {
+    public func anchor<M: Model>(_ make: () -> M) -> M {
         let model = _ModelDriverLocals.$executorBox.withValue(box) { _TestExecutorBox.$current.withValue(box) { make() } }
         context.setValue(model.context)
         return model
     }
 
     /// Runs `operation` as work the model is waiting for.
-    func busy<T>(_ operation: () async throws -> T) async rethrows -> T {
+    public func busy<T>(_ operation: () async throws -> T) async rethrows -> T {
         external.withValue { $0 = ($0.count + 1, _drainMonotonicNs()) }
         defer { external.withValue { $0 = ($0.count - 1, _drainMonotonicNs()) } }
         return try await operation()
@@ -47,20 +47,20 @@ final class ModelDriver<C: SteppableTestClock>: @unchecked Sendable {
 
     /// Moves to the next sleep, no later than `limit`, and waits. `false` when none was due.
     @discardableResult
-    func step(through limit: C.Instant) async -> Bool {
+    public func step(through limit: C.Instant) async -> Bool {
         await quiet()
         guard let next = clock.nextDeadline, next <= limit, let woken = clock.wakeNext(through: limit) else { return false }
         await quiet(orUntil: { self.clock.isSleeping(woken) })
         return true
     }
 
-    func advance(to deadline: C.Instant) async {
+    public func advance(to deadline: C.Instant) async {
         while await step(through: deadline) {}
         _ = clock.wakeNext(through: deadline)
     }
 
     /// Steps until `condition` is true, and stops at that moment. `false` if `limit` came first.
-    func advance(to limit: C.Instant, until condition: () -> Bool) async -> Bool {
+    public func advance(to limit: C.Instant, until condition: @Sendable () -> Bool) async -> Bool {
         await quiet()
         while !condition() {
             guard await step(through: limit) else {
@@ -75,7 +75,7 @@ final class ModelDriver<C: SteppableTestClock>: @unchecked Sendable {
 
     /// Waits until nothing of the model runs or is queued. `isDone` skips the last wait, which
     /// proves silence, once the model is idle.
-    func quiet(orUntil isDone: () -> Bool = { false }) async {
+    public func quiet(orUntil isDone: () -> Bool = { false }) async {
         if ProcessInfo.processInfo.environment["DRIVER_NO_WAIT"] != nil { for _ in 0..<20 { await Task.yield() }; return }   // control
         guard let context = context.value else { return }
         var rounds = 0
