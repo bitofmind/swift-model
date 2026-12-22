@@ -434,7 +434,7 @@ public extension ModelNode {
         let modelName = typeDescription
         let innerTaskName = name ?? "\(function) @ \(fileAndLine.description)"
 
-        let cancellable = task(name, function: function, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column) {
+        let cancellable = task(name, function: function, isDetached: isDetached, priority: priority, fileID: fileID, filePath: filePath, line: line, column: column) {
             // Behaviour B (body serialization). When `cancelPrevious: true`, we cancel the
             // previous body's underlying Task AND await its full exit before spawning the
             // next one. Without the await, the cancelled body's sync tail (after its last
