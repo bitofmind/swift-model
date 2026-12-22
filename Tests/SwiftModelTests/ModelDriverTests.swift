@@ -4,7 +4,7 @@ import ConcurrencyExtras
 import Dependencies
 import Foundation
 import Testing
-@testable import SwiftModel
+@_spi(ModelDriver) @testable import SwiftModel
 
 /// EXPERIMENT: a live model, not under `.modelTesting`, on a clock that stands still.
 @Suite(.serialized)
