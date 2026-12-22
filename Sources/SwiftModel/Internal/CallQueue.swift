@@ -669,6 +669,9 @@ let mainCall = MainCallQueue()
 /// Global fallback when no test-local queue is active.
 private let _globalBackgroundCallQueue = BackgroundCallQueue()
 
+/// EXPERIMENT: replaces the global queue in an app run by a `ModelDriver`.
+let _driverBackgroundCallQueue = LockedValue<BackgroundCallQueue?>(nil)
+
 /// Task-local override for `backgroundCall`. Set by `.modelTesting`'s `provideScope` so
 /// each test runs against its own isolated queue — parallel tests cannot observe each
 /// other's in-flight `Observed` updates.
@@ -681,7 +684,7 @@ enum _BackgroundCallLocals {
 /// Inside a `.modelTesting` test scope the task-local queue is returned, providing
 /// per-test isolation; outside tests the global singleton is used.
 var backgroundCall: BackgroundCallQueue {
-    _BackgroundCallLocals.queue ?? _globalBackgroundCallQueue
+    _BackgroundCallLocals.queue ?? _driverBackgroundCallQueue.value ?? _globalBackgroundCallQueue
 }
 
 // MARK: - Batched observation updates

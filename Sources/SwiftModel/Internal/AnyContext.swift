@@ -546,6 +546,9 @@ class AnyContext: @unchecked Sendable {
     }
 
     let mainCallQueue: MainCallQueue
+    /// The executor of a `ModelDriver` driving this tree, for work started from outside the model
+    /// (a button, a network callback), which doesn't inherit `_TestExecutorBox.current`.
+    let driverExecutorBox: (any Sendable)?
 
     /// Set by `TestAccess` on the root context. Used by `ModelNode+Undo` to find the
     /// root `TestAccess` (via `as? TestAccess<…>`) so undo restores propagate
@@ -1263,6 +1266,7 @@ class AnyContext: @unchecked Sendable {
         self.isDepContext = isDepContext
         self.options = parent?.options ?? ModelOption.current
         self.mainCallQueue = parent?.mainCallQueue ?? MainCallQueue()
+        self.driverExecutorBox = parent?.driverExecutorBox ?? _ModelDriverLocals.executorBox
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             self.useObservationRegistrar = !self.options.contains(.disableObservationRegistrar)
         } else {
