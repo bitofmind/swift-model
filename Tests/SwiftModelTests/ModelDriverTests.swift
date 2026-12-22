@@ -20,12 +20,12 @@ struct ModelDriverTests {
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-    @Test func everyStepIsSeenWithItsWorkDone() async {
+    @Test func everyStepIsSeenWithItsWorkDone() async throws {
         let (driver, model) = live()
         await model.start()
         var seen: [Int] = []
-        while await driver.step(through: at(60)) {
-            await driver.quiet()
+        while try await driver.step(through: at(60)) {
+            try await driver.settle()
             seen.append(model.ticks)
             #expect(model.handled == model.ticks)
         }
@@ -33,45 +33,122 @@ struct ModelDriverTests {
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-    @Test func advanceRunsEveryTick() async {
+    @Test func advanceRunsEveryTick() async throws {
         let (driver, model) = live()
         await model.start()
-        await driver.advance(to: at(60))
+        try await driver.advance(to: at(60))
         #expect(model.ticks == 60)
         #expect(model.handled == 60)
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-    @Test func advanceUntilStopsAtTheMoment() async {
+    @Test func advanceUntilStopsAtTheMoment() async throws {
         let (driver, model) = live()
         await model.start()
-        #expect(await driver.advance(to: at(600)) { model.handled == 7 })
+        #expect(try await driver.advance(to: at(600)) { model.handled == 7 })
         #expect(driver.clock.now == at(7))
         #expect(model.ticks == 7)
     }
 
     /// As a button tap: written on the main actor, by code that doesn't come from the model.
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-    @Test func aDebouncedSaveAfterAWriteFromOutside() async {
+    @Test func aDebouncedSaveAfterAWriteFromOutside() async throws {
         let (driver, model) = live()
         for round in 1...3 {
             await Task.detached { @MainActor in model.title = "\(round)" }.value
             let start = driver.clock.now
-            await driver.advance(to: start.advanced(by: .milliseconds(999)))
+            try await driver.advance(to: start.advanced(by: .milliseconds(999)))
             #expect(model.saved.value.count == round - 1)
-            await driver.advance(to: start.advanced(by: .seconds(1)))
+            try await driver.advance(to: start.advanced(by: .seconds(1)))
             #expect(model.saved.value == (1...round).map(String.init))
         }
     }
 
     /// Work the driver can't see: waited for only when it is reported as busy.
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
-    @Test(arguments: [false, true]) func aRequestTakingRealTime(reported: Bool) async {
+    @Test(arguments: [false, true]) func aRequestTakingRealTime(reported: Bool) async throws {
         let (driver, model) = live()
         let network: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(200)) }
-        await Task.detached { model.load { if reported { await driver.busy(network) } else { await network() } } }.value
-        await driver.quiet()
+        await Task.detached { model.load { if reported { await driver.busy { await network() } } else { await network() } } }.value
+        try await driver.settle()
         #expect(model.loaded == reported)
+    }
+
+    /// Two messages arrive in either order. They are handled in the same order each time, the
+    /// second when the model is done with the first.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+    @Test(arguments: [false, true]) func heldMessagesHaveAFixedOrder(reversed: Bool) async throws {
+        let (driver, model) = live()
+        let log = LockIsolated<[String]>([])
+        let near = ["a", "b"].map(driver.link), far = ["a", "b"].map(driver.link)
+        for link in near { link.sent() }
+        for index in reversed ? [1, 0] : [0, 1] {
+            far[index].received {
+                log.withValue { $0.append("message \(index)") }
+                model.load { for _ in 0..<20 { await Task.yield() }; log.withValue { $0.append("handled \(index)") } }
+            }
+        }
+        #expect(log.value == [])
+        try await driver.settle()
+        #expect(log.value == ["message 0", "handled 0", "message 1", "handled 1"])
+    }
+
+    /// `settle` waits for a message on its way, for a connection being made, and for the other
+    /// end to notice that one was closed.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+    @Test func aLinkUnderWayIsWaitedFor() async throws {
+        let (driver, _) = live()
+        let group = DrivenGroup([driver])
+        let log = LockIsolated<[String]>([])
+        let near = driver.link("a")
+        func whileSettling(_ reason: String, _ finish: () -> Void) async throws {
+            let done = LockIsolated(false)
+            let settle = Task { try await group.settle(); done.setValue(true) }
+            while group.waitingFor == nil { await Task.yield() }
+            #expect(group.waitingFor == reason)
+            #expect(!done.value)
+            finish()
+            try await settle.value
+        }
+        let far = LockIsolated<DriverLink?>(nil)
+        try await whileSettling("link a: it has 1 end(s), not 2") { far.setValue(driver.link("a")) }
+        near.sent()
+        try await whileSettling("link a: a message on its way") { far.value!.received { log.withValue { $0.append("received") } } }
+        far.value!.sent()   // lost: the other end closes before it arrives
+        near.close()
+        near.received { log.withValue { $0.append("too late") } }
+        try await whileSettling("link a: only one end has closed") { far.value!.closedByPeer { log.withValue { $0.append("closed") } } }
+        #expect(log.value == ["received", "closed"])
+    }
+
+    /// Each driver has its own model, clock and queue; the group keeps the time the same.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+    @Test func twoDriversStepTogether() async throws {
+        let (first, a) = live(), (second, b) = live()
+        let group = DrivenGroup([first, second])
+        await a.start()
+        try await group.advance(to: .milliseconds(500))
+        await b.start()
+        var seen: [[Int]] = []
+        while try await group.step(through: .seconds(3)) {
+            seen.append([a.ticks, a.handled, b.ticks, b.handled])
+            #expect(first.clock.now == second.clock.now)
+        }
+        #expect(seen == [[1, 1, 0, 0], [1, 1, 1, 1], [2, 2, 1, 1], [2, 2, 2, 2], [3, 3, 2, 2]])
+    }
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+    @Test func settleEndsWhenCancelled() async throws {
+        let (driver, _) = live()
+        let group = DrivenGroup([driver])
+        let wait = Task { try await driver.busy("forever") { try await Task.sleep(for: .seconds(1000)) } }
+        let settle = Task { try await group.settle() }
+        while group.waitingFor == nil { await Task.yield() }
+        #expect(group.waitingFor == "process 0: busy with forever")
+        settle.cancel()
+        await #expect(throws: CancellationError.self) { try await settle.value }
+        wait.cancel()
+        _ = await wait.result
     }
 }
 

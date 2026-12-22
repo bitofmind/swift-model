@@ -772,7 +772,9 @@ private extension ModelNode {
                     initial: true,
                     isSame: nil,
                     useCoalescing: useCoalescing,
-                    didModify: didModifyCallback
+                    didModify: didModifyCallback,
+                    // Often set up by a view, whose reads don't come from a task of the model.
+                    backgroundCallQueue: _driverQueue(of: context.driverExecutorBox) ?? backgroundCall
                 ) { @Sendable () -> (value: T, version: UInt64) in
                     // The produced value travels with the entry's dirtyVersion captured
                     // BEFORE produce() runs, so onUpdate can advance cleanVersion to

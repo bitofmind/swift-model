@@ -70,19 +70,19 @@ import Speech
         let end = ModelTestClock.Instant(offset: .seconds(600))
         var meeting: RecordMeeting? { model.path.compactMap { if case let .record(meeting) = $0 { meeting } else { nil } }.last }
 
-        await driver.quiet()
+        try! await driver.settle()
         let detail = model.standupsList.standupDetails[0]
         let meetingsBefore = detail.standup.meetings.count
         model.path.append(.detail(detail.id))
         detail.startMeetingButtonTapped()
-        await driver.quiet()
+        try! await driver.settle()
         log("meeting screen: \(meeting != nil)")
         capture("0-start", output)
 
         // Every step: the clock stands still, so this is what the app shows at that instant.
         var steps = 0
-        while meeting != nil, await driver.step(through: end) {
-            await driver.quiet()
+        while meeting != nil, (try! await driver.step(through: end)) {
+            try! await driver.settle()
             steps += 1
             if let meeting {
                 log("\(driver.clock.now.offset): elapsed \(meeting.secondsElapsed), speaker \(meeting.speakerIndex), \(meeting.transcript)")
@@ -93,7 +93,7 @@ import Speech
         capture("2-end", output)
         let before = saves.value
         log("written to disk so far, at: \(before.map(\.offset))")
-        let saved = await driver.advance(to: end) { saves.value.count > before.count }
+        let saved = try! await driver.advance(to: end) { saves.value.count > before.count }
         log("written to disk: \(saved) at \(driver.clock.now.offset)")
         log("real time: \(ContinuousClock.now - began)")
         try? lines.joined(separator: "\n").write(to: output.appending(path: "log.txt"), atomically: true, encoding: .utf8)

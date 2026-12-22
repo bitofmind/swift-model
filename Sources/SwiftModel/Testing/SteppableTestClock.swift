@@ -174,8 +174,7 @@ public final class ModelTestClock: Clock, SteppableTestClock, @unchecked Sendabl
         return sleep?.sleeper
     }
 
-    /// EXPERIMENT: moves the time without waking anyone, also a sleeper that is due. For a clock
-    /// that follows another process's.
+    /// EXPERIMENT: moves the time without waking anyone, also a sleeper that is due.
     @_spi(ModelDriver) public func moveTime(to instant: Instant) { lock.withLock { _now = max(_now, instant) } }
 
     /// Moves the time forward by `duration`. See `advance(to:)`.

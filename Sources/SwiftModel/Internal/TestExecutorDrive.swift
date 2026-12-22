@@ -311,6 +311,8 @@ func _threadCPUTimeNs(_ thread: pthread_t) -> UInt64? {
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
 final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
+    /// Set when a `ModelDriver` owns this executor: where its model's observation updates go.
+    let driverQueue = LockedValue<BackgroundCallQueue?>(nil)
     private let lock = NSLock()
     private var outstanding = 0
     /// Birth time — the floor for `activityNs` so a test that hasn't yet

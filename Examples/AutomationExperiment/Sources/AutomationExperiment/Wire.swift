@@ -20,12 +20,15 @@ final class Wire: Sendable {
         }
     }
 
-    func receive(_ handle: @escaping @Sendable ([String]) -> Void) {
+    /// After what has been sent.
+    func close() { queue.async { [fd] in _ = shutdown(fd, SHUT_RDWR) } }
+
+    func receive(_ handle: @escaping @Sendable ([String]) -> Void, closed: @escaping @Sendable () -> Void) {
         Thread.detachNewThread { [fd] in
             var buffer: [UInt8] = [], chunk = [UInt8](repeating: 0, count: 4096)
             while true {
                 let n = read(fd, &chunk, chunk.count)
-                if n <= 0 { return }
+                if n <= 0 { usleep(.random(in: 0...40_000)); return closed() }
                 buffer += chunk[0..<n]
                 while let end = buffer.firstIndex(of: 10) {
                     handle(String(decoding: buffer[..<end], as: UTF8.self).components(separatedBy: "|"))
