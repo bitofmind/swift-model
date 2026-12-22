@@ -22,11 +22,26 @@ public protocol SteppableTestClock<Instant>: Sendable {
 }
 
 /// The task behind a sleep on a `SteppableTestClock`. Read `current` inside the clock's sleep.
+///
+/// A clock in a module that doesn't import SwiftModel can store the task's hash value instead,
+/// and its conformance, in a test-support module, make the sleeper from it:
+///
+/// ```swift
+/// // In the clock's sleep:
+/// let taskHash = withUnsafeCurrentTask { $0?.hashValue }
+/// // In the conformance:
+/// TestClockSleeper(taskHash: taskHash)
+/// ```
 public struct TestClockSleeper: Hashable, Sendable {
-    private let task: Int?
+    private let taskHash: Int?
+
+    /// - Parameter taskHash: `withUnsafeCurrentTask { $0?.hashValue }`, read inside the clock's sleep.
+    public init(taskHash: Int?) {
+        self.taskHash = taskHash
+    }
 
     public static var current: TestClockSleeper {
-        TestClockSleeper(task: withUnsafeCurrentTask { $0?.hashValue })
+        TestClockSleeper(taskHash: withUnsafeCurrentTask { $0?.hashValue })
     }
 }
 

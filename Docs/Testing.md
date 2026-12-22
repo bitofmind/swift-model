@@ -486,7 +486,7 @@ extension MyTestClock: SteppableTestClock {
 }
 ```
 
-Read `TestClockSleeper.current` inside the clock's sleep, and store it with the sleep.
+Read `TestClockSleeper.current` inside the clock's sleep, and store it with the sleep. If the clock's module shouldn't import SwiftModel, store `withUnsafeCurrentTask { $0?.hashValue }` instead, and make the sleeper with `TestClockSleeper(taskHash:)` in the conformance, which can live in a test-support module.
 
 The clocks in [swift-clocks](https://github.com/pointfreeco/swift-clocks) work as well, with two things to know. Its `TestClock` only wakes sleeps that were already registered when you call `advance`, so call `settle()` before each `advance`. Its `ImmediateClock` "sleeps" by awaiting detached background tasks, which run outside the test's scheduler and can starve when tests run in parallel.
 
