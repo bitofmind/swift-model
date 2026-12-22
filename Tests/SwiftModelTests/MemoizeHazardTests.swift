@@ -239,6 +239,9 @@ struct MemoizeHazardTests {
         #expect(parent.rows[1].scaled == 40)
 
         parent.rows = []
+        // The write above queued re-evaluations. One already running when its row is removed
+        // can add its edge back for a moment, until it sees that the row is gone.
+        await idle()
         #expect(parent.readerEdgeCount == 0)
     }
 
