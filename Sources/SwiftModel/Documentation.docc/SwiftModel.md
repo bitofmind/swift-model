@@ -114,6 +114,8 @@ import Testing
 ### Observation
 
 - ``Observed``
+- ``waitUntil(_:)``
+- ``waitFor(_:)``
 - ``withUntrackedModelReads(_:)``
 
 ### Performance
