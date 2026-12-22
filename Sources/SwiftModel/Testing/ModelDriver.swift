@@ -45,6 +45,30 @@ enum _ModelDriverLocals {
         return try await operation()
     }
 
+    /// `request`, reported as busy while it runs. For a service outside the automation: one that
+    /// itself sleeps on the stopped clock would never answer. Count its messages instead.
+    public func tracked<each A, R>(_ request: @escaping @Sendable (repeat each A) async throws -> R) -> @Sendable (repeat each A) async throws -> R {
+        { (args: repeat each A) in try await self.busy { try await request(repeat each args) } }
+    }
+
+    /// Messages to and from other driven processes. Call `messageSent` before one leaves, and
+    /// `messageReceived` once it has been handed to the model. While the processes' sums
+    /// differ, a message is on its way.
+    private let messages = LockIsolated<(sent: Int, received: Int)>((0, 0))
+    public func messageSent() { messages.withValue { $0.sent += 1 } }
+    public func messageReceived() { messages.withValue { $0.received += 1 } }
+
+    public struct Status: Equatable, Sendable {
+        public var isIdle: Bool
+        public var sent: Int
+        public var received: Int
+        public var lastActivityNs: UInt64
+    }
+    public var status: Status {
+        let m = messages.value
+        return Status(isIdle: context.value.map(isIdle) ?? true, sent: m.sent, received: m.received, lastActivityNs: lastActivityNs)
+    }
+
     /// Moves to the next sleep, no later than `limit`, and waits. `false` when none was due.
     @discardableResult
     public func step(through limit: C.Instant) async -> Bool {
