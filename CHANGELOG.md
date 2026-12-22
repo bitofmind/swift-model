@@ -6,14 +6,27 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.14.0] — A test clock that steps through every sleep, and test timeouts that say where
+
 ### Added
 
 - **`ModelTestClock`, a test clock that waits for the model, and the `SteppableTestClock` protocol behind it.** `await clock.advance(by: .seconds(3))` moves the time one sleep at a time and lets the model finish what each wake-up starts before the next one. A one-second timer ticks three times, with no `settle()` before or after. Main-actor tasks are waited for too. Unlike `settle()`, it doesn't clear changes the test hasn't asserted. If you have your own clock type, conform it to `SteppableTestClock` (three members) and it gets the same `advance(to:)`.
+- **`TestClockSleeper(taskHash:)`, so a clock can conform to `SteppableTestClock` without its module importing SwiftModel.** The clock stores `withUnsafeCurrentTask { $0?.hashValue }` with each sleep, and the conformance, in a test-support module, makes the sleeper from it.
+- **`SWIFT_MODEL_TEST_ALLOWANCE`, for tests with a time limit from outside.** xcodebuild can end a test that runs too long, and then nothing says where it was stuck. Set this to the same number of seconds and SwiftModel fails the test 10 seconds before the limit, with an explanation. See "Tests that hang" in the Testing guide.
+
+### Changed
+
+- **A deadlocked test fails after 30 seconds instead of 5 minutes, and a timeout says where the test was.** A task blocking its thread used to count as busy for as long as it hung. Now it only counts while it uses the CPU. Every `[TRAIT timeout]` names the `expect`, `require`, `settle` or `waitUntil` the test was waiting in, and any model task that is blocked. A task that deliberately blocks its thread for more than 30 seconds without using the CPU now fails the test.
+- **Test limits adapt to a busy machine by themselves.** "Nothing happened for 30 seconds", and the quiet time before an unmet `expect` fails, now count only while the machine gives the test its turns. An overloaded machine gets longer, and a test that is stuck still fails quickly on an idle one. `SWIFT_MODEL_TIMEOUT_SCALE` still works, but try without it.
 
 ### Fixed
 
 - **A test could deadlock when a dependency model wrote state in its `onActivate()`.** A dependency model is set up on first use, with the model tree's lock held. A write in its `onActivate()` then waited for the test's own lock, while a model task writing on another thread held that lock and waited for the tree's. The setup now takes the locks in the same order as every other write. Tests only: apps don't have the second lock.
 - **`settle()` waits for main-actor work when the main thread is busy.** SwiftModel can count a test model's background work, but not its main-actor jobs, so it waited for 30 ms of silence instead. On a loaded machine a `@MainActor` task, or a task that calls a main-actor function, could be held back for longer than that, and `settle()` returned before it had run. A failing `expect` had the same flaw, with a silence of 2 seconds. Both now go through the main queue before they decide. Tests need no change.
+- **`node.forEach` with both `cancelPrevious: true` and `isDetached: true` ignored `isDetached` for the task that reads the sequence.** That task inherited the caller's actor and task-local values, while the task running the closure was detached. Both are detached now, as in `onChange`.
+- **A test that opens many `withModelTesting` scopes one after the other could time out as doing nothing.** The work in the inner scopes now counts as progress of the test around them.
 
 ---
 
