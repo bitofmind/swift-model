@@ -52,6 +52,18 @@ enum ModelTestingTraitOptions {
         return 30 * timeoutScale
     }
 
+    /// The time limit something outside SwiftModel puts on each test, such as xcodebuild's
+    /// `-maximum-test-execution-time-allowance`: `SWIFT_MODEL_TEST_ALLOWANCE`, in seconds.
+    /// Never scaled, since that limit isn't.
+    static var testAllowanceSeconds: Double? {
+        ProcessInfo.processInfo.environment["SWIFT_MODEL_TEST_ALLOWANCE"].flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// When a test is failed ahead of `allowance`: 10 s before it, or a fifth of a short one.
+    static func deadline(aheadOfAllowance allowance: Double) -> Double {
+        allowance - min(10, allowance / 5)
+    }
+
     /// How many inactivity windows a test may burn before the trait cap's
     /// absolute ceiling fires — the deadlock backstop behind the inactivity
     /// watchdog (see `_withTestTimeout`). Lives here (not in the trait file)

@@ -84,6 +84,8 @@ extension TestAccess {
     /// budget was exhausted.
     @discardableResult
     package func waitUntilSettled(cleanup: Bool = false, at fileAndLine: FileAndLine) async -> Bool {
+        let endWait = _TestWaitLog.begin(cleanup ? "the end-of-test cleanup of the model anchored" : "settle", at: fileAndLine._shortDescription)
+        defer { endWait() }
         // Executor-drain path (primary, when the per-test harness executor is
         // active): resolve on the model's STABLE FIXPOINT — a non-starvable,
         // load-independent quiescence signal — instead of the `.deferential`/

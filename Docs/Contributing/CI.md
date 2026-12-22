@@ -4,7 +4,7 @@ Contributor notes on the GitHub Actions setup (`.github/workflows/ci.yml`). Read
 
 GitHub Actions (`.github/workflows/ci.yml`):
 - **macOS** (matrix: `parallel` | `serial`): `xcode-27` (GitHub's Xcode 27 image on macOS 27; images are labelled by Xcode major, not macOS), `swift test`.
-- **macOS (TSan)**: full parallel suite under `--sanitize=thread` at `SWIFT_MODEL_TIMEOUT_SCALE=6`;
+- **macOS (TSan)**: full parallel suite under `--sanitize=thread`;
   fails on ANY `WARNING: ThreadSanitizer` in the log (TSan doesn't fail the exit code itself).
   Skips the one documented-unsupported interop test
   (`testObservedStreamWithModelAccessingObservable`, which races by design in test code).

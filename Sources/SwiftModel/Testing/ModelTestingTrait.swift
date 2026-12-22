@@ -666,6 +666,7 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         defer { if let stallToken { _StallWatchdog.shared?.testEnded(stallToken) } }
         let execBox = _makeTestExecutorBox()
         defer { _retireTestExecutorBox(execBox) }
+        let waitLog = _TestWaitLog()
         var testQueue = BackgroundCallQueue()
         testQueue.testExecutorBox = execBox
         try await _BackgroundCallLocals.$queue.withValue(testQueue) {
@@ -706,7 +707,7 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
             #if canImport(Dispatch)
             if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *),
                let exec = execBox as? _DrainTestExecutor {
-                activityProbe = { max(exec.activityNs, pending.progressNs) }
+                activityProbe = { max(exec.watchdogActivityNs, pending.progressNs) }
             } else {
                 activityProbe = nil
             }
@@ -714,8 +715,8 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
             activityProbe = nil
             #endif
             try await withoutActuallyEscaping(function) { escapingFunction in
-                try await _withTestTimeout(seconds: ModelTestingTraitOptions.testWallClockSeconds, testTag: testTag, activityProbe: activityProbe) {
-                    try await _TestExecutorBox.$current.withValue(execBox) {
+                try await _withTestTimeout(seconds: ModelTestingTraitOptions.testWallClockSeconds, testTag: testTag, activityProbe: activityProbe, allowanceSeconds: ModelTestingTraitOptions.testAllowanceSeconds, stuckDescription: { _stuckDescription(waitLog: waitLog, executorBox: execBox) }) {
+                    try await _TestWaitLog.$current.withValue(waitLog) { try await _TestExecutorBox.$current.withValue(execBox) {
                         _markTestBodyTask(of: execBox)
                         try await ExhaustivityAudit.$currentTest.withValue(ExhaustivityAudit.TestInfo(test)) {
                             try await _ModelTestingLocals.$scope.withValue(pending) {
@@ -727,7 +728,7 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
                         if let concrete = pending.concrete, let fl = pending.registrationFileAndLine {
                             await concrete.checkExhaustion(at: fl)
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -787,6 +788,8 @@ package func _withTestTimeout<R: Sendable>(
     testTag: String,
     reportIssueOnTimeout: Bool = true,
     activityProbe: (@Sendable () -> UInt64)? = nil,
+    allowanceSeconds: Double? = nil,
+    stuckDescription: @escaping @Sendable () -> String = { "" },
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
@@ -794,7 +797,18 @@ package func _withTestTimeout<R: Sendable>(
     _ body: @Sendable @escaping () async throws -> R
 ) async throws -> R {
     let windowNs = UInt64(seconds * 1_000_000_000)
-    let deadlineNs = monotonicNanoseconds() + windowNs
+    let startNs = monotonicNanoseconds()
+    let deadlineNs = startNs + windowNs
+    // Reporting a failure needs a thread of the Swift concurrency pool. When the process is too
+    // stuck to give one, say it on standard error before the outside limit ends the process.
+    let lastResort = _LastResortReport()
+    if let allowanceSeconds, reportIssueOnTimeout {
+        let failAfter = ModelTestingTraitOptions.deadline(aheadOfAllowance: allowanceSeconds)
+        lastResort.arm(deadlineNs: startNs &+ UInt64((failAfter + (allowanceSeconds - failAfter) / 2) * 1_000_000_000)) {
+            "[SwiftModel] test=\"\(testTag)\" is about to reach its \(_wholeSeconds(allowanceSeconds)) allowance, and the process is too stuck to record the failure.\n\(stuckDescription())"
+        }
+    }
+    defer { lastResort.disarm() }
     return try await withThrowingTaskGroup(of: _TimedResult<R>.self) { group in
         group.addTask {
             let result = try await body()
@@ -817,8 +831,8 @@ package func _withTestTimeout<R: Sendable>(
             return Task.isCancelled ? .cancelled : .timeout(.window)
         }
         if activityProbe != nil {
-            // BACKSTOP for the one failure the inactivity watchdog structurally
-            // cannot see: a DEADLOCK.
+            // BACKSTOP for what the inactivity watchdog cannot see: work that never
+            // stops. It was added for a DEADLOCK, measured before the watchdog could see one:
             //
             // `activityNs` reports `now` whenever `outstanding > 0`, and a job that
             // deadlocks never returns from `runSynchronously`, so `outstanding` never
@@ -827,6 +841,10 @@ package func _withTestTimeout<R: Sendable>(
             // Measured: two model tasks deadlocked against each other ran ~8 minutes
             // with no result and no `[TRAIT timeout]` against a 30 s cap, and would
             // have run indefinitely.
+            //
+            // A blocked job no longer counts as activity (`watchdogActivityNs` looks at its
+            // thread's CPU use), so a deadlock is now caught by the watchdog. This stays for
+            // a job that spins, which looks exactly like a long computation.
             //
             // The `outstanding > 0 ⇒ now` rule is NOT the bug and is left alone: it
             // exists so a healthy-but-slow test whose jobs queue behind hundreds on
@@ -838,12 +856,20 @@ package func _withTestTimeout<R: Sendable>(
             // which is worse than the hang — this only guarantees TERMINATION via a
             // ceiling no test finishing in a sane time can reach.
             //
-            // Scales with the window, so `SWIFT_MODEL_TIMEOUT_SCALE` carries through
-            // (the TSan job at scale 6 gets 6× this too).
-            let ceilingNs = monotonicNanoseconds() &+ windowNs &* UInt64(_traitAbsoluteCeilingMultiple)
+            // Counted in served time like the window, or a busy machine would reach it first.
+            // Twice as long in real time ends a process so stuck that served time stands still.
+            let ceilingNs = windowNs &* UInt64(_traitAbsoluteCeilingMultiple)
             group.addTask {
-                await _parkUntilDeadlineOrCancel(deadlineNs: ceilingNs)
+                await _parkUntilServedOrCancel(ns: ceilingNs, realDeadlineNs: startNs &+ 2 &* ceilingNs)
                 return Task.isCancelled ? .cancelled : .timeout(.absoluteCeiling)
+            }
+        }
+        if let allowanceSeconds {
+            let failAfter = ModelTestingTraitOptions.deadline(aheadOfAllowance: allowanceSeconds)
+            let allowanceDeadlineNs = startNs &+ UInt64(failAfter * 1_000_000_000)
+            group.addTask {
+                await _parkUntilDeadlineOrCancel(deadlineNs: allowanceDeadlineNs)
+                return Task.isCancelled ? .cancelled : .timeout(.allowance)
             }
         }
         // Consume children until the body or a GENUINE timeout resolves. A
@@ -863,6 +889,10 @@ package func _withTestTimeout<R: Sendable>(
             if case .cancelled = next { continue }
             first = next
         }
+        lastResort.disarm()
+        // Before `cancelAll`, which ends the wait it describes.
+        var stuck = ""
+        if case .timeout = first!, reportIssueOnTimeout { stuck = "\n" + stuckDescription() }
         group.cancelAll()
         switch first! {
         case .body(let value):
@@ -874,11 +904,12 @@ package func _withTestTimeout<R: Sendable>(
                 _StallWatchdog.shared?.requestReport(reason: "[TRAIT timeout] test=\"\(testTag)\"")
                 switch kind {
                 case .window:
+                    let what = activityProbe == nil ? "ran for more than \(seconds) s" : "did nothing for \(seconds) s"
                     reportIssue(
-                        "[TRAIT timeout] test=\"\(testTag)\" exceeded \(seconds)s wall-clock cap. " +
+                        "[TRAIT timeout] test=\"\(testTag)\" \(what). " +
                         "A correct test should complete in milliseconds even under heavy CI load. " +
                         "Hitting this cap surfaces a real bug: deadlock, runaway loop, or a " +
-                        "predicate that doesn't react to model state (contract violation).",
+                        "predicate that doesn't react to model state (contract violation).\(stuck)",
                         fileID: fileID, filePath: filePath, line: line, column: column
                     )
                 case .absoluteCeiling:
@@ -886,16 +917,20 @@ package func _withTestTimeout<R: Sendable>(
                     var message = "[TRAIT timeout — ABSOLUTE CEILING] test=\"\(testTag)\" ran "
                     message += "\(ceilingSeconds)s without completing, and the inactivity watchdog "
                     message += "never fired. That combination is diagnostic: the executor reported "
-                    message += "itself busy the whole time. Either a job entered `runSynchronously` "
-                    message += "and never returned — a DEADLOCK in model code (a lock-order "
-                    message += "inversion) — or a task never stopped running: a busy loop, such as "
-                    message += "a timer loop sleeping on a clock that returns at once (an "
-                    message += "`ImmediateClock`). Not slowness — the watchdog cannot see either "
-                    message += "class, which is why this ceiling exists. Capture a stack with "
-                    message += "`sample <pid>`: two inverted lock acquisitions mean a deadlock, a "
-                    message += "hot loop of task creation or resumption means a busy loop."
+                    message += "itself busy the whole time. Usually a task never stopped running: a "
+                    message += "busy loop, such as a timer loop sleeping on a clock that returns at "
+                    message += "once (an `ImmediateClock`). `sample <pid>` shows the loop. (A task "
+                    message += "blocked in a deadlock uses no CPU and is reported much earlier.)"
+                    message += stuck
                     reportIssue(
                         "\(message)",
+                        fileID: fileID, filePath: filePath, line: line, column: column
+                    )
+                case .allowance:
+                    reportIssue(
+                        "[TRAIT timeout] test=\"\(testTag)\" was still running shortly before its " +
+                        "\(_wholeSeconds(allowanceSeconds ?? 0)) allowance (SWIFT_MODEL_TEST_ALLOWANCE), so it is failed " +
+                        "here, while the failure can still say where it was.\(stuck)",
                         fileID: fileID, filePath: filePath, line: line, column: column
                     )
                 }
@@ -927,8 +962,59 @@ package enum _TimedResult<T: Sendable>: Sendable {
 package enum _TimeoutKind: Sendable {
     /// The normal cap — absolute deadline, or one full window of executor inactivity.
     case window
+    /// Shortly before the limit something outside SwiftModel puts on the test.
+    case allowance
     /// The deadlock backstop: the executor claimed to be busy for the entire ceiling.
     case absoluteCeiling
+}
+
+/// Where a timed-out test was stuck: the wait it was in, and any task blocking its thread.
+@Sendable
+private func _stuckDescription(waitLog: _TestWaitLog, executorBox: (any Sendable)?) -> String {
+    var lines = [waitLog.description]
+    #if canImport(Dispatch)
+    if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *),
+       let executor = executorBox as? _DrainTestExecutor,
+       let blocked = executor.blockedJobsDescription(forAtLeast: 1) {
+        lines.append(blocked)
+    }
+    #endif
+    return lines.joined(separator: "\n")
+}
+
+/// Writes one message to standard error at a deadline, unless disarmed first. Runs on the
+/// timer's own thread, so it works when nothing else in the process does.
+final class _LastResortReport: @unchecked Sendable {
+    // @unchecked: `cancel` and `done` are guarded by `lock`.
+    private let lock = NSLock()
+    private var cancel: (@Sendable () -> Void)?
+    private var done = false
+
+    func arm(
+        deadlineNs: UInt64,
+        write output: @escaping @Sendable (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) },
+        message: @escaping @Sendable () -> String
+    ) {
+        #if canImport(Dispatch)
+        let cancel = GlobalTickScheduler.shared.schedule(deadlineNs: deadlineNs) { [self] in
+            let write = lock.withLock { () -> Bool in
+                defer { done = true }
+                return !done
+            }
+            if write { output(message()) }
+        }
+        lock.withLock { self.cancel = cancel }
+        #endif
+    }
+
+    func disarm() {
+        let cancel = lock.withLock { () -> (@Sendable () -> Void)? in
+            done = true
+            defer { self.cancel = nil }
+            return self.cancel
+        }
+        cancel?()
+    }
 }
 
 package struct _TestTimeoutError: Error, Equatable {
@@ -1035,15 +1121,37 @@ private func _parkUntilDeadlineOrCancel(deadlineNs: UInt64) async {
 /// `Task.isCancelled` after the inner park returns, which exits the loop.
 @Sendable
 private func _parkUntilInactiveOrCancel(windowNs: UInt64, activityProbe: @Sendable () -> UInt64) async {
+    let stopwatch = _ServedStopwatch()
     while !Task.isCancelled {
-        let target = activityProbe() &+ windowNs
-        if monotonicNanoseconds() >= target {
+        // The window is served time (`ServedTime.swift`): the machine must have given the test
+        // its turns, and the test done nothing with them.
+        let quietNs = stopwatch.quietNs(lastActivity: activityProbe())
+        if quietNs >= windowNs {
             return   // a full window with no fresh activity → trip
         }
-        await _parkUntilDeadlineOrCancel(deadlineNs: target)
+        let now = monotonicNanoseconds()
+        // Look several times per window: a running job's CPU use shows only as a difference
+        // between two looks (`watchdogActivityNs`).
+        await _parkUntilDeadlineOrCancel(deadlineNs: now &+ max(min(windowNs &- quietNs, windowNs / 6), 1_000_000))
+    }
+}
+
+/// Park until `ns` of served time have passed, the real deadline, or cancellation.
+@Sendable
+private func _parkUntilServedOrCancel(ns: UInt64, realDeadlineNs: UInt64) async {
+    let stopwatch = _ServedStopwatch()
+    while !Task.isCancelled {
+        let now = monotonicNanoseconds(), elapsed = stopwatch.elapsedNs
+        if elapsed >= ns || now >= realDeadlineNs { return }
+        await _parkUntilDeadlineOrCancel(deadlineNs: min(realDeadlineNs, now &+ max(ns &- elapsed, _ServedTime.intervalNs)))
     }
 }
 #else
+@Sendable
+private func _parkUntilServedOrCancel(ns: UInt64, realDeadlineNs: UInt64) async {
+    await _parkUntilDeadlineOrCancel(deadlineNs: realDeadlineNs)
+}
+
 @Sendable
 private func _parkUntilDeadlineOrCancel(deadlineNs: UInt64) async {
     // Fallback for platforms without Dispatch (WASM): cooperative-pool

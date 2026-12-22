@@ -61,6 +61,8 @@ package func waitUntil(
     line: UInt = #line
 ) async throws {
     if condition() { return }
+    let endWait = _TestWaitLog.begin("waitUntil", at: "\(file):\(line)")
+    defer { endWait() }
     // With the per-test harness executor active, the wall-clock budget is not
     // the right cap: `waitUntil` already polls via GTS (non-starvable), so the
     // only failure mode under load was the deadline firing before the model —
@@ -93,7 +95,7 @@ package func waitUntil(
     #endif
     let absoluteTimeout = activityProbe != nil
         ? _executorHangWindowNs()   // absolute backstop, 120 s × scale (see its doc comment)
-        : UInt64(Double(timeout) * ModelTestingTraitOptions.timeoutScale)
+        : UInt64(Double(timeout) * ModelTestingTraitOptions.timeoutScale)   // served time, see `_waitUntil`
     try await _waitUntil(
         condition: condition,
         pollInterval: pollInterval,
@@ -116,7 +118,12 @@ private func _waitUntil(
     line: UInt
 ) async throws {
     let startNs = DispatchTime.now().uptimeNanoseconds
-    let deadlineNs = startNs &+ timeout
+    // Counted in served time, so a busy machine doesn't fail a wait it has yet to serve.
+    // Without a test executor there is no trait to end a wait on a process that is stuck, so
+    // real time has a say after the backstop.
+    let quiet = _ServedStopwatch()
+    let total = _ServedStopwatch()
+    let deadlineNs = startNs &+ max(timeout, _executorHangWindowNs())
 
     // Shared state: tracks the in-flight GTS cancel handle, whether the
     // continuation has already been resumed (so the cancellation path
@@ -146,11 +153,11 @@ private func _waitUntil(
             // inactivity window with no fresh executor activity (the load-tolerant,
             // sub-trait-cap signal; see `waitUntil`). Either way the failure is the
             // catchable `WaitUntilTimeoutError`, so `withKnownIssue` can absorb it.
-            let inactivityTimedOut = activityProbe.map { now >= $0() &+ inactivityWindowNs } ?? false
+            let inactivityTimedOut = activityProbe.map { quiet.quietNs(lastActivity: $0()) >= inactivityWindowNs } ?? false
             let resolution: Result<Void, Error>?
             if passed {
                 resolution = .success(())
-            } else if now >= deadlineNs || inactivityTimedOut {
+            } else if now >= deadlineNs || total.elapsedNs >= timeout || inactivityTimedOut {
                 resolution = .failure(WaitUntilTimeoutError(
                     file: file,
                     line: line,

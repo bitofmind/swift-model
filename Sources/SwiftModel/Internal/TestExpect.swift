@@ -124,6 +124,7 @@ extension TestAccess {
         // progress without depending on the wall clock, so a passing test resolves
         // deterministically under load. `nil` (no executor / pre-macOS-15) leaves
         // behaviour exactly as before.
+        let endWait = _TestWaitLog.begin(settleResetting == nil ? "expect" : "settle", at: fileAndLine._shortDescription)
         let executorDriver = _startExecutorDrive()
         let outcome = await self.awaitPredicate(deadlineNs: deadlineNs) { @Sendable [self] in
             TesterAssertContextBase.$assertContext.withValue(context) {
@@ -133,6 +134,7 @@ extension TestAccess {
             }
         }
         executorDriver?.cancel()
+        endWait()
 
         switch outcome {
         case .passed:
@@ -463,11 +465,13 @@ extension TestAccess {
         // scheduled yet on a saturated runner (macOS TSan, 30 s at scale 6).
         let deadlineNs = _isExecutorDriveActive ? (startNs &+ 600_000_000_000) : (startNs &+ Self.expectDefaultBudgetNs)
 
+        let endWait = _TestWaitLog.begin("require", at: fileAndLine._shortDescription)
         let executorDriver = _startExecutorDrive()
         let outcome = await self.awaitPredicate(deadlineNs: deadlineNs) { @Sendable in
             expression() != nil
         }
         executorDriver?.cancel()
+        endWait()
 
         switch outcome {
         case .passed:

@@ -532,7 +532,23 @@ When you *do* want step-by-step fidelity — asserting each transition in order 
 
 ### Tests that hang
 
-When a test process stops making progress, the run that kills it from outside (xcodebuild's
+A `.modelTesting` test that does nothing for 30 seconds fails, and the failure says where it
+was: the `expect`, `require`, `settle` or `waitUntil` it was waiting in, and any task that is
+blocking its thread, as in a deadlock. Slow is not stuck: as long as the test's own work moves
+along, or the machine hasn't got round to it yet, the 30 seconds start over.
+
+If something else limits how long a test may run, such as xcodebuild's
+`-maximum-test-execution-time-allowance`, tell SwiftModel, so that the test fails with that
+explanation instead of being killed without one. Give the limit in seconds:
+
+```
+TEST_RUNNER_SWIFT_MODEL_TEST_ALLOWANCE=120 xcodebuild test … -maximum-test-execution-time-allowance 120
+```
+
+(xcodebuild passes variables on to the test process when they start with `TEST_RUNNER_`; with
+`swift test`, set `SWIFT_MODEL_TEST_ALLOWANCE`.) The test then fails 10 seconds before the limit.
+
+For the call stacks of a whole stuck process: the run that kills it from outside (xcodebuild's
 per-test allowance, a CI step timeout) usually leaves no trace of where it was stuck. Set
 `SWIFT_MODEL_STALL_SAMPLE_DIR=<directory>` to have the process sample itself first (macOS
 only). A thread outside the Swift concurrency pool checks once a second, and when one of

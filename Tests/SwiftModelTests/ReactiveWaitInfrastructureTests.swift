@@ -75,22 +75,11 @@ struct ReactiveWaitInfrastructureTests {
 
         // Park the Task on the continuation, then cancel from outside.
         try? await Task.sleep(nanoseconds: 50_000_000)
-        let startNs = DispatchTime.now().uptimeNanoseconds
         task.cancel()
+        // No time limit of its own: should cancellation not resume it, this never returns and
+        // the trait's limit fails the test.
         await task.value
-        let elapsedNs = Self.elapsedNs(since: startNs)
-
         #expect(didResume.value, "Task body should unwind after cancellation")
-        // Generous upper bound: this test validates that Swift Concurrency's
-        // intrinsic cancellation propagation works at all, not exact latency.
-        // Under x1000 parallel-test stress the cooperative pool's scheduling
-        // of Task.sleep wake + task.cancel + onCancel + continuation.resume
-        // can stretch to 1.5-2 s. A real "cancellation hung" bug would still
-        // exceed the (scaled) bound. Scaled by `timeoutScale` (env
-        // `SWIFT_MODEL_TIMEOUT_SCALE`, CI=3) like every other test-infra
-        // wall-clock budget, so a saturated CI runner doesn't read as a hang.
-        #expect(elapsedNs < UInt64(5_000_000_000 * ModelTestingTraitOptions.timeoutScale),
-                "cancel→resume should land within 5 s (×\(ModelTestingTraitOptions.timeoutScale)); took \(elapsedNs) ns")
     }
 
     // MARK: - 2. CallQueue wait primitives are cancellation-aware
@@ -99,32 +88,29 @@ struct ReactiveWaitInfrastructureTests {
     /// awaiting Task is cancelled, even while the queue is busy with a
     /// drain that won't finish for seconds.
     ///
-    /// Strategy: enqueue a callback that blocks the GCD drain thread for 3 s
-    /// (well past our assertion window). Start a Task awaiting
-    /// `waitUntilIdle()`. Give it time to park. Cancel. Assert return
-    /// within 2 s — proving the cancellation path resumed the continuation
-    /// rather than waiting for the drain.
+    /// Strategy: enqueue a callback that blocks the drain until the test releases it. Start a
+    /// Task awaiting `waitUntilIdle()`. Give it time to park. Cancel. It must return although
+    /// the drain is still blocked.
     @Test func backgroundCallQueue_waitUntilIdle_cancellable() async {
         let queue = BackgroundCallQueue()
-        queue {
-            Thread.sleep(forTimeInterval: 3.0)
-        }
+        let release = DispatchSemaphore(value: 0)
+        let released = LockIsolated(false)
+        queue { release.wait() }
 
-        let waiter = Task { await queue.waitUntilIdle() }
+        let waiter = Task { await queue.waitUntilIdle(); return released.value }
         // Give the Task a moment to park on the continuation.
         try? await Task.sleep(nanoseconds: 100_000_000)
-
-        let startNs = DispatchTime.now().uptimeNanoseconds
         waiter.cancel()
-        await waiter.value
-        let elapsedNs = Self.elapsedNs(since: startNs)
-
-        // Scaled by `timeoutScale` (env `SWIFT_MODEL_TIMEOUT_SCALE`, CI=3) like the
-        // other cancel→resume hang-detector bounds — a saturated Linux-parallel
-        // runner was measured taking 2.0–3.3 s for this cancel→resume, which the
-        // raw 2 s literal misread as a hang. A real hang still exceeds the scaled bound.
-        #expect(elapsedNs < UInt64(2_000_000_000 * ModelTestingTraitOptions.timeoutScale),
-                "waitUntilIdle should resume within 2 s of cancel (×\(ModelTestingTraitOptions.timeoutScale)); took \(elapsedNs) ns")
+        // The queue can't become idle before `release`, so only the cancellation can end the
+        // wait. Should it not, the drain is let go after a while and the wait ends by that.
+        let backstop = Task.detached {
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            released.setValue(true)
+            release.signal()
+        }
+        let endedByRelease = await waiter.value
+        backstop.cancel()
+        #expect(!endedByRelease, "waitUntilIdle should resume when cancelled, not wait for the drain")
     }
 
     /// `onIdle` fires immediately when the queue is already idle.
@@ -197,24 +183,24 @@ struct ReactiveWaitInfrastructureTests {
     /// the same slot+handler pattern, so it gets its own assertion.
     @Test func backgroundCallQueue_waitForCurrentItems_cancellable() async {
         let queue = BackgroundCallQueue()
-        queue {
-            Thread.sleep(forTimeInterval: 3.0)
-        }
+        let release = DispatchSemaphore(value: 0)
+        let released = LockIsolated(false)
+        queue { release.wait() }
 
-        let waiter = Task { await queue.waitForCurrentItems() }
+        let waiter = Task { await queue.waitForCurrentItems(); return released.value }
+        // Give the Task a moment to park on the continuation.
         try? await Task.sleep(nanoseconds: 100_000_000)
-
-        let startNs = DispatchTime.now().uptimeNanoseconds
         waiter.cancel()
-        await waiter.value
-        let elapsedNs = Self.elapsedNs(since: startNs)
-
-        // Scaled by `timeoutScale` (env `SWIFT_MODEL_TIMEOUT_SCALE`, CI=3) like the
-        // other cancel→resume hang-detector bounds — a saturated Linux-parallel
-        // runner was measured taking 2.0–3.3 s for this cancel→resume, which the
-        // raw 2 s literal misread as a hang. A real hang still exceeds the scaled bound.
-        #expect(elapsedNs < UInt64(2_000_000_000 * ModelTestingTraitOptions.timeoutScale),
-                "waitForCurrentItems should resume within 2 s of cancel (×\(ModelTestingTraitOptions.timeoutScale)); took \(elapsedNs) ns")
+        // The queue can't become idle before `release`, so only the cancellation can end the
+        // wait. Should it not, the drain is let go after a while and the wait ends by that.
+        let backstop = Task.detached {
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            released.setValue(true)
+            release.signal()
+        }
+        let endedByRelease = await waiter.value
+        backstop.cancel()
+        #expect(!endedByRelease, "waitForCurrentItems should resume when cancelled, not wait for the drain")
     }
 
     // MARK: - 3. _withTestTimeout
