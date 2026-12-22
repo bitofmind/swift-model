@@ -1,3 +1,4 @@
+#if canImport(Dispatch)
 import ConcurrencyExtras
 import Dispatch
 import Testing
@@ -90,3 +91,4 @@ struct EveryChangeTests {
         return values
     }
 }
+#endif
