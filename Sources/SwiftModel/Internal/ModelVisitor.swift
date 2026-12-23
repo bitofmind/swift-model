@@ -289,7 +289,10 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
                 return
             case .needsRegistration:
-                break
+                if context.isCheckingNewValue {
+                    context.newValueNeedsRegistration = true
+                    return
+                }
             }
         }
 
@@ -445,6 +448,8 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                 break
             case .destructedOrFrozen:
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+            case .needsRegistration where context.isCheckingNewValue:
+                context.newValueNeedsRegistration = true
             case .needsRegistration:
                 // Lazy context: during initial anchor setup, register lazily when option is set.
                 if context.options.contains(.lazyChildContexts) && context.reference.context == nil && element.modelContext.reference?.context == nil {
@@ -566,7 +571,10 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
             threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
             return
         case .needsRegistration:
-            break
+            if context.isCheckingNewValue {
+                context.newValueNeedsRegistration = true
+                return
+            }
         }
 
         // Slow path: create or update child context. No cursor path required — uses \C.self sentinel.

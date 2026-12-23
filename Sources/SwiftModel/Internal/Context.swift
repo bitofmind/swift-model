@@ -1047,6 +1047,41 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     @exclusivity(unchecked) private var reconcileBucketIndex: Int = -1
     @exclusivity(unchecked) private var reconcileBucketKey: AnyKeyPath?
 
+    /// Whether the running traversal only checks the new value (`checkBeforeRegistering`).
+    /// Lock held.
+    @exclusivity(unchecked) private(set) var isCheckingNewValue = false
+    /// Set by a checking traversal that came to a model it would have registered. Lock held.
+    @exclusivity(unchecked) var newValueNeedsRegistration = false
+
+    /// Runs `check`, a traversal of a new value that registers nothing, and says how to go on.
+    /// A value holding a removed model is rejected as a whole, so that must be known before
+    /// any of its models is registered: a registered model that isn't stored would never be
+    /// activated, and the next write would remove it. Lock held.
+    private func checkBeforeRegistering(_ check: () -> Void) -> NewValueCheck {
+        let saved = (isCheckingNewValue, newValueNeedsRegistration, threadLocals.didReplaceModelWithDestructedOrFrozenCopy)
+        isCheckingNewValue = true
+        newValueNeedsRegistration = false
+        threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+        check()
+        let isRejected = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
+        let needsRegistration = newValueNeedsRegistration
+        (isCheckingNewValue, newValueNeedsRegistration, threadLocals.didReplaceModelWithDestructedOrFrozenCopy) = saved
+        if isRejected {
+            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+            return .rejected
+        }
+        return needsRegistration ? .needsRegistration : .upToDate
+    }
+
+    private enum NewValueCheck {
+        /// It holds a removed or frozen model. The caller of `updateContext*` reports it.
+        case rejected
+        /// It holds models to register: traverse it again, registering.
+        case needsRegistration
+        /// Every model in it is registered already, and marked as seen by the check.
+        case upToDate
+    }
+
     /// Runs `body` with the bucket for `path` cached. Save/restore so a traversal nested in
     /// another (a container element's collection property) leaves the outer cache intact.
     /// Lock held.
@@ -1304,7 +1339,18 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // Called from stateTransaction.modify — lock already held. No lock { } wrapper needed.
         seenChildren.removeAll(keepingCapacity: true)
         return withReconcileBucket(for: path) {
-            container.withContextAdded(context: self, containerPath: path, elementPath: \.self, includeSelf: false, hierarchyLockHeld: true)
+            let check = checkBeforeRegistering {
+                var probe = container
+                probe.withContextAdded(context: self, containerPath: path, elementPath: \.self, includeSelf: false, hierarchyLockHeld: true)
+            }
+            switch check {
+            case .rejected:
+                return []
+            case .needsRegistration:
+                container.withContextAdded(context: self, containerPath: path, elementPath: \.self, includeSelf: false, hierarchyLockHeld: true)
+            case .upToDate:
+                break
+            }
             return unseenChildren(at: path)
         }
     }
@@ -2347,6 +2393,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
         seenChildren.removeAll(keepingCapacity: true)
         return withReconcileBucket(for: path) {
+            // Registered once every element is checked: see `checkBeforeRegistering`.
+            var toRegister: [C.Index] = []
+            var isRejected = false
             var index = collection.startIndex
             let end = collection.endIndex
             while index != end {
@@ -2357,6 +2406,24 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     }
                 }
 
+                switch childFastPathLocked(element, at: path, liveIsStale: false) {
+                case .upToDate, .lazyPending:
+                    break
+                case .destructedOrFrozen:
+                    isRejected = true
+                case .needsRegistration:
+                    toRegister.append(index)
+                }
+                collection.formIndex(after: &index)
+            }
+            if isRejected {
+                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                return ([], sameStructure)
+            }
+
+            for index in toRegister {
+                let element = collection[index]
+                // Checked again: an earlier element may be the same model.
                 switch childFastPathLocked(element, at: path, liveIsStale: false) {
                 case .upToDate, .lazyPending:
                     break
@@ -2376,7 +2443,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                         changed.append(element)
                     }
                 }
-                collection.formIndex(after: &index)
             }
             return (unseenChildren(at: path), sameStructure)
         }
@@ -2465,6 +2531,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
         seenChildren.removeAll(keepingCapacity: true)
         return withReconcileBucket(for: path) {
+            // Registered once every element is checked: see `checkBeforeRegistering`.
+            var toRegister: [C.Index] = []
+            var isRejected = false
             var index = collection.startIndex
             let end = collection.endIndex
             while index != end {
@@ -2474,6 +2543,28 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                         sameStructure = false
                     }
                 }
+                let check = checkBeforeRegistering {
+                    var visitor = AnchorVisitorForContainerElement(
+                        value: element,
+                        context: self,
+                        collectionPath: path,
+                        elementID: threadLocals.withForceDirectAccess { element.id },
+                        capturedElement: element,
+                        hierarchyLockHeld: true
+                    )
+                    element.visit(with: &visitor, includeSelf: false)
+                }
+                switch check {
+                case .rejected: isRejected = true
+                case .needsRegistration: toRegister.append(index)
+                case .upToDate: break
+                }
+                collection.formIndex(after: &index)
+            }
+            if isRejected { return ([], sameStructure) }
+
+            for index in toRegister {
+                let element = collection[index]
                 let id = threadLocals.withForceDirectAccess { element.id }
 
                 var elementVisitor = AnchorVisitorForContainerElement(
@@ -2491,7 +2582,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 if elementVisitor.didRegister {
                     changed.append(elementVisitor.value)
                 }
-                collection.formIndex(after: &index)
             }
             return (unseenChildren(at: path), sameStructure)
         }
