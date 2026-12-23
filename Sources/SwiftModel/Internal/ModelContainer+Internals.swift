@@ -75,8 +75,10 @@ private struct MakeInitialTransformer: ModelTransformer {
             // Snapshot or anchored model: copy state into a fresh Reference so the copy is
             // independent of the original — the original's state is zeroed after TTL,
             // which would otherwise corrupt any undo baseline that shares the same Reference.
-            guard !ref._stateCleared else { return }
-            let newRef = Context<M>.Reference(modelID: ref.modelID, state: ref.state)
+            // Read under the lock that guards the state, as `makeFrozen` does: undo copies live
+            // children while other threads write them.
+            guard let state = ref.withHierarchyLockIfLive({ ref._stateCleared ? nil : ref.state }) else { return }
+            let newRef = Context<M>.Reference(modelID: ref.modelID, state: state)
             var mc = model.modelContext
             mc._source = _ModelSourceBox(reference: newRef)
             model.modelContext = mc

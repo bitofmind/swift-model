@@ -282,7 +282,13 @@ private func installPropertyUndoUnchecked<M: Model, T>(
         }
         return snapshotValue(value, useInitialCopy: useInitialCopy)
     }
-    let baseline = LockedSendableBox(snapshot(context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: statePath]))
+    // `_modelSeed` reads the live state directly, so the read itself needs the tree's lock.
+    // (`snapshot` then copies each model in the value under that model's own lock.)
+    @Sendable func currentSnapshot() -> T {
+        nonisolated(unsafe) let value = context.lock { context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: sendableStatePath] }
+        return snapshot(value)
+    }
+    let baseline = LockedSendableBox(currentSnapshot())
     // Compose M-level path for Model/ModelContainer restore (triggers updateContext for re-anchoring).
     let mPath = M._modelStateKeyPath.appending(path: statePath) as WritableKeyPath<M, T>
     let sendableMPath = unsafeBitCast(mPath, to: (WritableKeyPath<M, T> & Sendable).self)
@@ -292,7 +298,7 @@ private func installPropertyUndoUnchecked<M: Model, T>(
         guard !threadLocals.isRestoringState else { return nil }
 
         let oldValue = baseline.value
-        let newValue = snapshot(context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: sendableStatePath])
+        let newValue = currentSnapshot()
         guard !areEqual(oldValue, newValue) else { return nil }
 
         // Builds a closure that writes `value` back into the live model.
@@ -346,7 +352,7 @@ private func installPropertyUndoUnchecked<M: Model, T>(
                 // Context is gone — return a no-op restore.
                 return {}
             }
-            let currentValue = snapshot(context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: sendableStatePath])
+            let currentValue = currentSnapshot()
             return makeRestore(value: currentValue)
         }
 
