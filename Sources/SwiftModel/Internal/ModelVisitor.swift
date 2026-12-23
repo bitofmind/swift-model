@@ -296,7 +296,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                 return
             case .needsRegistration:
                 if context.isCheckingNewValue {
-                    context.checkedNewModel(registration: pendingRegistration(at: path))
+                    context.checkedNewModel(childModel, registration: pendingRegistration(at: path))
                     return
                 }
             }
@@ -462,7 +462,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             case .destructedOrFrozen:
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
             case .needsRegistration where context.isCheckingNewValue:
-                context.checkedNewModel(registration: nil)
+                context.checkedNewModel(element, registration: nil)
             case .needsRegistration:
                 // Lazy context: during initial anchor setup, register lazily when option is set.
                 if context.options.contains(.lazyChildContexts) && context.reference.context == nil && element.modelContext.reference?.context == nil {
@@ -585,7 +585,7 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
             return
         case .needsRegistration:
             if context.isCheckingNewValue {
-                context.checkedNewModel(registration: nil)
+                context.checkedNewModel(childModel, registration: nil)
                 return
             }
         }
@@ -641,5 +641,55 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
         let p: WritableKeyPath<C, T> = \C.[cursor: cursor]
         _cursorPath = p
         return p
+    }
+}
+
+/// Whether `model`, about to be registered, holds a removed model somewhere inside it. A new
+/// model's own state is copied when it's anchored, which would bring the removed one back.
+/// Only looks into models that aren't anchored: what an anchored one holds was checked when
+/// it was stored.
+func holdsRemovedModel<M: Model>(_ model: M) -> Bool {
+    let source = model.modelContext._source
+    guard !source._isLive, source.reference.context == nil, !source.reference.hasLazyContextCreator else { return false }
+    var finder = RemovedModelFinder(value: model)
+    model.visit(with: &finder, includeSelf: false)
+    return finder.isFound
+}
+
+private struct RemovedModelFinder<Value: ModelContainer>: _ModelVisitor {
+    typealias State = Value
+    let value: Value
+    private(set) var isFound = false
+
+    init(value: Value) { self.value = value }
+
+    private mutating func check<T: Model>(_ child: T) {
+        guard !isFound, !child.modelContext._source._isLive else { return }
+        isFound = child.lifetime == .destructed || holdsRemovedModel(child)
+    }
+
+    private mutating func check<T: ModelContainer>(in container: T) {
+        guard !isFound else { return }
+        var finder = RemovedModelFinder<T>(value: container)
+        container.visit(with: &finder, includeSelf: false)
+        isFound = finder.isFound
+    }
+
+    mutating func visit<T: Model>(path: WritableKeyPath<Value, T>) {
+        check(value[keyPath: path])
+    }
+
+    mutating func visit<T: ModelContainer>(path: WritableKeyPath<Value, T>) {
+        check(in: value[keyPath: path])
+    }
+
+    mutating func visitCollection<C: MutableCollection>(path: WritableKeyPath<Value, C>)
+        where C: Sendable, C.Element: Model & Identifiable & Sendable, C.Index: Sendable, C.Element.ID: Sendable {
+        for element in value[keyPath: path] { check(element) }
+    }
+
+    mutating func visitContainerCollection<C: MutableCollection>(path: WritableKeyPath<Value, C>)
+        where C.Element: ModelContainer & Identifiable & Sendable, C: Sendable, C.Index: Sendable, C.Element.ID: Sendable {
+        for element in value[keyPath: path] { check(in: element) }
     }
 }

@@ -1076,8 +1076,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
     /// A checking traversal came to a model it would have registered. `registration` does so
     /// later without a second traversal, when the visitor can offer that. Lock held.
-    func checkedNewModel(registration: @autoclosure () -> AnyObject?) {
+    func checkedNewModel<T: Model>(_ model: T, registration: @autoclosure () -> AnyObject?) {
         foundNewModel = true
+        if holdsRemovedModel(model) {
+            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+        }
         if pendingRegistrations != nil {
             if let registration = registration() {
                 pendingRegistrations!.append(registration)
@@ -2429,6 +2432,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     isRejected = true
                 case .needsRegistration:
                     toRegister.append(index)
+                    if holdsRemovedModel(element) { isRejected = true }
                 }
                 collection.formIndex(after: &index)
             }

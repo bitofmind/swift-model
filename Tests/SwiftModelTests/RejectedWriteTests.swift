@@ -58,6 +58,40 @@ struct RejectedWriteTests {
         check(RwHost().withAnchor(), store: { $0.existentials = $1 }, stored: { $0.existentials.map { ($0 as! RwItem).id } })
     }
 
+    /// A removed model can't come back inside a new one either, at any depth.
+    @Test(arguments: [1, 2, 3]) func removedModelInsideANewOne(depth: Int) {
+        let host = RwHost().withAnchor()
+        let removed = RwItem(id: 1)
+        host.items = [removed]
+        host.items = []
+        #expect(removed.lifetime == .destructed)
+
+        func holder() -> RwItem {
+            (1...depth).reduce(removed) { inner, level in RwItem(id: 100 + level, children: [inner]) }
+        }
+        let new = RwItem(id: 2)
+        #expect(rejects { host.items = [new, holder()] })
+        #expect(rejects { host.slots = [.item(new), .item(holder())] })
+        #expect(rejects { host.pair = RwPair(first: new, second: holder()) })
+        #expect(rejects { host.existentials = [new, holder()] })
+        #expect(rejects { host.single = holder() })
+        #expect(removed.lifetime == .destructed)
+        #expect(host.items.isEmpty && host.slots.isEmpty && host.pair.first == nil && host.existentials.isEmpty)
+        #expect(host.single.id == 0)
+
+        host.items = [new]
+        #expect(new.lifetime == .active)
+        #expect(new.activations == 1)
+    }
+
+    /// Living models inside a new one are fine, new or already in the tree.
+    @Test func livingModelsInsideANewOne() {
+        let host = RwHost().withAnchor()
+        let item = RwItem(id: 2, children: [RwItem(id: 3, children: [RwItem(id: 4)])])
+        #expect(!rejects { host.items = [item] })
+        #expect(item.children.first?.children.first?.lifetime == .active)
+    }
+
     /// The same new model twice, and two with the same id, still make one child.
     @Test func duplicatesInAnAcceptedWrite() {
         let host = RwHost().withAnchor()
@@ -80,6 +114,7 @@ private protocol RwExistential: Model {}
 
 @Model private struct RwItem: RwExistential, Identifiable {
     let id: Int
+    var children: [RwItem] = []
     var activations = 0
 
     func onActivate() { activations += 1 }
@@ -101,6 +136,7 @@ private protocol RwExistential: Model {}
 }
 
 @Model private struct RwHost {
+    var single = RwItem(id: 0)
     var items: [RwItem] = []
     var slots: ContiguousArray<RwSlot> = []
     var pair = RwPair(first: nil, second: nil)
