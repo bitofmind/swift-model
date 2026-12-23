@@ -270,7 +270,9 @@ private let _runningExecutorKey: pthread_key_t = {
 /// the thread alive while it is read: the job is removed under the lock before it returns.
 private final class _RunningTestJob {
     let site: FileAndLine?
-    private let thread = pthread_self()
+    // The type is spelled out for musl (static Linux), where the call returns an implicitly
+    // unwrapped optional and an inferred type would be optional.
+    private let thread: pthread_t = pthread_self()
     private var lastCPUNs: UInt64 = 0
     private var _lastActiveNs = _drainMonotonicNs()
 
