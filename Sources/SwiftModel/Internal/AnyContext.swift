@@ -2098,21 +2098,26 @@ class AnyContext: @unchecked Sendable {
         return addDependencyContextIfAbsent(dependency, for: typeID)
     }
 
-    /// Whether a walk down from `dependency`, through children and dependency tables, reaches
-    /// `self`. Lock held.
+    /// Whether `self` is `dependency`, or reached by a walk down from it through children and
+    /// dependency tables. Lock held.
     private func isBelow(_ dependency: AnyContext) -> Bool {
-        if dependency === self { return true }
-        // Only a dependency model, or a model inside one, can be below another: the usual
-        // reader is neither, and needs no walk down.
         var visited: Set<ObjectIdentifier> = []
-        func isInDependencyModel(_ context: AnyContext) -> Bool {
-            guard visited.insert(ObjectIdentifier(context)).inserted else { return false }
-            return context.isDepContext || context.parents.contains(where: isInDependencyModel)
+        var isInDependencyModel = false
+        var pending = [self]
+        while let context = pending.popLast() {
+            if context === dependency { return true }
+            guard visited.insert(ObjectIdentifier(context)).inserted else { continue }
+            isInDependencyModel = isInDependencyModel || context.isDepContext
+            pending += context.parents
         }
-        guard isInDependencyModel(self) else { return false }
+        // When dependencies are shared, their readers are their parents: the walk up saw every
+        // link. Under single ownership a reader has the link only in its table, so look from
+        // above, unless `self` is in no dependency model (the usual reader): nothing links
+        // down to it then.
+        guard enforcesSingleOwnership, isInDependencyModel else { return false }
 
         visited = []
-        var pending = [dependency]
+        pending = [dependency]
         while let context = pending.popLast() {
             if context === self { return true }
             guard visited.insert(ObjectIdentifier(context)).inserted else { continue }
