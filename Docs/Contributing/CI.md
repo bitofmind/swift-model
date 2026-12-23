@@ -18,6 +18,7 @@ GitHub Actions (`.github/workflows/ci.yml`):
   dependencies that do.
 - **Linux** (matrix: `parallel` | `serial`): `ubuntu-latest`, `swift:6.4.2` container, `scripts/ci-test` (wraps `swift test` — see below).
 - **Android**: compile-only cross-compile of the `SwiftModel` library to `aarch64-unknown-linux-android28` (not the tests: the `.modelTesting` trait is left out on Android).
+- **Static Linux (musl)**: compile-only build of the `SwiftModel` library with the static Linux SDK. musl's C declarations carry no nullability, so code that compiles with Glibc can fail here.
 - **WASM**: build to `wasm32-unknown-wasip1` — the library on its own,
   plus `--build-tests`, which links a full test executable. The link step needs
   `OMIT_DYNAMIC_TEST_SUPPORT=1` (xctest-dynamic-overlay ≥ 1.11.0, hence the
