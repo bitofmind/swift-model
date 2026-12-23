@@ -242,6 +242,12 @@ struct ReduceValueVisitor<Root, Child, Reducer: ValueReducer>: _ModelVisitor {
     }
 }
 
+/// One registration that a checking traversal put off (`Context.checkingNewValue`).
+final class PendingRegistration<Visitor> {
+    let register: (inout Visitor) -> Void
+    init(_ register: @escaping (inout Visitor) -> Void) { self.register = register }
+}
+
 struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>: _ModelVisitor {
     var value: Value
     var didAttemptToReplaceWithAnchoredModel = false
@@ -290,7 +296,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                 return
             case .needsRegistration:
                 if context.isCheckingNewValue {
-                    context.newValueNeedsRegistration = true
+                    context.checkedNewModel(registration: pendingRegistration(at: path))
                     return
                 }
             }
@@ -330,6 +336,13 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                 value[keyPath: path].modelContext = _ModelContext(context: childContext)
             }
         }
+    }
+
+    /// Registers the model at `path` later, on a visitor for the same value. Nil when this
+    /// visitor is inside the value: its caller would have to write its part back.
+    private func pendingRegistration<T: Model>(at path: WritableKeyPath<Value, T>) -> AnyObject? {
+        guard Value.self == Container.self, elementPath == \Container.self else { return nil }
+        return PendingRegistration<Self> { $0.visit(path: path) }
     }
 
     mutating func visit<T: ModelContainer>(path: WritableKeyPath<Value, T>) {
@@ -449,7 +462,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             case .destructedOrFrozen:
                 threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
             case .needsRegistration where context.isCheckingNewValue:
-                context.newValueNeedsRegistration = true
+                context.checkedNewModel(registration: nil)
             case .needsRegistration:
                 // Lazy context: during initial anchor setup, register lazily when option is set.
                 if context.options.contains(.lazyChildContexts) && context.reference.context == nil && element.modelContext.reference?.context == nil {
@@ -572,7 +585,7 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
             return
         case .needsRegistration:
             if context.isCheckingNewValue {
-                context.newValueNeedsRegistration = true
+                context.checkedNewModel(registration: nil)
                 return
             }
         }
