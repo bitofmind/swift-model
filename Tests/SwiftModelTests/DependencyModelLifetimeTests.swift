@@ -46,12 +46,12 @@ struct DependencyModelLifetimeTests {
     }
 
     /// Two models injected at the root, each reading the other: whichever is removed first,
-    /// the other's teardown reaches it again. (Single ownership only: when shared, reading
-    /// each other makes them each other's parents, a cycle.)
-    @Test func rootDependenciesReadingEachOtherGoWithTheRoot() {
+    /// the other's teardown reaches it again. Recorded as links both ways, the reads would
+    /// close a loop that walks up and down the tree never leave.
+    @Test(arguments: [false, true]) func rootDependenciesReadingEachOtherGoWithTheRoot(singleOwnership: Bool) {
         let removals = LockIsolated<[String]>([])
         do {
-            let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor(options: [.singleOwnership]) {
+            let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor(options: singleOwnership ? [.singleOwnership] : []) {
                 $0.lifetimePeerA = LifetimePeerA(removals: removals)
                 $0.lifetimePeerB = LifetimePeerB(removals: removals)
             }
@@ -60,6 +60,28 @@ struct DependencyModelLifetimeTests {
             withExtendedLifetime((root, anchor)) {}
         }
         #expect(removals.value.sorted() == ["A", "B"])
+    }
+
+    /// The walks down the tree end when two dependency models read each other, and both
+    /// still see each other's changes.
+    @Test(arguments: [false, true]) func walksEndWhenDependenciesReadEachOther(singleOwnership: Bool) throws {
+        let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor(options: singleOwnership ? [.singleOwnership] : [])
+        defer { withExtendedLifetime(anchor) {} }
+        let (a, b) = (root.node.lifetimePeerA, root.node.lifetimePeerB)
+        a.readPeer()
+        b.readPeer()
+
+        let context = try #require(root.context)
+        #expect(context.activeTasks.isEmpty)
+        #expect(!context.hasPendingStartTask)
+        #expect(!context.modificationCounts.isEmpty)
+        let modifications = root.observeModifications()
+        withExtendedLifetime(modifications) {
+            a.value = 1
+            b.value = 2
+        }
+        #expect(b.node.lifetimePeerA.value == 1)
+        #expect(a.node.lifetimePeerB.value == 2)
     }
 }
 
