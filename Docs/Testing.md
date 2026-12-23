@@ -476,15 +476,17 @@ await expect(model.secondsElapsed == 3)
 
 `advance` wakes one sleep at a time, each at its own deadline, and lets the model finish what that starts before it wakes the next. It also waits for the model before it starts and before it returns, so you don't need `settle()` around it. Unlike `settle()`, it doesn't clear changes the test hasn't asserted.
 
-If your app has its own clock type, conform its test clock to `SteppableTestClock` to get the same `advance(to:)`. The protocol has three members: the next deadline, waking one sleeper, and whether a given task is asleep. It doesn't refine Swift's `Clock`, so a clock built on `Date` can conform too:
+If your app has its own clock type, conform its test clock to `SteppableTestClock` to get the same `advance(by:)` and `advance(to:)`. The protocol has four members: the time now, the next deadline, waking one sleeper, and whether a given task is asleep. It doesn't refine Swift's `Clock`, so a clock built on `Date` can conform too:
 
 ```swift
-extension MyTestClock: SteppableTestClock {
+extension MyTestClock: SteppableTestClock {                         // it already has `var now: Date`
     var nextDeadline: Date? { … }                                   // earliest deadline of all sleeps
     func wakeNext(through limit: Date) -> TestClockSleeper? { … }   // move the time there, wake that one
     func isSleeping(_ sleeper: TestClockSleeper) -> Bool { … }
 }
 ```
+
+`advance(by:)` takes a `TimeInterval` when the clock's time is a `Date`, and the time's own `Duration` when it is an `InstantProtocol`. With any other time type, use `advance(to:)`. If your clock already has an `advance(by:)` of its own, that one is still called: remove it to get this one.
 
 Read `TestClockSleeper.current` inside the clock's sleep, and store it with the sleep. If the clock's module shouldn't import SwiftModel, store `withUnsafeCurrentTask { $0?.hashValue }` instead, and make the sleeper with `TestClockSleeper(taskHash:)` in the conformance, which can live in a test-support module.
 
