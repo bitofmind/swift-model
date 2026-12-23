@@ -144,7 +144,8 @@ struct MyTests {
 - **`waitUntil(condition)`** (`Tests/SwiftModelTests/Utilities.swift`) polls
   explicitly. It is only for framework-internal tests whose predicates read
   off-model state (`TestResult`, `LockIsolated`). Never pass a `timeout:`
-  shorter than the 5 s default.
+  shorter than the 5 s default. (The public `waitUntil { … }`, with a closure, is something else:
+  it waits for model state without polling or a timeout.)
 - `@Suite(.modelTesting(exhaustivity: .off))` for suites that use `#expect`
   directly; opt individual tests back in with `@Test(.modelTesting(exhaustivity: .preference))`.
 - Tests covering both observation mechanisms use `options: [.disableObservationRegistrar]` in `withAnchor(options:)`.
