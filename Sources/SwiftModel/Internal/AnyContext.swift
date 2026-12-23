@@ -1047,15 +1047,20 @@ class AnyContext: @unchecked Sendable {
             if !dependencyHolders.isEmpty, let index = dependencyHolders.firstIndex(where: { $0.parent === parent }) {
                 dependencyHolders.remove(at: index)
                 dependencyHolders.removeAll { $0.parent == nil }
-                if dependencyHolders.isEmpty {
-                    for host in parents {
+                // Injected at the root, the host is the holder too and is already gone from
+                // the parents: fall through to the removal below.
+                let hosts = parents
+                if dependencyHolders.isEmpty, !hosts.isEmpty {
+                    for host in hosts {
                         removeParent(host, callbacks: &callbacks)
                     }
                     return
                 }
             }
 
-            if parents.isEmpty {
+            // A dependency model under single ownership can be reached again after its removal,
+            // by the teardown of a model that only read it: remove it once.
+            if parents.isEmpty, !unprotectedIsDestructed {
                 // Under single ownership, a move inside a transaction: the place that
                 // stored it as a reference takes it over, so it never has two parents
                 // and is never removed in between.
