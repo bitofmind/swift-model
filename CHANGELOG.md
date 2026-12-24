@@ -8,6 +8,17 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.15.1] — Fix a TestClock.advance stall, a dependency-loop crash and rejected-write leftovers
+
+### Fixed
+
+- **A `.modelTesting` test could stand still in `TestClock.advance` on a busy Mac.** `advance` awaits a series of background-priority tasks. When one of them yielded before the test had started to await it, it was left on a queue that a busy machine can leave without a thread for over a minute, and the test failed with `[TRAIT timeout] … did nothing for 30.0 s`. Such tasks now run at default priority in a test.
+- **Two dependency models that read each other no longer crash.** Reading each other linked them in a loop, and walking the tree then overflowed the stack: when the root went away, when a test ended, or with `observeModifications()`. Now the read that would close the loop works without a link.
+- **A rejected write no longer breaks the new models in it.** Storing a removed model in a collection or container property is reported and the property keeps its value, but the new models in the same write were already registered as children. The next write then removed them, or stored them without running `onActivate()`. Now the whole value is checked before any of its models is registered, so they can be stored again.
+- **A removed model no longer comes back to life inside a new one.** Storing a removed model is reported and rejected, but not when it was inside a new model, as in `items.append(Group(items: [removed]))`: it was accepted and became active again. That is now reported and rejected too. Store a new model instead, or point at the removed one with `@ModelRef`.
+
+---
+
 ## [1.15.0] — waitUntil / waitFor, advance(by:) for every test clock, single-ownership leak fix
 
 ### Added
