@@ -112,7 +112,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// index → key path for the paths that need a key-path object (a `TestAccess` or debug
     /// collector's `willAccess`/`didModify`, undo, exhaustivity messages) when the caller
     /// only has an index, and the reverse lookup for registrations that arrive with a key
-    /// path (`onModify(for:)`, `excludeFromModifications`, `touch`). The static is computed
+    /// path (`onModify(for:)`, `touch`). The static is computed
     /// — it rebuilds its array on every call — so it is called once per context, never per
     /// access.
     private var _trackedPathsStore: [PartialKeyPath<M._ModelState>]?
@@ -128,12 +128,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// `@ModelExcluded(.modifications)`; resolved on first use, then kept. See `ModelExclusions`.
     private var _typeModificationExcluded: Set<Int>?
 
-    /// Whether a change to the tracked property at `index` is kept out of `observeModifications()`:
-    /// marked `@ModelExcluded(.modifications)` on the model, or (deprecated) registered on this
-    /// instance with `excludeFromModifications`.
+    /// Whether a change to the tracked property at `index` is kept out of `observeModifications()`
+    /// because the model marks it `@ModelExcluded(.modifications)`.
     func isModificationExcluded(_ index: Int) -> Bool {
-        if modificationExcludedIndices?.contains(index) == true { return true }
-        return lock {
+        lock {
             if let excluded = _typeModificationExcluded { return excluded.contains(index) }
             let excluded = ModelExclusions.modificationExcludedIndices(of: self)
             _typeModificationExcluded = excluded
@@ -2066,8 +2064,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     }
                 }
             }
-            // Respect per-property exclusions: `@ModelExcluded(.modifications)` and the
-            // deprecated `excludeFromModifications()`.
+            // Respect per-property exclusions: `@ModelExcluded(.modifications)`.
             if !self.isModificationExcluded(index) {
                 self.didModify(callbacks: &postCallbacks, kind: .properties, depth: 0, origin: self, propertyDescription: propertyDescription)
             }

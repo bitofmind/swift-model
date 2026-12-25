@@ -171,7 +171,7 @@ public extension ModelNode {
     /// let total = parentNode.preference.totalCount  // 3 + contributions from other descendants
     /// ```
     var preference: PreferenceValues {
-        PreferenceValues(context: _context, access: _$modelContext.activeAccess)
+        PreferenceValues(context: _context)
     }
 
     /// Sets this node's contribution for a preference key.

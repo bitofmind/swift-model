@@ -297,66 +297,6 @@ public extension ModelNode {
     func memoize<each T: Sendable&Equatable>(for key: some Hashable&Sendable, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> (repeat each T)) -> (repeat each T) {
         memoize(for: key, produce: produce, isSame: isSame, debug: debug)
     }
-
-    /// Caches a computation using source location as the cache key.
-    ///
-    /// Deprecated: the key is the call site, so a helper called with different arguments
-    /// returns the first call's result, and two calls on one line share a cache. For a
-    /// computed property use ``Memoized(debug:)``:
-    ///
-    /// ```swift
-    /// @Memoized var sortedItems: [Item] {
-    ///     items.sorted()
-    /// }
-    /// ```
-    ///
-    /// Anywhere else, use ``memoize(for:debug:produce:)`` with a key built from what the
-    /// value depends on, such as the arguments.
-    ///
-    /// - Parameter produce: A closure that computes the value.
-    /// - Returns: The cached value, or the result of `produce()` if not cached or dependencies changed.
-    @available(*, deprecated, message: "The call-site key gives one cache per call site, not per argument. Use @Memoized on a computed property, or memoize(for:) with a key built from the arguments.")
-    func memoize<T: Sendable>(fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> T) -> T {
-        memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
-    }
-
-    /// Caches an `Equatable` computation using source location as the cache key.
-    ///
-    /// Combines automatic key generation with duplicate value detection.
-    ///
-    /// - Parameter produce: A closure that computes the value.
-    /// - Returns: The cached value, or the result of `produce()` if not cached or dependencies changed.
-    @available(*, deprecated, message: "The call-site key gives one cache per call site, not per argument. Use @Memoized on a computed property, or memoize(for:) with a key built from the arguments.")
-    func memoize<T: Sendable&Equatable>(fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> T) -> T {
-        memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
-    }
-
-    /// Caches a tuple computation using source location as the cache key.
-    ///
-    /// - Parameter produce: A closure that computes the tuple value.
-    /// - Returns: The cached tuple, or the result of `produce()` if not cached or dependencies changed.
-    @available(*, deprecated, message: "The call-site key gives one cache per call site, not per argument. Use @Memoized on a computed property, or memoize(for:) with a key built from the arguments.")
-    func memoize<each T: Sendable&Equatable>(fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column, debug: DebugOptions? = nil, produce: @Sendable @escaping () -> (repeat each T)) -> (repeat each T) {
-        memoize(for: FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column), debug: debug, produce: produce)
-    }
-
-    /// Clears the cached value for a memoized computation.
-    ///
-    /// Deprecated: it drops the cache without notifying observers, so a view showing the value
-    /// isn't told. Read a counter in the memoized body and increment it instead (see
-    /// ``memoize(for:debug:produce:)``), or `touch` a property the body reads.
-    ///
-    /// - Parameter key: The key passed to `memoize(for:)`.
-    @available(*, deprecated, message: "Reset drops the cache without notifying observers. Read a tracked counter in the memoized body and increment it, or touch a property it reads, so the value recomputes and observers update.")
-    func resetMemoization(for key: some Hashable&Sendable) {
-        guard let context = enforcedContext() else { return }
-
-        let key = AnyHashableSendable(key)
-        context.lock {
-            context._memoizeCache[key]?.cancellable?()
-            context._memoizeCache.removeValue(forKey: key)
-        }
-    }
 }
 
 extension Observed {
@@ -661,9 +601,9 @@ private extension ModelNode {
                 // below), and stored if a re-evaluation overtook the first evaluation.
                 let lastProduced = LockedValue<(value: T, version: UInt64)?>(nil)
 
-                // Set by the first commit. After it, a missing entry means `resetMemoization` or
-                // a teardown removed it (and cancelled this tracking), so a re-evaluation that was
-                // already running must not store a new entry: nothing would keep that one fresh.
+                // Set by the first commit. After it, a missing entry means a teardown
+                // removed it (and cancelled this tracking), so a re-evaluation that was already
+                // running must not store a new entry: nothing would keep that one fresh.
                 // It must live out here, not in `onUpdate`, which runs once per evaluation.
                 let hasInitialized = LockedValue(false)
 
@@ -684,10 +624,10 @@ private extension ModelNode {
                             return
                         }
 
-                        // Once the entry was removed (by resetMemoization, or by a teardown that
-                        // cancelled this tracking), don't create one: nothing would keep it fresh.
-                        // A teardown can also land during the first evaluation, which runs
-                        // without the lock, before any entry exists.
+                        // Once a teardown has removed the entry and cancelled this tracking,
+                        // don't create one: nothing would keep it fresh. A teardown can also
+                        // land during the first evaluation, which runs without the lock, before
+                        // any entry exists.
                         if (hasInitialized.value && entry == nil) || context.unprotectedIsDestructed {
                             return
                         }
@@ -865,9 +805,9 @@ private extension ModelNode {
             }
 #endif
 
-            // Hand the entry its cancellable. There may be no entry: resetMemoization removed it,
-            // or the model was torn down during this first evaluation. Then
-            // nothing else will cancel this tracking, so cancel it here, and compute uncached.
+            // Hand the entry its cancellable. There may be no entry, if the model was
+            // torn down during this first evaluation. Then nothing else will cancel this
+            // tracking, so cancel it here, and compute uncached.
             let (hasEntry, value): (Bool, T?) = context.lock {
                 guard var entry = context._memoizeCache[key] else { return (false, nil) }
                 entry.cancellable = cancellable

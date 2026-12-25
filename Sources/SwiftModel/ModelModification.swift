@@ -23,7 +23,7 @@ public struct ModificationKind: OptionSet, Sendable {
     /// Changes to context-local environment values (set via `node.environment` or `node.local`).
     public static let environment        = ModificationKind(rawValue: 1 << 1)
 
-    /// Changes to bottom-up preference contributions (set via `node.preference`).
+    /// Changes to bottom-up preference contributions (set via `node.setPreference(_:_:)`).
     public static let preferences        = ModificationKind(rawValue: 1 << 2)
 
     /// Changes to the model's parent relationships (model added to or removed from the hierarchy).

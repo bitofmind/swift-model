@@ -474,58 +474,6 @@ public func withModelTesting(
     )
 }
 
-/// Creates an inline model-testing scope with an exhaustivity modifier.
-///
-/// The modifier is applied on top of the enclosing scope's exhaustivity, so nested
-/// calls compose rather than reset:
-///
-/// ```swift
-/// @Suite(.modelTesting(exhaustivity: .removing(.events)))
-/// struct MyTests {
-///     @Test func example() async {
-///         await withModelTesting(exhaustivity: .removing(.tasks)) {
-///             // exhaustivity = .full − .events − .tasks
-///             let model = MyModel().withAnchor()
-///             await expect { model.state == .ready }
-///         }
-///     }
-/// }
-/// ```
-///
-/// - Parameters:
-///   − modifier: Applied on top of the enclosing scope's exhaustivity.
-///   - dependencies: A closure to override dependencies for all models anchored in this scope.
-///   - excluding: Properties and storage keys whose unasserted writes are not reported in
-///     this scope.
-///   - including: Properties and storage keys that are reported in this scope even though
-///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
-///     test. Added to the enclosing scope's.
-///   - body: The test body. Call `withAnchor()` inside to connect a model.
-@available(*, deprecated, renamed: "withModelTesting(exhaustivity:dependencies:excluding:including:diagnostics:fileID:filePath:line:column:_:)", message: "Pass the exhaustivity with its label: withModelTesting(exhaustivity: .off) { … }")
-public func withModelTesting(
-    _ modifier: Exhaustivity,
-    dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
-    excluding: [AnyKeyPath & Sendable] = [],
-    including: [AnyKeyPath & Sendable] = [],
-    diagnostics: ModelTestingDiagnostics = [],
-    fileID: StaticString = #fileID,
-    filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column,
-    _ body: @Sendable () async throws -> Void
-) async rethrows {
-    try await _withModelTestingImpl(
-        modifier: modifier,
-        dependencies: dependencies,
-        excluding: excluding,
-        including: including,
-        diagnostics: diagnostics,
-        fileID: fileID, filePath: filePath, line: line, column: column,
-        body
-    )
-}
-
 private func _withModelTestingImpl(
     modifier: Exhaustivity,
     dependencies: @escaping @Sendable (inout ModelDependencies) -> Void,
@@ -1206,52 +1154,6 @@ extension ModelTestingTrait: TestTrait, SuiteTrait {
 #endif
 
 extension Trait where Self == ModelTestingTrait {
-    /// Activates model testing infrastructure for the test function or suite.
-    ///
-    /// When applied to a `@Test` or `@Suite`, calling `withAnchor()` inside the test body
-    /// automatically connects the model to the testing infrastructure. Use the global
-    /// `expect { }` function for exhaustive assertions:
-    ///
-    /// ```swift
-    /// @Test(.modelTesting) func example() async {
-    ///     let model = CounterModel().withAnchor()
-    ///     model.incrementTapped()
-    ///     await expect { model.count == 1 }
-    /// }
-    /// ```
-    ///
-    /// Pass an `Exhaustivity` (from `Exhaustivity.adding(_:)` / `.removing(_:)`) as the
-    /// first argument to compose with the enclosing scope's exhaustivity:
-    ///
-    /// ```swift
-    /// @Suite(.modelTesting(exhaustivity: .removing(.events)))   // → .full − .events
-    /// struct MyTests {
-    ///     @Test(.modelTesting(exhaustivity: .removing(.tasks))) // → (.full − .events) − .tasks
-    ///     func example() async { }
-    /// }
-    /// ```
-    ///
-    /// - Parameters:
-    ///   - modifier: An `Exhaustivity` to apply relative to the enclosing scope.
-    ///   - dependencies: A closure to override dependencies for the model.
-    ///   - excluding: Properties whose writes exhaustivity must not report in this scope:
-    ///     `\SomeModel.property` (on every instance of that model type) or a storage key such as
-    ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
-    ///   - including: Properties whose writes exhaustivity must report in this scope, even
-    ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
-    ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
-    @available(*, deprecated, renamed: "modelTesting(exhaustivity:dependencies:excluding:including:diagnostics:)", message: "Pass the exhaustivity with its label: .modelTesting(exhaustivity: .off)")
-    public static func modelTesting(
-        _ modifier: Exhaustivity,
-        dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
-        excluding: (AnyKeyPath & Sendable)...,
-        including: (AnyKeyPath & Sendable)...,
-        diagnostics: ModelTestingDiagnostics = []
-    ) -> Self {
-        Self(modifier: modifier, dependencies: dependencies, excluding: excluding, including: including, diagnostics: diagnostics)
-    }
-
     /// Activates model testing infrastructure for the test function or suite.
     ///
     /// When applied to a `@Test` or `@Suite`, calling `withAnchor()` inside the test body

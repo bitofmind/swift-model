@@ -90,24 +90,6 @@ public extension Model {
     func returningAnchor(options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
         _returningAnchor(function: "returningAnchor()", options: options, withDependencies: dependencies)
     }
-
-    @available(*, deprecated, renamed: "withAnchor(options:withDependencies:fileID:filePath:line:column:)", message: "function: is no longer used; remove the argument.")
-    func withAnchor(
-        function: String,
-        options: ModelOption = [],
-        withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in },
-        fileID: StaticString = #fileID,
-        filePath: StaticString = #filePath,
-        line: UInt = #line,
-        column: UInt = #column
-    ) -> Self {
-        withAnchor(options: options, withDependencies: dependencies, fileID: fileID, filePath: filePath, line: line, column: column)
-    }
-
-    @available(*, deprecated, renamed: "returningAnchor(options:withDependencies:)", message: "function: is no longer used; remove the argument.")
-    func returningAnchor(function: String, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
-        returningAnchor(options: options, withDependencies: dependencies)
-    }
 }
 
 extension Model {

@@ -602,11 +602,6 @@ class AnyContext: @unchecked Sendable {
     /// same-thread overlap to catch. Nothing observable changes.
     @exclusivity(unchecked) private var _modificationCount = 0
 
-    /// Tracked-property indices excluded from `observeModifications()` notifications
-    /// (`Context.trackedIndex(of:)` of each backing path). Nil means no exclusions.
-    /// Set by `ModelNode.excludeFromModifications`. Only consulted for `.properties` changes.
-    var modificationExcludedIndices: Set<Int>?
-
     struct MemoizeCacheEntry: @unchecked Sendable {
         var value: Any & Sendable
         var cancellable: (@Sendable () -> Void)?

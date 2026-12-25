@@ -7,7 +7,7 @@ import SwiftModel
 // The macro-generated accessors identify a tracked property to the framework by its
 // declaration-order INDEX (an `Int` literal) and hand over the projection / write-back as
 // closures; the key path is only an autoclosure evaluated by key-path-keyed consumers
-// (`TestAccess`, undo, `excludeFromModifications`, the gap shadow). These tests pin the
+// (`TestAccess`, undo, `@ModelExcluded`, the gap shadow). These tests pin the
 // edges where the two sides must agree: the literal index the accessor passes must name the
 // same `_State` field as `_trackedPropertyKeyPaths[index]`, whatever non-tracked members are
 // interleaved with it, and every per-context table keyed by that index (registrar identity
@@ -57,17 +57,16 @@ private enum Host<T: Sendable & Equatable> {
     }
 }
 
-/// Excludes `second` from `observeModifications()` — the exclusion is registered by key path
-/// (through `BackingPathCollector`) and checked on the write path by the accessor's index.
+/// Excludes `second` from `observeModifications()` — the exclusion is resolved per model
+/// type and checked on the write path by the accessor's index.
 @Model private struct ExcludingModel: Sendable {
     let id = 0
     var first = 0
     @_ModelIgnored var ignored = 0
-    var second = 0
+    @ModelExcluded(.modifications) var second = 0
     var third = 0
 
     func onActivate() {
-        node._excludeFromModifications(\.second)
         node.forEach(observeModifications()) { _ in
             node.testResult.add("hit")
         }
