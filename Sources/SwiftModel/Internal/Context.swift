@@ -267,7 +267,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         super.init(lock: lock, parent: parent, isDepContext: isDepContext)
         referenceIdentity = ObjectIdentifier(reference)
 
-        var dependencyModels: [AnyHashableSendable: ModelDependencies.DepModelEntry] = [:]
+        var dependencyModels: [AnyHashableSendable: any Model] = [:]
         let modelSetupDeps = modelSetup?.dependencies ?? []
         let hasOverrides = dependencies != nil || !modelSetupDeps.isEmpty
         hasOwnDependencyOverrides = hasOverrides
@@ -299,13 +299,15 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             // withOwnDependencies is a no-op and withDependencies starts from the default values.
             func applyLayers() {
                 Dependencies.withDependencies {
-                    var contextDependencies = ModelDependencies(dependencies: $0)
+                    var contextDependencies = ModelDependencies(dependencies: $0, treeLock: lock)
                     if let dependencies {
                         dependencies(&contextDependencies)
+                        contextDependencies.adoptCopies(isRoot: parent == nil)
                         recordLayer(contextDependencies)
                     }
                     for dependency in modelSetupDeps {
                         dependency(&contextDependencies)
+                        contextDependencies.adoptCopies(isRoot: parent == nil)
                         recordLayer(contextDependencies)
                     }
 
@@ -337,26 +339,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
 
         reference.prepareForReanchoring()
-
-        // Create pre-`withContextAdded` snapshots for RMW pollution protection.
-        // A stored child's dep closure may perform a read-modify-write on an inherited dep
-        // (e.g. deps.envProp.state = "childDefault"). Because @_ModelTracked generates
-        // nonmutating _modify, the RMW mutates the shared Reference's class state in place
-        // without going through ModelDependencies.subscript — so dependencyModels[key].model
-        // still points to the same Reference, but its state and _stateVersion have changed.
-        // DepModelEntry.capturedVersion records _stateVersion at write time. After
-        // withContextAdded, if _stateVersion changed the dep model in dependencyModels is
-        // polluted; we use the pre-snapshot clone (correct state, fresh modelID, no cache
-        // collision) instead. If version unchanged, we use entry.model directly — this is
-        // critical for sharing: sibling children with the same dep model instance share one
-        // dep context via _PendingDepKey (same modelID → cache hit).
-        var depPreSnapshots: [AnyHashableSendable: any Model] = [:]
-        if !dependencyModels.isEmpty {
-            func makeClone<D: Model>(_ m: D) -> any Model { m.initialDependencyCopy }
-            for (key, entry) in dependencyModels {
-                depPreSnapshots[key] = makeClone(entry.model)
-            }
-        }
 
         localModel.withContextAdded(context: self)
         // Nil out access on localModel: the incoming model may carry ModelSetupAccess
@@ -402,16 +384,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             withOwnDependencies {
                 withPostActions { postActions in
                     for (key, entry) in dependencyModels {
-                        // If a stored child's RMW mutated this dep's Reference (bypassing
-                        // ModelDependencies.subscript), _stateVersion will have changed. In
-                        // that case use the pre-snapshot clone — correct state, fresh modelID,
-                        // avoids _PendingDepKey cache collision with the child's dep context.
-                        // If version unchanged, use entry.model directly so its modelID is
-                        // preserved for sharing (sibling children with the same dep instance
-                        // share one dep context via _PendingDepKey cache hit).
-                        func currentVer<D: Model>(_ m: D) -> Int { m.modelContext._source.reference._stateVersion }
-                        let versionChanged = currentVer(entry.model) != entry.capturedVersion
-                        var model: any Model = versionChanged ? depPreSnapshots[key]! : entry.model
+                        var model = entry
                         // For dep contexts: if an ancestor already has an explicit dep context for
                         // this type (set by the ancestor's dep loop which ran before ours), skip
                         // creating a competing local one. nearestDependencyContext will find it.
@@ -420,11 +393,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                             continue
                         }
                         setupModelDependency(&model, cacheKey: nil, layer: layerDependencies[key], layerOverrides: layerOverrides[key] ?? ownDependencyOverrides, postSetups: &postActions)
-                        if versionChanged {
-                            // capturedDependencies still has the RMW-polluted original Reference;
-                            // update it to point to the clone's live Reference.
-                            entry.restoreInto(&capturedDependencies, model)
-                        }
                         if !isDepContext {
                             setCachedDependencyValue(model, for: key)
                         }
@@ -458,9 +426,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
         DependencyValues.$_current.withValue(base) {
             Dependencies.withDependencies {
-                var contextDependencies = ModelDependencies(dependencies: $0)
+                var contextDependencies = ModelDependencies(dependencies: $0, treeLock: lock)
                 for layer in layers {
                     layer(&contextDependencies)
+                    contextDependencies.adoptCopies(isRoot: false)
                 }
                 $0 = contextDependencies.dependencies
             } operation: {
@@ -1047,7 +1016,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     @exclusivity(unchecked) private var reconcileBucketIndex: Int = -1
     @exclusivity(unchecked) private var reconcileBucketKey: AnyKeyPath?
 
-    // A value holding a removed model is rejected as a whole, so that must be known before any
+    // A value holding a model that can't be stored is rejected as a whole, so that must be known before any
     // of its models is registered: a registered model that isn't stored would never be
     // activated, and the next write would remove it. Each reconcile therefore traverses the
     // new value once to check it, and then registers only what the check found to be new.
@@ -1061,25 +1030,25 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     @exclusivity(unchecked) private var pendingRegistrations: [AnyObject]?
 
     /// Runs `check`, a traversal of a new value that registers nothing. Returns whether the
-    /// value is rejected: it holds a removed or frozen model. The flag for that is then left
+    /// value is rejected: it holds a model that can't be stored. The reason is then left
     /// set, for the caller of `updateContext*` to report. Lock held.
     private func checkingNewValue(_ check: () -> Void) -> Bool {
-        let saved = (isCheckingNewValue, foundNewModel, threadLocals.didReplaceModelWithDestructedOrFrozenCopy)
+        let saved = (isCheckingNewValue, foundNewModel, threadLocals.unstorableModel)
         isCheckingNewValue = true
-        threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+        threadLocals.unstorableModel = nil
         check()
-        let isRejected = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
+        let unstorable = threadLocals.unstorableModel
         (isCheckingNewValue, foundNewModel) = (saved.0, saved.1)
-        threadLocals.didReplaceModelWithDestructedOrFrozenCopy = isRejected || saved.2
-        return isRejected
+        threadLocals.unstorableModel = unstorable ?? saved.2
+        return unstorable != nil
     }
 
     /// A checking traversal came to a model it would have registered. `registration` does so
     /// later without a second traversal, when the visitor can offer that. Lock held.
     func checkedNewModel<T: Model>(_ model: T, registration: @autoclosure () -> AnyObject?) {
         foundNewModel = true
-        if holdsRemovedModel(model) {
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+        if let unstorable = unstorableModel(in: model, for: self) {
+            threadLocals.unstorableModel = unstorable
         }
         if pendingRegistrations != nil {
             if let registration = registration() {
@@ -2414,7 +2383,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         return withReconcileBucket(for: path) {
             // Registered once every element is checked: see `checkingNewValue`.
             var toRegister: [C.Index] = []
-            var isRejected = false
+            var unstorable: UnstorableModel?
             var index = collection.startIndex
             let end = collection.endIndex
             while index != end {
@@ -2429,15 +2398,15 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 case .upToDate, .lazyPending:
                     break
                 case .destructedOrFrozen:
-                    isRejected = true
+                    unstorable = .removedOrFrozen
                 case .needsRegistration:
                     toRegister.append(index)
-                    if holdsRemovedModel(element) { isRejected = true }
+                    unstorable = unstorableModel(in: element, for: self) ?? unstorable
                 }
                 collection.formIndex(after: &index)
             }
-            if isRejected {
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+            if let unstorable {
+                threadLocals.unstorableModel = unstorable
                 return ([], sameStructure)
             }
 
@@ -2448,7 +2417,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 case .upToDate, .lazyPending:
                     break
                 case .destructedOrFrozen:
-                    threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                    threadLocals.unstorableModel = .removedOrFrozen
                 case .needsRegistration:
                     // Create or update the child context. A fresh instance reusing a registered
                     // `.id` continues that child: it is re-pointed at the existing context.
@@ -2765,11 +2734,9 @@ extension Context {
         }
         /// True once genesis has been captured (set in `setContext` on first anchor).
         @exclusivity(unchecked) @usableFromInline var _hasGenesis: Bool = false
-        /// Incremented by `_ModelSourceBox.subscript[write:access:]._modify` whenever a tracked
-        /// property is mutated on a pre-anchor Reference. Used by `Context.init` to detect whether
-        /// a stored child's dep closure performed a read-modify-write on a dep model inherited from
-        /// the parent's `capturedDependencies` — even when Swift's compound-access optimization
-        /// bypasses the outer `ModelDependencies.subscript` write-back.
+        /// Changes with each write to a tracked property of a pre-anchor Reference. Tells
+        /// whether a `withDependencies` closure changed a dependency model it read (see
+        /// `ModelDependencies.adoptCopies`).
         var _stateVersion: Int = 0
         /// Non-nil only for snapshot references (frozen copies). Immutable after init.
         private let _snapshotLifetime: ModelLifetime?
@@ -2980,6 +2947,7 @@ extension Context {
         func _writeDirect<T>(_ path: WritableKeyPath<M._ModelState, T>, _ value: T) {
             lock.lock()
             defer { lock.unlock() }
+            _stateVersion &+= 1
             if _hasMaterializedState {
                 _stateStorage.pointee[keyPath: path] = value
                 return
