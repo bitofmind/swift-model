@@ -96,8 +96,9 @@ public extension ModelNode {
     ///     value. Pass `false` to skip the initial run and only react to subsequent changes.
     ///   - removeDuplicates: Skip restart if `id` changes to a value equal to the current one.
     ///     Defaults to `true`.
-    ///   - coalesceUpdates: Coalesce rapid consecutive changes to `id` into a single restart rather
-    ///     than one restart per change. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single restart. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - name: Optional human-readable name shown in diagnostics and Instruments.
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
@@ -109,7 +110,7 @@ public extension ModelNode {
         id: @Sendable @autoclosure @escaping () -> Value,
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
         isDetached: Bool = false,
@@ -145,7 +146,9 @@ public extension ModelNode {
     ///   - id: The value to observe. The task restarts whenever this changes.
     ///   - initial: If `true` (default), the task starts immediately on activation.
     ///   - removeDuplicates: Skip restart if `id` changes to an equal value. Defaults to `true`.
-    ///   - coalesceUpdates: Coalesce rapid changes into a single restart. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single restart. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - name: Optional human-readable name shown in diagnostics and Instruments.
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
@@ -156,7 +159,7 @@ public extension ModelNode {
         id: @Sendable @autoclosure @escaping () -> Value,
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
         isDetached: Bool = false,
@@ -205,7 +208,9 @@ public extension ModelNode {
     ///     any element changes.
     ///   - initial: If `true` (default), runs immediately on activation.
     ///   - removeDuplicates: Skip restart when no value has changed. Defaults to `true`.
-    ///   - coalesceUpdates: Batch rapid changes into a single restart. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single restart. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - name: Optional human-readable name shown in diagnostics and Instruments.
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
@@ -217,7 +222,7 @@ public extension ModelNode {
         id: @Sendable @escaping () -> (repeat each Value),
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
         isDetached: Bool = false,
@@ -257,7 +262,9 @@ public extension ModelNode {
     ///   - id: A closure returning a tuple of all observed values.
     ///   - initial: If `true` (default), runs immediately on activation.
     ///   - removeDuplicates: Skip restart when no value has changed. Defaults to `true`.
-    ///   - coalesceUpdates: Batch rapid changes into a single restart. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single restart. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - name: Optional human-readable name shown in diagnostics and Instruments.
     ///   - isDetached: If `true`, starts the task as a detached task. Defaults to `false`.
     ///   - priority: The priority of the task.
@@ -268,7 +275,7 @@ public extension ModelNode {
         id: @Sendable @escaping () -> (repeat each Value),
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
         isDetached: Bool = false,

@@ -38,6 +38,21 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             hasModifyCallbacks = modifyCallbacksStore != nil
         }
     }
+    /// The subscriptions in `modifyCallbacks` whose reader may need every change: an observer
+    /// that doesn't merge changes, or a memoize (which does if one of its own readers does).
+    /// Only touched under `lock`.
+    private var everyChangeReaders: [PartialKeyPath<M._ModelState>: [Int: NeedsEveryChange]] = [:]
+
+    /// Whether a reader of the synthetic `path` (a memoize's sentinel) needs every change to it.
+    func hasReaderNeedingEveryChange(of path: @autoclosure () -> PartialKeyPath<M._ModelState>, visited: inout Set<MemoizeDependent.ID>) -> Bool {
+        // Copied out: a reader may be on a context with another lock.
+        let readers: [NeedsEveryChange] = lock {
+            everyChangeReaders.isEmpty ? [] : everyChangeReaders[path()].map { Array($0.values) } ?? []
+        }
+        for reader in readers where reader(&visited) { return true }
+        return false
+    }
+
     /// `onModify` callbacks registered on tracked properties, keyed by the property's
     /// index (`_ModelStateType._trackedPropertyIndex(of:)`, resolved once at registration
     /// by `trackedIndex(of:)`). `nil` while none is registered — the common case for a
@@ -521,6 +536,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             let m = modifyCallbacks.values.flatMap({ $0.values }) + propertyModifyCallbacks.values.flatMap({ $0.values })
             modifyCallbacks.removeAll()
             propertyModifyCallbacks.removeAll()
+            everyChangeReaders.removeAll()
             return m
         }
 
@@ -932,7 +948,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         return mc
     }
 
-    func onModify<T>(for path: KeyPath<M._ModelState, T>&Sendable, _ callback: @Sendable @escaping (_ finished: Bool, _ force: Bool) -> (() -> Void)?) -> @Sendable () -> Void {
+    func onModify<T>(for path: KeyPath<M._ModelState, T>&Sendable, needsEveryChange: NeedsEveryChange? = nil, _ callback: @Sendable @escaping (_ finished: Bool, _ force: Bool) -> (() -> Void)?) -> @Sendable () -> Void {
         let key = generateKey()
         // A tracked property registers by index (resolved ONCE, here); a synthetic path
         // (storage, preference, memoize sentinel, parents) by key path. `-1` marks the latter.
@@ -949,6 +965,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 propertyModifyCallbacks[index, default: [:]][key] = callback
             } else {
                 modifyCallbacks[path, default: [:]][key] = callback
+                if let needsEveryChange {
+                    everyChangeReaders[path, default: [:]][key] = needsEveryChange
+                }
             }
             return true
         }
@@ -963,6 +982,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     _ = self.propertyModifyCallbacks[index]?.removeValue(forKey: key)
                 } else {
                     _ = self.modifyCallbacks[path]?.removeValue(forKey: key)
+                    if self.everyChangeReaders[path]?.removeValue(forKey: key) != nil, self.everyChangeReaders[path]?.isEmpty == true {
+                        self.everyChangeReaders[path] = nil
+                    }
                 }
             }
         }
@@ -2224,9 +2246,11 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             defer {
                 let posts = threadLocals.postTransactions!
                 threadLocals.postTransactions = nil
+                threadLocals.observersCollectedAtTransactionEnd = []
                 for postTransaction in posts {
                     postTransaction(&postLockCallbacks)
                 }
+                threadLocals.observersCollectedAtTransactionEnd = nil
             }
 
             return try callback()
