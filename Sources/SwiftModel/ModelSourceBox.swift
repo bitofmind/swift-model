@@ -815,7 +815,7 @@ extension _ModelSourceBox {
                     // one place the pre-anchor path evaluates it. Trade-off: a compound
                     // pre-anchor write whose RHS reads `self` could trip Swift's
                     // exclusivity check, but RMW during init is rare. Track pre-anchor
-                    // mutations so `Context.init` can detect dep model pollution.
+                    // mutations so a `withDependencies` closure is seen to change a model.
                     if reference._hasMaterializedState {
                         yield &reference.state[keyPath: path()]
                     } else {
