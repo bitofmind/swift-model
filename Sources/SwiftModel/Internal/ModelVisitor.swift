@@ -292,7 +292,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             case .upToDate, .lazyPending:
                 return
             case .destructedOrFrozen:
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                threadLocals.unstorableModel = .removedOrFrozen
                 return
             case .needsRegistration:
                 if context.isCheckingNewValue {
@@ -460,7 +460,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             case .upToDate, .lazyPending:
                 break
             case .destructedOrFrozen:
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                threadLocals.unstorableModel = .removedOrFrozen
             case .needsRegistration where context.isCheckingNewValue:
                 context.checkedNewModel(element, registration: nil)
             case .needsRegistration:
@@ -581,7 +581,7 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
         case .upToDate, .lazyPending:
             return
         case .destructedOrFrozen:
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+            threadLocals.unstorableModel = .removedOrFrozen
             return
         case .needsRegistration:
             if context.isCheckingNewValue {
@@ -644,35 +644,69 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
     }
 }
 
-/// Whether `model`, about to be registered, holds a removed model somewhere inside it. A new
-/// model's own state is copied when it's anchored, which would bring the removed one back.
-/// Only looks into models that aren't anchored: what an anchored one holds was checked when
-/// it was stored.
-func holdsRemovedModel<M: Model>(_ model: M) -> Bool {
-    let source = model.modelContext._source
-    guard !source._isLive, source.reference.context == nil, !source.reference.hasLazyContextCreator else { return false }
-    var finder = RemovedModelFinder(value: model)
-    model.visit(with: &finder, includeSelf: false)
-    return finder.isFound
+/// Why a write is rejected: its new value holds a model that can't be stored there.
+enum UnstorableModel {
+    /// A removed model, or a frozen copy of one.
+    case removedOrFrozen
+    /// A model that holds the one written to, however far down.
+    case holdsItsHolder
+
+    /// `inside`: the type of the new model, for a property that holds a single one.
+    func message(place: String, inside: String? = nil) -> String {
+        switch (self, inside) {
+        case let (.removedOrFrozen, inside?):
+            "A removed model can't be stored in \(place), not inside a new \(inside) either: it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef."
+        case (.removedOrFrozen, nil):
+            "A removed model, or a frozen snapshot of one, can't be stored in \(place): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef."
+        case (.holdsItsHolder, _):
+            "A model can't be stored in \(place) when it already holds that model, directly or through others: it would hold itself. Point at it with @ModelRef instead."
+        }
+    }
 }
 
-private struct RemovedModelFinder<Value: ModelContainer>: _ModelVisitor {
+/// Why `model`, about to be registered as a child of `holder`, can't be stored there, or nil.
+/// - A removed model somewhere inside it: a new model's own state is copied when it's
+///   anchored, which would bring the removed one back.
+/// - A model that already holds `holder`. The values would then contain themselves, and a walk
+///   over them (activation, a frozen copy, a diff) would never end. The root counts as holding
+///   every model of its tree, its dependency models too: as a child of one it would be its own
+///   ancestor.
+///
+/// Only looks into the values of models that aren't anchored: what an anchored one holds was
+/// checked when it was stored. Call with `holder`'s hierarchy lock held.
+func unstorableModel<M: Model>(in model: M, for holder: AnyContext) -> UnstorableModel? {
+    let source = model.modelContext._source
+    guard !source._isLive else { return nil }
+    if let context = source.reference.context {
+        return context === holder.rootParent || context.holdsLocked(holder) ? .holdsItsHolder : nil
+    }
+    guard !source.reference.hasLazyContextCreator else { return nil }
+    var finder = UnstorableModelFinder(value: model, holder: holder)
+    model.visit(with: &finder, includeSelf: false)
+    return finder.found
+}
+
+private struct UnstorableModelFinder<Value: ModelContainer>: _ModelVisitor {
     typealias State = Value
     let value: Value
-    private(set) var isFound = false
+    let holder: AnyContext
+    private(set) var found: UnstorableModel?
 
-    init(value: Value) { self.value = value }
+    init(value: Value, holder: AnyContext) {
+        self.value = value
+        self.holder = holder
+    }
 
     private mutating func check<T: Model>(_ child: T) {
-        guard !isFound, !child.modelContext._source._isLive else { return }
-        isFound = child.lifetime == .destructed || holdsRemovedModel(child)
+        guard found == nil, !child.modelContext._source._isLive else { return }
+        found = child.lifetime == .destructed ? .removedOrFrozen : unstorableModel(in: child, for: holder)
     }
 
     private mutating func check<T: ModelContainer>(in container: T) {
-        guard !isFound else { return }
-        var finder = RemovedModelFinder<T>(value: container)
+        guard found == nil else { return }
+        var finder = UnstorableModelFinder<T>(value: container, holder: holder)
         container.visit(with: &finder, includeSelf: false)
-        isFound = finder.isFound
+        found = finder.found
     }
 
     mutating func visit<T: Model>(path: WritableKeyPath<Value, T>) {
