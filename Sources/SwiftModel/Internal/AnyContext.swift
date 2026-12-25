@@ -139,6 +139,25 @@ class AnyContext: @unchecked Sendable {
         return bucket.values.contains { $0.referenceIdentity == referenceIdentity }
     }
 
+    /// Whether `other` is this context, or stored in a property of it or of any model below it.
+    /// Only looks at contexts of this tree. Call with the hierarchy lock held.
+    func holdsLocked(_ other: AnyContext) -> Bool {
+        guard self !== other else { return true }
+        // A leaf, the common case for a model that moves between collections.
+        guard lock === other.lock, !(children.isEmpty && referencedChildren.isEmpty) else { return false }
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+        var remaining: [AnyContext] = [self]
+        while let context = remaining.popLast() {
+            let held = context.children.values.lazy.flatMap(\.values)
+            let referenced = context.referencedChildren.values.lazy.flatMap(\.values).compactMap(\.context)
+            for child in [AnyContext](held) + [AnyContext](referenced) {
+                guard child !== other else { return true }
+                if child.lock === lock, seen.insert(ObjectIdentifier(child)).inserted { remaining.append(child) }
+            }
+        }
+        return false
+    }
+
     // Protects `_dependencyContexts` and `_dependencyCache` independently of the hierarchy
     // lock — the same leaf-lock pattern as `parentsLock` above. The hierarchy lock alone
     // cannot protect these dictionaries: `setupModelDependency` writes to

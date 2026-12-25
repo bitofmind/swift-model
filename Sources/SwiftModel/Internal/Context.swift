@@ -1047,7 +1047,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     @exclusivity(unchecked) private var reconcileBucketIndex: Int = -1
     @exclusivity(unchecked) private var reconcileBucketKey: AnyKeyPath?
 
-    // A value holding a removed model is rejected as a whole, so that must be known before any
+    // A value holding a model that can't be stored is rejected as a whole, so that must be known before any
     // of its models is registered: a registered model that isn't stored would never be
     // activated, and the next write would remove it. Each reconcile therefore traverses the
     // new value once to check it, and then registers only what the check found to be new.
@@ -1061,25 +1061,25 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     @exclusivity(unchecked) private var pendingRegistrations: [AnyObject]?
 
     /// Runs `check`, a traversal of a new value that registers nothing. Returns whether the
-    /// value is rejected: it holds a removed or frozen model. The flag for that is then left
+    /// value is rejected: it holds a model that can't be stored. The reason is then left
     /// set, for the caller of `updateContext*` to report. Lock held.
     private func checkingNewValue(_ check: () -> Void) -> Bool {
-        let saved = (isCheckingNewValue, foundNewModel, threadLocals.didReplaceModelWithDestructedOrFrozenCopy)
+        let saved = (isCheckingNewValue, foundNewModel, threadLocals.unstorableModel)
         isCheckingNewValue = true
-        threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+        threadLocals.unstorableModel = nil
         check()
-        let isRejected = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
+        let unstorable = threadLocals.unstorableModel
         (isCheckingNewValue, foundNewModel) = (saved.0, saved.1)
-        threadLocals.didReplaceModelWithDestructedOrFrozenCopy = isRejected || saved.2
-        return isRejected
+        threadLocals.unstorableModel = unstorable ?? saved.2
+        return unstorable != nil
     }
 
     /// A checking traversal came to a model it would have registered. `registration` does so
     /// later without a second traversal, when the visitor can offer that. Lock held.
     func checkedNewModel<T: Model>(_ model: T, registration: @autoclosure () -> AnyObject?) {
         foundNewModel = true
-        if holdsRemovedModel(model) {
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+        if let unstorable = unstorableModel(in: model, for: self) {
+            threadLocals.unstorableModel = unstorable
         }
         if pendingRegistrations != nil {
             if let registration = registration() {
@@ -2414,7 +2414,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         return withReconcileBucket(for: path) {
             // Registered once every element is checked: see `checkingNewValue`.
             var toRegister: [C.Index] = []
-            var isRejected = false
+            var unstorable: UnstorableModel?
             var index = collection.startIndex
             let end = collection.endIndex
             while index != end {
@@ -2429,15 +2429,15 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 case .upToDate, .lazyPending:
                     break
                 case .destructedOrFrozen:
-                    isRejected = true
+                    unstorable = .removedOrFrozen
                 case .needsRegistration:
                     toRegister.append(index)
-                    if holdsRemovedModel(element) { isRejected = true }
+                    unstorable = unstorableModel(in: element, for: self) ?? unstorable
                 }
                 collection.formIndex(after: &index)
             }
-            if isRejected {
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+            if let unstorable {
+                threadLocals.unstorableModel = unstorable
                 return ([], sameStructure)
             }
 
@@ -2448,7 +2448,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 case .upToDate, .lazyPending:
                     break
                 case .destructedOrFrozen:
-                    threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                    threadLocals.unstorableModel = .removedOrFrozen
                 case .needsRegistration:
                     // Create or update the child context. A fresh instance reusing a registered
                     // `.id` continues that child: it is re-pointed at the existing context.
