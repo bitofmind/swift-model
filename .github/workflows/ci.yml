@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, '2.0', 'release/**']
   pull_request:
-    branches: [main]
+    branches: [main, '2.0']
 
 # A new push to a pull request stops the run it replaces: macOS runners are few, and the old
 # run's result no longer matters. Runs on `main` and `release/**` always finish, since a
