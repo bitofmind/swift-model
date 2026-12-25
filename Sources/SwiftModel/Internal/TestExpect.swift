@@ -16,32 +16,28 @@ private func nowMonotonicNs() -> UInt64 {
 }
 
 extension TestAccess {
-    // Default total budget for `expect`/`require`: maximum wall-clock time
-    // a single call will wait for its predicate to become true.
+    // `expect` and `require` are **purely reactive**: they resolve the moment the predicate is
+    // true. `didModify`, `didSend` and probe calls fire `_noteActivity()`, which evaluates
+    // pending predicates INLINE (see `awaitPredicate`). They fail when the model has gone quiet
+    // with the predicate still unmet (see `_startExecutorDrive`), never because of how long
+    // something took.
     //
-    // Predicate re-evaluations are driven purely by reactive wake-ups —
-    // `didModify`, `didSend`, and probe calls fire `_noteActivity()` on
-    // TestAccess, which evaluates pending predicates INLINE (no park/wake
-    // loop). See `awaitPredicate`.
-    //
-    // Predicates that depend on state outside the reactive system —
-    // raw `LockedValue` counters mutated from `forEach` callbacks,
-    // etc. — belong in `waitUntil` (Tests/SwiftModelTests/Utilities.swift).
-    //
-    // 5 s gives runaway tests fast feedback. `expect` is **purely reactive**:
-    // it resolves the moment the predicate is true. If your test needs to
-    // wait for an async chain that a user action set in motion (e.g. a
-    // `node.task(id:)` triggered by a property write whose body the next
-    // assertion depends on), use `settle { … }` — `settle` waits for the
-    // model to be quiet (debounce window + bg-idle) plus your predicate to
-    // hold, which guarantees the chain has completed before you proceed.
-    //
-    // Scaled by `ModelTestingTraitOptions.timeoutScale` (env
-    // `SWIFT_MODEL_TIMEOUT_SCALE`) — bump on slow CI runners. Output-
-    // snapshot tests override absolutely via
-    // `TestAccessOverrides.$hardCapNanoseconds`.
-    static var expectDefaultBudgetNs: UInt64 {
-        TestAccessOverrides.hardCapNanoseconds ?? UInt64(5_000_000_000 * ModelTestingTraitOptions.timeoutScale)
+    // Predicates that depend on state outside the reactive system — raw `LockedValue` counters
+    // mutated from `forEach` callbacks, etc. — belong in `waitUntil`
+    // (Tests/SwiftModelTests/Utilities.swift). To wait for an async chain that a user action
+    // set in motion, use `settle { … }`.
+
+    /// Catches a wait whose driver never comes to a verdict (a true deadlock). Far out, so that
+    /// the `.modelTesting` trait's own limits, which say more, come first.
+    private static func _waitHangDeadlineNs() -> UInt64 { nowMonotonicNs() &+ 600_000_000_000 }
+
+    /// Whether this test runs on the test executor, which every wait takes its verdict from.
+    /// Without it (see `_testExecutorUnavailableMessage`) a wait could never know that the
+    /// model is quiet, so it is reported at `reportAt` instead.
+    func _hasTestExecutor(reportAt fileAndLine: FileAndLine?) -> Bool {
+        if _isExecutorDriveActive { return true }
+        if let fileAndLine { fail(_testExecutorUnavailableMessage, at: fileAndLine) }
+        return false
     }
 
     /// Snapshot of one predicate evaluation, mutated in place by the
@@ -85,10 +81,7 @@ extension TestAccess {
     }
 
     func expect(settleResetting: _ExhaustivityBits? = nil, at fileAndLine: FileAndLine, predicates: [AssertBuilder.Predicate], enableExhaustionTest: Bool = true) async {
-        await expect(timeoutNanoseconds: Self.expectDefaultBudgetNs, settleResetting: settleResetting, at: fileAndLine, predicates: predicates, enableExhaustionTest: enableExhaustionTest)
-    }
-
-    func expect(timeoutNanoseconds timeout: UInt64, settleResetting: _ExhaustivityBits? = nil, at fileAndLine: FileAndLine, predicates: [AssertBuilder.Predicate], enableExhaustionTest: Bool = true) async {
+        guard _hasTestExecutor(reportAt: fileAndLine) else { return }
         auditShadow?.noteAsserted()
         defer { auditShadow?.noteAssertDone() }
         if _racyReadsEnabled { _racyCheckpoint(at: fileAndLine) }
@@ -100,15 +93,6 @@ extension TestAccess {
         // synchronisation argument.
         let snapshot = EvalSnapshot()
 
-        let startNs = nowMonotonicNs()
-        // With the executor drive active, the FIXPOINT decides pass/fail (the
-        // drive resolves a still-unmet predicate the moment the model is
-        // quiescent — see `_startExecutorDrive`). The wall clock is then only a
-        // last-resort hang-catcher for a true deadlock where the fixpoint is
-        // never reached; arm it far out and let the `.modelTesting` trait cap be
-        // the real catcher. Without the drive, keep the original wall-clock budget.
-        let deadlineNs = _isExecutorDriveActive ? (startNs &+ 600_000_000_000) : (startNs &+ timeout)
-
         // The evaluator runs both initially (caller's thread) and on every
         // subsequent activity (writer thread, inside _noteActivity, under
         // TestAccess.lock). Returns true when the predicate is satisfied
@@ -117,16 +101,11 @@ extension TestAccess {
         // `weak self` would force `self` Optional everywhere inside; we
         // hold a strong reference instead since the evaluator's lifetime
         // is bounded by the awaitPredicate await on this task.
-        // EXPERIMENTAL (executor-drain quiescence): if model tasks are running on
-        // a per-test harness executor, drive them to a fixpoint concurrently with
-        // the reactive wait. Additive — the predicate still resolves reactively
-        // the instant it's true (transients caught); this just guarantees forward
-        // progress without depending on the wall clock, so a passing test resolves
-        // deterministically under load. `nil` (no executor / pre-macOS-15) leaves
-        // behaviour exactly as before.
+        // The driver runs alongside the reactive wait and fails the predicate once the model
+        // is quiet with it still unmet.
         let endWait = _TestWaitLog.begin(settleResetting == nil ? "expect" : "settle", at: fileAndLine._shortDescription)
         let executorDriver = _startExecutorDrive()
-        let outcome = await self.awaitPredicate(deadlineNs: deadlineNs) { @Sendable [self] in
+        let outcome = await self.awaitPredicate(deadlineNs: Self._waitHangDeadlineNs()) { @Sendable [self] in
             TesterAssertContextBase.$assertContext.withValue(context) {
                 usingActiveAccess(self) {
                     self._evaluateExpect(predicates: predicates, context: context, snapshot: snapshot)
@@ -444,8 +423,8 @@ extension TestAccess {
 
     /// Tries `expression` until it returns a non-nil value, then returns
     /// the unwrapped result. Reactive wake-up on each model write / event
-    /// / probe call via `awaitPredicate`. After `expectDefaultBudgetNs`
-    /// of no successful evaluation, fails with `UnwrapError`.
+    /// / probe call via `awaitPredicate`. Fails with `UnwrapError` when the model
+    /// goes quiet without it.
     /// Predicates that depend on external state (non-tracked values)
     /// should use `waitUntil` instead.
     ///
@@ -455,19 +434,13 @@ extension TestAccess {
     /// obtain the value. Costs one extra evaluation but keeps the
     /// public API T-agnostic.
     func require<T>(_ unguardedExpression: @escaping @Sendable () -> T?, at fileAndLine: FileAndLine) async throws -> T {
+        guard _hasTestExecutor(reportAt: fileAndLine) else { throw UnwrapError() }
         // Every evaluation is part of the assertion, also those outside a predicate
         // context (the value read that `require` returns): not the test's own reads.
         let expression: @Sendable () -> T? = { _RacyReads.$inAssertion.withValue(true, operation: unguardedExpression) }
-        let startNs = nowMonotonicNs()
-        // Same verdict as `expect`: with the executor drive active, the fixpoint
-        // decides pass/fail and the wall clock is only a far-out hang catcher.
-        // A fixed budget here failed a `require` whose writer was simply not
-        // scheduled yet on a saturated runner (macOS TSan, 30 s at scale 6).
-        let deadlineNs = _isExecutorDriveActive ? (startNs &+ 600_000_000_000) : (startNs &+ Self.expectDefaultBudgetNs)
-
         let endWait = _TestWaitLog.begin("require", at: fileAndLine._shortDescription)
         let executorDriver = _startExecutorDrive()
-        let outcome = await self.awaitPredicate(deadlineNs: deadlineNs) { @Sendable in
+        let outcome = await self.awaitPredicate(deadlineNs: Self._waitHangDeadlineNs()) { @Sendable in
             expression() != nil
         }
         executorDriver?.cancel()
@@ -486,7 +459,7 @@ extension TestAccess {
             // Drive the same settled-state stability check as expect
             // (uses isEqualIncludingIds + exhaustion-free expect plumbing).
             let predicate = AssertBuilder.Predicate(predicate: { expression() != nil }, fileAndLine: fileAndLine)
-            await expect(timeoutNanoseconds: Self.expectDefaultBudgetNs, at: fileAndLine, predicates: [predicate], enableExhaustionTest: false)
+            await expect(at: fileAndLine, predicates: [predicate], enableExhaustionTest: false)
             return value
 
         case .timeout:

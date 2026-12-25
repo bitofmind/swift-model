@@ -20,11 +20,11 @@ final class ModelTester<M: Model> {
     var cleanupHandledExternally = false
 
     // Internal designated init — options are read from `ModelOption.current` (TaskLocal) by AnyContext.
-    init(_ model: M, exhaustivity: _ExhaustivityBits = .full, dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = [], tickScheduler: GlobalTickScheduler = .shared, fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column) {
+    init(_ model: M, exhaustivity: _ExhaustivityBits = .full, dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = [], fileID: StaticString = #fileID, filePath: StaticString = #filePath, line: UInt = #line, column: UInt = #column) {
         let fl = FileAndLine(fileID: fileID, filePath: filePath, line: line, column: column)
         fileAndLine = fl
         // The environment's audit covers a tester made directly too, as it did before it was a diagnostic.
-        access = TestAccess(model: model, dependencies: dependencies, fileAndLine: fl, tickScheduler: tickScheduler, exclusionLayers: exclusionLayers, diagnostics: diagnostics.union(_DiagnosticBits.environment.intersection(.exhaustivityAudit)))
+        access = TestAccess(model: model, dependencies: dependencies, fileAndLine: fl, exclusionLayers: exclusionLayers, diagnostics: diagnostics.union(_DiagnosticBits.environment.intersection(.exhaustivityAudit)))
         access.lock {
             access.exhaustivity = exhaustivity
         }

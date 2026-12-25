@@ -25,6 +25,8 @@ import SwiftModel
 
 Assertions `await` because state and event propagation are asynchronous.
 
+Model tests run on macOS 15, iOS 18, tvOS 18 and watchOS 11 or later, and on Linux. A test target may have an older deployment target, but on an older simulator each model test fails with a message saying so.
+
 #### Link `IssueReportingTestSupport` into every test target
 
 Every test target that tests models should link the `IssueReportingTestSupport` product. Tests pass without it but run much slower, especially in parallel:

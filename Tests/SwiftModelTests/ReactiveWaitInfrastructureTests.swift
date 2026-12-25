@@ -113,72 +113,6 @@ struct ReactiveWaitInfrastructureTests {
         #expect(!endedByRelease, "waitUntilIdle should resume when cancelled, not wait for the drain")
     }
 
-    /// `onIdle` fires immediately when the queue is already idle.
-    @Test func backgroundCallQueue_onIdle_firesImmediatelyWhenIdle() async {
-        let queue = BackgroundCallQueue()
-        #expect(queue.isIdle)
-
-        let fired = LockIsolated(false)
-        _ = queue.onIdle {
-            fired.setValue(true)
-        }
-        // Synchronous fire — no await needed.
-        #expect(fired.value, "onIdle should fire synchronously when queue is already idle")
-    }
-
-    /// `onIdle` fires on the next idle transition when registered while busy.
-    @Test func backgroundCallQueue_onIdle_firesOnIdleTransition() async throws {
-        let queue = BackgroundCallQueue()
-        let blockDrain = LockIsolated(true)
-        queue {
-            // Hold the drain busy until the test releases it.
-            while blockDrain.value {
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-        }
-        #expect(!queue.isIdle, "queue should be busy after enqueue")
-
-        let fired = LockIsolated(false)
-        _ = queue.onIdle {
-            fired.setValue(true)
-        }
-        // Not fired yet — queue is still busy.
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        #expect(!fired.value, "onIdle must not fire while queue is busy")
-
-        // Let the drain finish.
-        blockDrain.setValue(false)
-
-        // Wait up to 2 s for the idle transition.
-        for _ in 0..<200 {
-            if fired.value { break }
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-        #expect(fired.value, "onIdle should fire after the queue drains")
-    }
-
-    /// Cancelling the onIdle registration suppresses the firing.
-    @Test func backgroundCallQueue_onIdle_cancelSuppressesFire() async throws {
-        let queue = BackgroundCallQueue()
-        let blockDrain = LockIsolated(true)
-        queue {
-            while blockDrain.value {
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-        }
-
-        let fired = LockIsolated(false)
-        let cancel = queue.onIdle {
-            fired.setValue(true)
-        }
-        cancel()
-
-        blockDrain.setValue(false)
-        // Wait well past when the idle transition would happen.
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        #expect(!fired.value, "cancelled onIdle must not fire")
-    }
-
     /// Same shape for `waitForCurrentItems` — independent code path through
     /// the same slot+handler pattern, so it gets its own assertion.
     @Test func backgroundCallQueue_waitForCurrentItems_cancellable() async {
@@ -505,10 +439,8 @@ struct ReactiveWaitInfrastructureTests {
     /// A predicate that never becomes true resolves with `.timeout` near
     /// the deadline.
     ///
-    /// Generous upper bound: GTS at `.background` can be delayed by
-    /// several seconds under parallel-test load. We only assert the
-    /// deadline fires eventually and not before the requested time —
-    /// exact jitter is the OS scheduler's call.
+    /// Generous upper bound: we only assert that the deadline fires eventually and
+    /// not before the requested time — exact jitter is the OS scheduler's call.
     @Test func awaitPredicate_timesOutWhenPredicateStuck() async throws {
         let tester = ModelTester(ActivitySignalModel(), exhaustivity: .off)
         let access = tester.access
@@ -522,10 +454,6 @@ struct ReactiveWaitInfrastructureTests {
 
         #expect(outcome == .timeout)
         #expect(elapsedNs >= 130_000_000, "should not fire before deadline; fired at \(elapsedNs) ns")
-        // Upper bound matches `expectDefaultBudgetNs` / `settleTotalBudgetNs`
-        // ceiling: `awaitPredicate` now uses `.deferential` priority on its
-        // budget callback, so under parallel-test load the timeout can be
-        // delayed by the cooperative pool draining higher-priority work.
         #expect(elapsedNs < 25_000_000_000, "should fire within reasonable window; took \(elapsedNs) ns")
     }
 
@@ -553,51 +481,6 @@ struct ReactiveWaitInfrastructureTests {
         // Cancellation-propagation latency is environmental.
         #expect(outcome == .cancelled)
     }
-
-    // MARK: - 6b. awaitQuietWindow (single-await debounce)
-
-    /// With no activity at all, `awaitQuietWindow` fires after the quiet
-    /// window elapses — entire wait is a single park.
-    @Test func awaitQuietWindow_firesAfterQuietWindow() async throws {
-        let tester = ModelTester(ActivitySignalModel(), exhaustivity: .off)
-        let access = tester.access
-
-        // Budget scales with `timeoutScale` so the `.deferential` `.background`
-        // callback has wall-clock to fire on slow CI runners.
-        let scale = ModelTestingTraitOptions.timeoutScale
-        let budgetNs = UInt64(5_000_000_000 * scale)
-
-        let startNs = DispatchTime.now().uptimeNanoseconds
-        let outcome = await access.awaitQuietWindow(
-            quietWindowNs: 100_000_000,    // 100 ms
-            totalBudgetNs: budgetNs
-        )
-        let elapsedNs = Self.elapsedNs(since: startNs)
-
-        // Outcome is `.timeout` (the GlobalTickScheduler deadline fired).
-        // `waitUntilSettled` interprets this as "settled" since now < budgetEnd.
-        #expect(outcome == .timeout)
-        #expect(elapsedNs >= 80_000_000,
-                "should not fire before quiet window; fired at \(elapsedNs) ns")
-        // NO upper-bound wall-clock assertion. The quiet-window confirmation runs
-        // `.deferential` → `.background` QoS, which macOS can starve for seconds
-        // under parallel-test load (the `.background`-starvation disease the
-        // executor-drive exists to bypass — but this meta-test exercises the raw
-        // primitive directly, so it remains starvable). An upper bound here is a
-        // wall-clock timing assertion on a starvable callback: it flaked on BOTH
-        // flag states under `--parallel` (e.g. fired at the 5 s budget cap vs a
-        // 4.5 s bound). The meaningful coverage — "fires after the quiet window,
-        // not before, via the deadline" — is the lower-bound + `.timeout` checks
-        // above. Same rationale as the sibling timing tests removed below.
-    }
-
-    // Note: explicit `awaitQuietWindow` timing tests (activity extension,
-    // budget cap) were removed — they depended too tightly on `Task.sleep`
-    // accuracy, which is unreliable under parallel-test load (the writer's
-    // sleeps can stall past the quiet window, making test outcomes
-    // race-dependent). The primitive is exercised end-to-end by every
-    // `.modelTesting` test that uses `settle()`; failing-deadline logic
-    // is covered by `awaitQuietWindow_firesAfterQuietWindow` above.
 
     /// Scheduling from inside a callback re-arms the ticker correctly.
     ///

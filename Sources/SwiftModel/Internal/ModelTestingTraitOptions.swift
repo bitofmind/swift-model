@@ -12,17 +12,9 @@ import Foundation
 /// putting the options enum there would make any non-trait reference fail to
 /// compile on Android / WASM.
 enum ModelTestingTraitOptions {
-    /// Multiplier applied to all test-infrastructure timeout defaults:
-    /// `expect`'s budget, `settle`'s in-test and cleanup budgets, the
-    /// per-test wall-clock cap, the safety-net meta-test bounds, and every
-    /// `waitUntil` call (default and explicit timeouts both scale).
-    ///
-    /// Default `1.0` is tuned for a developer machine where the cooperative
-    /// pool serves tasks within milliseconds. On slow CI runners
-    /// (2-3 vCPU GitHub Actions images, container-based Linux jobs)
-    /// `.deferential` callbacks routinely take seconds to be scheduled
-    /// even when the model is genuinely quiet; bump this to 2–4 on CI so
-    /// the safety-net budgets don't fire as load symptoms.
+    /// Multiplier applied to the test-infrastructure limits: how long the model must be quiet
+    /// before an unmet `expect` fails, the per-test cap, the safety-net meta-test bounds, and
+    /// every `waitUntil` call (default and explicit timeouts both scale).
     ///
     /// Override via `SWIFT_MODEL_TIMEOUT_SCALE` env var (positive float).
     /// We deliberately keep this as a single knob — both budgets and

@@ -528,7 +528,10 @@ private func _withModelTestingImpl(
         diagnostics: diagnostics.apply(to: parentDiagnostics),
         exhaustionNote: exhaustionNote
     )
-    let execBox = _makeTestExecutorBox()
+    guard let execBox = _makeTestExecutorBox() else {
+        reportIssue(_testExecutorUnavailableMessage, fileID: fileID, filePath: filePath, line: line, column: column)
+        return
+    }
     defer { _retireTestExecutorBox(execBox) }
     var testQueue = BackgroundCallQueue()
     testQueue.testExecutorBox = execBox
@@ -553,6 +556,9 @@ private func _withModelTestingImpl(
 /// trait argument. Calling `withAnchor()` inside the test body automatically connects the
 /// model and enables the global `expect { }`, `require(_:)`, and `withExhaustivity(_:_:)`
 /// functions.
+///
+/// Model tests run on macOS 15, iOS 18, tvOS 18 and watchOS 11 or later, and on Linux.
+/// Elsewhere the trait reports an issue instead of running the test.
 ///
 /// You do not usually reference `ModelTestingTrait` by name — use the `.modelTesting`
 /// factory on `Trait` instead.
@@ -612,7 +618,10 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         // the process's stacks sampled (see `_StallWatchdog`).
         let stallToken = _StallWatchdog.shared?.testStarted(name: ExhaustivityAudit.TestInfo(test).id)
         defer { if let stallToken { _StallWatchdog.shared?.testEnded(stallToken) } }
-        let execBox = _makeTestExecutorBox()
+        guard let execBox = _makeTestExecutorBox() else {
+            reportIssue(_testExecutorUnavailableMessage)
+            return
+        }
         defer { _retireTestExecutorBox(execBox) }
         let waitLog = _TestWaitLog()
         var testQueue = BackgroundCallQueue()
@@ -631,15 +640,13 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
             // violating predicate that doesn't react to model state. In all
             // three the test should fail explicitly rather than hang.
             //
-            // When the executor drive is active (`execBox != nil`, flag on,
-            // macOS 15+), the cap is an INACTIVITY WATCHDOG keyed on this test's
+            // The cap is an INACTIVITY WATCHDOG keyed on this test's
             // own executor activity rather than an absolute deadline: under
             // full-parallel a healthy test's jobs queue behind hundreds on the
             // shared drain queue, so wall-clock-to-drain legitimately exceeds an
             // absolute 30 s — but the test is still making progress. The
             // watchdog resets its window on every executor advance and only
-            // fires after a full window of NO activity (a genuine stall). Flag
-            // off ⇒ `activityProbe` is nil ⇒ the original absolute cap, unchanged.
+            // fires after a full window of NO activity (a genuine stall).
             // The probe is the union of every progress conduit this test's
             // work can flow through: the drain executor (enqueues/completions)
             // AND the scope's `progressNs` (model activity, main/background
@@ -704,7 +711,7 @@ extension ExhaustivityAudit.TestInfo {
 ///
 /// **Cancellation propagation**: when the timer fires, `cancelAll()` cancels
 /// the body task. The body's wait primitives (`TestAccess.awaitPredicate`,
-/// `TestAccess.awaitQuietWindow`, `callQueueWaitUntilIdle`,
+/// `callQueueWaitUntilIdle`,
 /// `callQueueWaitForCurrentItems`) all use `withTaskCancellationHandler` to
 /// resume their parked continuations on cancellation — so the body actually
 /// unwinds rather than hanging while we record an issue.
@@ -728,8 +735,7 @@ extension ExhaustivityAudit.TestInfo {
 ///   this test's most recent progress (executor enqueue/completion, or `now`
 ///   while busy). The timer fires `seconds` after the *last* observed activity,
 ///   so a slow-but-progressing test under load never trips; only `seconds` of
-///   genuine inactivity does. Nil ⇒ the original absolute deadline (flag-off /
-///   pre-macOS-15 path, unchanged).
+///   genuine inactivity does. Nil ⇒ an absolute deadline.
 @Sendable
 package func _withTestTimeout<R: Sendable>(
     seconds: Double,
