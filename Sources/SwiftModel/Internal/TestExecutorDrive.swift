@@ -260,6 +260,42 @@ private func _dispatchQoS(for priority: JobPriority) -> DispatchQoS {
     priority.rawValue >= TaskPriority.userInitiated.rawValue ? .userInitiated : .default
 }
 
+#if canImport(Darwin)
+/// `size_t swift_task_escalate(AsyncTask *task, JobPriority newPriority)`.
+private typealias _EscalateTask = @convention(thin) (UnsafeMutableRawPointer, UInt) -> UInt
+private let _escalateTask: _EscalateTask? = {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "swift_task_escalate") else { return nil } // RTLD_DEFAULT
+    return unsafeBitCast(symbol, to: _EscalateTask.self)
+}()
+#endif
+
+/// Raises the task of a low-priority routed job to default priority, before the job runs.
+///
+/// `_dispatchQoS(for:)` only covers the job being dispatched. When its task then calls
+/// `Task.yield`, the runtime puts the resume on the cooperative pool's queue for the task's
+/// own priority, and the enqueue hook runs only once that queue does: too late to route it.
+/// For `.background` that queue can go without a thread for over a minute on a busy machine.
+/// Usually the test is already awaiting the task, which raises it. But if the task reaches
+/// its `yield` first, the resume is left there and the test waits on it: `TestClock.advance`
+/// stood still like that (its `Task.megaYield` awaits one such task after the other) until
+/// the trait failed the test for doing nothing.
+///
+/// Darwin only: elsewhere no queue is throttled for its priority.
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+private func _raiseLowPriorityTask(of job: UnownedJob) {
+    #if canImport(Darwin)
+    guard job.priority.rawValue < TaskPriority.medium.rawValue, let escalate = _escalateTask else { return }
+    let address = unsafeBitCast(job, to: UnsafeMutableRawPointer.self)
+    // Actors enqueue jobs that aren't tasks, which must not be escalated. A job's flags follow
+    // its object header (two words) and two words for the scheduler: the kind is the lowest
+    // byte, 0 for a task, and the priority the next one, which tells that the layout is as
+    // expected.
+    let flags = address.load(fromByteOffset: 4 * MemoryLayout<UInt>.size, as: UInt32.self)
+    guard flags & 0xFF == 0, UInt8(truncatingIfNeeded: flags >> 8) == job.priority.rawValue else { return }
+    _ = escalate(address, UInt(TaskPriority.medium.rawValue))
+    #endif
+}
+
 private let _runningExecutorKey: pthread_key_t = {
     var key = pthread_key_t()
     pthread_key_create(&key, nil)
@@ -270,7 +306,9 @@ private let _runningExecutorKey: pthread_key_t = {
 /// the thread alive while it is read: the job is removed under the lock before it returns.
 private final class _RunningTestJob {
     let site: FileAndLine?
-    private let thread = pthread_self()
+    // The type is spelled out for musl (static Linux), where the call returns an implicitly
+    // unwrapped optional and an inferred type would be optional.
+    private let thread: pthread_t = pthread_self()
     private var lastCPUNs: UInt64 = 0
     private var _lastActiveNs = _drainMonotonicNs()
 
@@ -542,6 +580,7 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
             let runningJob = _RunningTestJob(site: site)
             self.lock.withLock { self.running[ObjectIdentifier(runningJob)] = runningJob }
             if routed {
+                _raiseLowPriorityTask(of: unowned)
                 unowned.runSynchronously(on: globalConcurrentExecutor.asUnownedTaskExecutor())
             } else {
                 unowned.runSynchronously(on: runOn ?? self.asUnownedTaskExecutor())

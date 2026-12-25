@@ -1050,15 +1050,20 @@ class AnyContext: @unchecked Sendable {
             if !dependencyHolders.isEmpty, let index = dependencyHolders.firstIndex(where: { $0.parent === parent }) {
                 dependencyHolders.remove(at: index)
                 dependencyHolders.removeAll { $0.parent == nil }
-                if dependencyHolders.isEmpty {
-                    for host in parents {
+                // Injected at the root, the host is the holder too and is already gone from
+                // the parents: fall through to the removal below.
+                let hosts = parents
+                if dependencyHolders.isEmpty, !hosts.isEmpty {
+                    for host in hosts {
                         removeParent(host, callbacks: &callbacks)
                     }
                     return
                 }
             }
 
-            if parents.isEmpty {
+            // A dependency model under single ownership can be reached again after its removal,
+            // by the teardown of a model that only read it: remove it once.
+            if parents.isEmpty, !unprotectedIsDestructed {
                 // Under single ownership, a move inside a transaction: the place that
                 // stored it as a reference takes it over, so it never has two parents
                 // and is never removed in between.
@@ -2086,6 +2091,45 @@ class AnyContext: @unchecked Sendable {
         parents.first ?? self
     }
 
+    /// Records the dependency model `dependency` in this context's table, unless `self` is
+    /// already below it: two dependency models that read each other, directly or through
+    /// others. The link would close a loop, and walks up (`rootParent`) and down (active
+    /// tasks, modification counts) the tree would never end. Without it the read works the
+    /// same: the caller caches the value. Returns whether the link was made, so the caller
+    /// adds `self` as a parent only then. Lock held.
+    private func linkDependencyContext(_ dependency: AnyContext, for typeID: ObjectIdentifier) -> Bool {
+        guard !isBelow(dependency) else { return false }
+        return addDependencyContextIfAbsent(dependency, for: typeID)
+    }
+
+    /// Whether `self` is `dependency`, or reached by a walk down from it through children and
+    /// dependency tables. Lock held.
+    private func isBelow(_ dependency: AnyContext) -> Bool {
+        var visited: Set<ObjectIdentifier> = []
+        var isInDependencyModel = false
+        var pending = [self]
+        while let context = pending.popLast() {
+            if context === dependency { return true }
+            guard visited.insert(ObjectIdentifier(context)).inserted else { continue }
+            isInDependencyModel = isInDependencyModel || context.isDepContext
+            pending += context.parents
+        }
+        // When dependencies are shared, their readers are their parents: the walk up saw every
+        // link. Under single ownership a reader has the link only in its table, so look from
+        // above, unless `self` is in no dependency model (the usual reader): nothing links
+        // down to it then.
+        guard enforcesSingleOwnership, isInDependencyModel else { return false }
+
+        visited = []
+        pending = [dependency]
+        while let context = pending.popLast() {
+            if context === self { return true }
+            guard visited.insert(ObjectIdentifier(context)).inserted else { continue }
+            pending += context.lock { context.allChildren }
+        }
+        return false
+    }
+
     func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, layer: DependencyValues? = nil, layerOverrides: [AnyHashableSendable: String] = [:], postSetups: inout [() -> Void]) {
         let single = enforcesSingleOwnership
         let modelSrc = model.modelContext._source
@@ -2100,7 +2144,7 @@ class AnyContext: @unchecked Sendable {
             // Model has a live context (was `.reference` SourceKind with context).
             let reference = modelRef
             if let child = reference.context, child.rootParent === rootParent {
-                if addDependencyContextIfAbsent(child, for: ObjectIdentifier(D.self)) {
+                if linkDependencyContext(child, for: ObjectIdentifier(D.self)) {
                     // `cacheKey == nil`: injected with `withDependencies` (a read passes
                     // its key). An injected model that is already live was either
                     // injected before, or is held by a property.
@@ -2145,7 +2189,7 @@ class AnyContext: @unchecked Sendable {
                     // so the child.rootParent === rootParent check in the recursive call would
                     // fail, producing an infinite recursion / stack overflow.
                     if let child = model.modelContext.reference?.context {
-                        if addDependencyContextIfAbsent(child, for: ObjectIdentifier(D.self)), !single {
+                        if linkDependencyContext(child, for: ObjectIdentifier(D.self)), !single {
                             child.addParent(self, callbacks: &postSetups)
                         }
                     }
@@ -2245,8 +2289,8 @@ class AnyContext: @unchecked Sendable {
                 if let child = model.modelContext.reference?.context {
                     if single {
                         // Readers only keep it in their dependency table.
-                        _ = addDependencyContextIfAbsent(child, for: depTypeID)
-                    } else if addDependencyContextIfAbsent(child, for: depTypeID) {
+                        _ = linkDependencyContext(child, for: depTypeID)
+                    } else if linkDependencyContext(child, for: depTypeID) {
                         // Only add self as parent if this is a reused context (found via
                         // nearestDependencyContext). When we just created the context above
                         // with `parent: self`, self is already a parent — don't duplicate.
@@ -2277,7 +2321,7 @@ class AnyContext: @unchecked Sendable {
                     }
                     model.withContextAdded(context: existing)
                     model.modelContext = _ModelContext(context: existing)
-                    if addDependencyContextIfAbsent(existing, for: depTypeID) {
+                    if linkDependencyContext(existing, for: depTypeID) {
                         if single {
                             holdInjectedDependency(existing, overrides: layerOverrides)
                         } else {

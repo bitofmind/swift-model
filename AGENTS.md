@@ -10,7 +10,7 @@ their area.
 
 SwiftModel is a Swift library for composing models that drive SwiftUI views. It uses `@Model` macros, observation tracking, lifetime management (anchors), exhaustive testing tooling (`ModelTester`), dependency injection (via `swift-dependencies`), and async task management.
 
-The library targets Apple platforms (macOS 11+, iOS 14+, tvOS 14+, watchOS 6+) and Linux. It also compiles for Android and WASM (CI builds both, and runs a WASM smoke executable under wasmtime).
+The library targets Apple platforms (macOS 11+, iOS 14+, tvOS 14+, watchOS 6+) and Linux. It also compiles for static Linux (musl), Android and WASM (CI builds all three, and runs a WASM smoke executable under wasmtime).
 
 ## Repository layout
 
@@ -144,7 +144,8 @@ struct MyTests {
 - **`waitUntil(condition)`** (`Tests/SwiftModelTests/Utilities.swift`) polls
   explicitly. It is only for framework-internal tests whose predicates read
   off-model state (`TestResult`, `LockIsolated`). Never pass a `timeout:`
-  shorter than the 5 s default.
+  shorter than the 5 s default. (The public `waitUntil { … }`, with a closure, is something else:
+  it waits for model state without polling or a timeout.)
 - `@Suite(.modelTesting(exhaustivity: .off))` for suites that use `#expect`
   directly; opt individual tests back in with `@Test(.modelTesting(exhaustivity: .preference))`.
 - Tests covering both observation mechanisms use `options: [.disableObservationRegistrar]` in `withAnchor(options:)`.

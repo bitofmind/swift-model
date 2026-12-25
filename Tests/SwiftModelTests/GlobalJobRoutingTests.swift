@@ -134,5 +134,38 @@ struct GlobalJobRoutingTests {
         let qos = await Task(priority: priority) { qos_class_self() }.value
         #expect(qos.rawValue >= QOS_CLASS_DEFAULT.rawValue)
     }
+
+    /// Nor may it after a `Task.yield`, also when the task gets there before anyone awaits it
+    /// (awaiting raises its priority). The resume then went to the pool's background queue,
+    /// and `TestClock.advance`, which awaits such tasks, stood still on a busy machine.
+    @Test(arguments: [TaskPriority.background, .utility])
+    func routedLowPriorityTaskStaysAtDefaultQoSAfterYield(_ priority: TaskPriority) async {
+        let hasStarted = LockIsolated(false)
+        let task = Task.detached(priority: priority) {
+            hasStarted.setValue(true)
+            await Task.yield()
+            return qos_class_self()
+        }
+        // Blocks instead of awaiting, so that the task yields first.
+        while !hasStarted.value { usleep(1_000) }
+        usleep(50_000)
+        let qos = await task.value
+        #expect(qos.rawValue >= QOS_CLASS_DEFAULT.rawValue)
+    }
+
+    /// Only tasks are raised: an actor called at low priority enqueues jobs of its own kind.
+    @Test func lowPriorityActorWorkIsRouted() async {
+        actor Counter {
+            var count = 0
+            func increment() { usleep(5_000); count += 1 }
+        }
+        let counter = Counter()
+        await Task(priority: .background) {
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 { group.addTask { await counter.increment() } }
+            }
+        }.value
+        #expect(await counter.count == 4)
+    }
     #endif
 }

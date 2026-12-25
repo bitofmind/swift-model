@@ -1022,6 +1022,10 @@ extension _ModelSourceBox {
                 reportModelUseIssue("It is not allowed to add a frozen \(modelTypeName(T.self)) model to \(modelTypeName(M.self))\(propertyLabel(path())), instead create a new instance or add an already anchored model.", .write)
                 return
             }
+            guard !holdsRemovedModel(newValue) else {
+                reportModelUseIssue("A removed model can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())), not inside a new \(modelTypeName(T.self)) either: it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
+                return
+            }
 
             let statePath = path()
             let modelPath = M._modelStateKeyPath.appending(path: statePath)

@@ -4,10 +4,13 @@ import Foundation
 /// finish its work in between.
 ///
 /// `ModelTestClock` is the ready-made one. Conform your own clock type to give it the same
-/// `advance(to:)`. The clock only keeps the time and its sleepers; it needs no knowledge of
-/// models. `advance(to:)` finds the model through the running `.modelTesting` test.
+/// `advance(by:)` and `advance(to:)`. The clock only keeps the time and its sleepers; it needs
+/// no knowledge of models. Advancing finds the model through the running `.modelTesting` test.
 public protocol SteppableTestClock<Instant>: Sendable {
     associatedtype Instant: Comparable & Sendable
+
+    /// The current time.
+    var now: Instant { get }
 
     /// The earliest deadline anything is sleeping until, or `nil` when nothing sleeps.
     var nextDeadline: Instant? { get }
@@ -95,6 +98,21 @@ package enum _ModelWait: Sendable {
     case quiet
 }
 
+@available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+extension SteppableTestClock where Instant: InstantProtocol {
+    /// Moves the time forward by `duration`. See `advance(to:)`.
+    public func advance(by duration: Instant.Duration) async {
+        await advance(to: now.advanced(by: duration))
+    }
+}
+
+extension SteppableTestClock where Instant == Date {
+    /// Moves the time forward by `interval` seconds. See `advance(to:)`.
+    public func advance(by interval: TimeInterval) async {
+        await advance(to: now.addingTimeInterval(interval))
+    }
+}
+
 /// A test clock for model tests. Time stands still until the test advances it.
 ///
 /// ```swift
@@ -176,9 +194,4 @@ public final class ModelTestClock: Clock, SteppableTestClock, @unchecked Sendabl
 
     /// EXPERIMENT: moves the time without waking anyone, also a sleeper that is due.
     @_spi(ModelDriver) public func moveTime(to instant: Instant) { lock.withLock { _now = max(_now, instant) } }
-
-    /// Moves the time forward by `duration`. See `advance(to:)`.
-    public func advance(by duration: Swift.Duration) async {
-        await advance(to: now.advanced(by: duration))
-    }
 }
