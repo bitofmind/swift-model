@@ -2173,6 +2173,15 @@ class AnyContext: @unchecked Sendable {
                     if let context = rootParent.dependencyContext(for: ObjectIdentifier(D.self)) as? Context<D> {
                         model.withContextAdded(context: context)
                         model.modelContext = _ModelContext(context: context)
+                    } else if single {
+                        // A default (`liveValue` etc.) in use in another hierarchy: a copy of
+                        // it is this hierarchy's default, set up as the first one was. As an
+                        // injected one (`cacheKey: nil`) it would wait to be settled when
+                        // the root activates, which has already happened, and never activate.
+                        model = model.initialDependencyCopy
+                        guard model.context == nil else { return }
+                        setupModelDependency(&model, cacheKey: cacheKey, postSetups: &postSetups)
+                        return
                     } else {
                         model = model.initialDependencyCopy // make sure to do unique copy of default value (liveValue etc).
                         rootParent.setupModelDependency(&model, cacheKey: nil, postSetups: &postSetups)
