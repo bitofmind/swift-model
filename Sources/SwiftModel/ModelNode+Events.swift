@@ -186,32 +186,6 @@ public extension ModelNode {
     }
 }
 
-public extension ModelNode {
-    @available(*, deprecated, renamed: "events()")
-    func event() -> AsyncStream<Any&Sendable> { events() }
-
-    @available(*, deprecated, renamed: "events(ofType:)")
-    func event<Event: Sendable>(ofType eventType: Event.Type) -> AsyncStream<Event> { events(ofType: eventType) }
-
-    @available(*, deprecated, renamed: "events(from:)")
-    func event<FromModel: Model>(fromType modelType: FromModel.Type) -> AsyncStream<(event: FromModel.Event, model: FromModel)> where FromModel.Event: Sendable { events(from: modelType) }
-
-    @available(*, deprecated, renamed: "events(ofType:from:)")
-    func event<Event: Sendable, FromModel: Sendable>(ofType eventType: Event.Type, fromType modelType: FromModel.Type) -> AsyncStream<(event: Event, model: FromModel)> { events(ofType: eventType, from: modelType) }
-
-    @available(*, deprecated, renamed: "events(matching:)")
-    func event(of event: M.Event) -> AsyncStream<()> where M.Event: Equatable&Sendable { events(matching: event) }
-
-    @available(*, deprecated, renamed: "events(matching:)")
-    func event<Event: Equatable&Sendable>(of event: Event) -> AsyncStream<()> { events(matching: event) }
-
-    @available(*, deprecated, renamed: "events(matching:from:)")
-    func event<FromModel: Model>(of event: FromModel.Event, fromType modelType: FromModel.Type) -> AsyncStream<FromModel> where FromModel.Event: Equatable&Sendable { events(matching: event, from: modelType) }
-
-    @available(*, deprecated, renamed: "events(matching:from:)")
-    func event<Event: Equatable&Sendable, FromModel: Sendable>(of event: Event, fromType modelType: FromModel.Type) -> AsyncStream<FromModel> { events(matching: event, from: modelType) }
-}
-
 /// Describes which models relative to a given node are visited or targeted by an operation.
 ///
 /// `ModelRelation` is an `OptionSet`, so values can be combined:

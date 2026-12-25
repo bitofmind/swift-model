@@ -212,20 +212,3 @@ func _warnOnDuplicateModelIDs<C: Collection>(_ collection: C) where C.Element: M
     }
 }
 #endif
-
-// MARK: - Deprecated names
-
-@available(*, deprecated, renamed: "_ModelContext", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
-public typealias ModelContext<M: Model> = _ModelContext<M>
-
-@available(*, deprecated, renamed: "_ModelContextAccess", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
-public typealias ModelContextAccess<M: Model> = _ModelContextAccess<M>
-
-@available(*, deprecated, renamed: "_ModelContextUpdate", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
-public typealias ModelContextUpdate<M: Model> = _ModelContextUpdate<M>
-
-@available(*, deprecated, renamed: "_ModelVisitor", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
-public typealias ModelVisitor = _ModelVisitor
-
-@available(*, deprecated, renamed: "_ContainerVisitor", message: "Plumbing for code the @Model macro generates; not meant to be named directly. The old name is removed in 2.0.")
-public typealias ContainerVisitor<V: _ModelVisitor> = _ContainerVisitor<V>

@@ -3,22 +3,16 @@ import Dependencies
 import IssueReporting
 import CustomDump
 
-/// The number of nanoseconds in one second (1,000,000,000).
-@available(*, deprecated, message: "Use a Duration, such as Task.sleep(for: .seconds(1)), or write the constant 1_000_000_000. nanosPerSecond is removed in 2.0.")
-public let nanosPerSecond: UInt64 = 1_000_000_000
-
 /// Drives a model through a test, providing exhaustive checking of state, events, tasks, and callbacks.
 ///
-/// `ModelTester` is SwiftModel's own test harness. It has no public initializer, so only
-/// SwiftModel's tests create one. Use `@Test(.modelTesting)` with `withAnchor()` and the global
-/// `expect { }` / `require(_:)` functions instead. It becomes internal in 2.0.
-@_documentation(visibility: internal)
+/// `ModelTester` is SwiftModel's own test harness, behind `@Test(.modelTesting)` with
+/// `withAnchor()` and the global `expect { }` / `require(_:)` functions.
 ///
 /// When the tester is deallocated at the end of the test, it verifies that every state change,
 /// event, async task, and probe invocation has been explicitly asserted — so unexpected side
 /// effects cause an immediate test failure. Use `exhaustivity` to relax individual categories
 /// when needed.
-public final class ModelTester<M: Model> {
+final class ModelTester<M: Model> {
     var access: TestAccess<M>
     let fileAndLine: FileAndLine
     /// Set to `true` by `_ConcreteModelTestScope` after it has run cleanup,
@@ -37,7 +31,7 @@ public final class ModelTester<M: Model> {
     }
 
     /// The live model being tested. Use this to read state and invoke actions.
-    public var model: M {
+    var model: M {
         usingActiveAccess(access) {
             // Seed from lastState so that `let` properties (e.g. LockedValue counters)
             // carry their correct reference values.
@@ -99,8 +93,7 @@ public extension Model {
     }
 }
 
-@_documentation(visibility: internal)
-public extension ModelTester {
+extension ModelTester {
     /// Controls which categories of side effects must be explicitly asserted before the tester
     /// is deallocated.
     ///

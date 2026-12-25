@@ -246,18 +246,10 @@ extension ModelUndoStack: _SyncAvailabilityObservable {
     var redoAvailable = false
 
     /// Whether there is at least one undoable action available.
-    public var canUndo: Bool {
-        get { undoAvailable }
-        @available(*, deprecated, message: "canUndo follows the backend; set the backend instead of writing it.")
-        nonmutating set { undoAvailable = newValue }
-    }
+    public var canUndo: Bool { undoAvailable }
 
     /// Whether there is at least one redoable action available.
-    public var canRedo: Bool {
-        get { redoAvailable }
-        @available(*, deprecated, message: "canRedo follows the backend; set the backend instead of writing it.")
-        nonmutating set { redoAvailable = newValue }
-    }
+    public var canRedo: Bool { redoAvailable }
 
     public init() {}
 

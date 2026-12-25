@@ -141,8 +141,6 @@ var revision = 0
 func catalogChanged() { revision += 1 }
 ```
 
-`node.resetMemoization(for:)` is deprecated: it dropped the cache without telling observers, so a view showing the value kept the old one. The key-less `node.memoize { … }` is deprecated too. It keyed the cache by its call site, so a helper like `comment(for:)` above, called with different arguments, returned the first call's result every time.
-
 ### Cancellation
 
 Every task is cancelled automatically when the model deactivates. For earlier or grouped cancellation, `task` and `forEach` return a `ModelCancellable`:
@@ -258,7 +256,7 @@ func onActivate() {
 
 `observeModifications()` is a method on the model, not on `node`, so a parent or a view can observe a child: `child.observeModifications()`. `node` is for a model's own implementation.
 
-The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; marking a volatile property `@ModelExcluded(.modifications)` (or a storage key `excluded: .modifications`) keeps it from triggering it (`node.excludeFromModifications` is deprecated in favour of the attribute). A single `node.transaction` produces a single emission.
+The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; marking a volatile property `@ModelExcluded(.modifications)` (or a storage key `excluded: .modifications`) keeps it from triggering it. A single `node.transaction` produces a single emission.
 
 ### Combine integration
 

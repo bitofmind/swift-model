@@ -93,51 +93,6 @@ public extension ModelNode {
             context._modelSeed.visit(with: &visitor, includeSelf: false)
         }
     }
-
-    /// Registers all tracked properties **except** the listed ones for undo/redo tracking.
-    ///
-    /// > Deprecated: Mark the property `@ModelExcluded(.undo)` on the model instead and call
-    /// > `trackUndo()`. The exclusion then lives next to the property, applies to every
-    /// > instance and cannot be forgotten.
-    ///
-    /// ```swift
-    /// @ModelExcluded(.undo) var draftText = ""
-    /// func onActivate() { node.trackUndo() }
-    /// ```
-    @available(*, deprecated, message: "Mark the property `@ModelExcluded(.undo)` on the model and call `trackUndo()` instead.")
-    func trackUndo<each PathValue: Sendable>(
-        excluding paths: repeat WritableKeyPath<M, each PathValue> & Sendable
-    ) {
-        _trackUndo(excluding: repeat each paths)
-    }
-
-    /// The implementation behind the deprecated `trackUndo(excluding:)`, kept callable without a
-    /// deprecation warning for the framework's own tests of the legacy behaviour.
-    internal func _trackUndo<each PathValue: Sendable>(
-        excluding paths: repeat WritableKeyPath<M, each PathValue> & Sendable
-    ) {
-        guard let context = enforcedContext() else { return }
-        guard !context[_isTrackingUndoStorage] else {
-            reportIssue("trackUndo() has already been called for \(modelTypeName(M.self)). Call it only once in onActivate().")
-            return
-        }
-        let undoSystem: ModelUndoSystem = self[dynamicMember: \.undoSystem]
-
-        let collector = BackingPathCollector<M>()
-        usingActiveAccess(collector) {
-            func collect<PV>(_ path: WritableKeyPath<M, PV> & Sendable) {
-                _ = context.model[keyPath: path]
-            }
-            repeat collect(each paths)
-        }
-        nonisolated(unsafe) let excludedBackingPaths = collector.paths
-
-        let modelContext = _$modelContext
-        beginUndoTracking(context: context, undoSystem: undoSystem) {
-            var visitor = InstallUndoVisitor(context: context, undoSystem: undoSystem, modelContext: modelContext, excluding: excludedBackingPaths)
-            context._modelSeed.visit(with: &visitor, includeSelf: false)
-        }
-    }
 }
 
 /// Marks `context` as tracking undo and runs `install` now if the undo system has a
@@ -166,9 +121,8 @@ private func beginUndoTracking<M: Model>(context: Context<M>, undoSystem: ModelU
 /// Visits each field of a model and installs a per-property `onModify` undo callback.
 ///
 /// The visitor is used by all `trackUndo` variants:
-/// - `only == nil, excluding == nil`:  install for all fields (zero-arg `trackUndo()`)
-/// - `only != nil`:                    install only for fields whose backing path is in `only`
-/// - `excluding != nil`:               install for all fields except those in `excluding`
+/// - `only == nil`: install for all fields (zero-arg `trackUndo()`)
+/// - `only != nil`: install only for fields whose backing path is in `only`
 private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
     typealias State = M
 
@@ -181,8 +135,6 @@ private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
     let modelContext: _ModelContext<M>
     // When non-nil, only these backing state paths are installed.
     nonisolated(unsafe) let only: Set<PartialKeyPath<M._ModelState>>?
-    // When non-nil, skip these backing state paths (all-except variant).
-    nonisolated(unsafe) let excluding: Set<PartialKeyPath<M._ModelState>>?
 
     init(context: Context<M>, undoSystem: ModelUndoSystem, modelContext: _ModelContext<M>,
          only: Set<PartialKeyPath<M._ModelState>>?) {
@@ -190,21 +142,10 @@ private struct InstallUndoVisitor<M: Model>: _ModelVisitor {
         self.undoSystem = undoSystem
         self.modelContext = modelContext
         self.only = only
-        self.excluding = nil
-    }
-
-    init(context: Context<M>, undoSystem: ModelUndoSystem, modelContext: _ModelContext<M>,
-         excluding: Set<PartialKeyPath<M._ModelState>>) {
-        self.context = context
-        self.undoSystem = undoSystem
-        self.modelContext = modelContext
-        self.only = nil
-        self.excluding = excluding
     }
 
     private func shouldInstall(statePath: PartialKeyPath<M._ModelState>) -> Bool {
         if let only { return only.contains(statePath) }
-        if let excluding { return !excluding.contains(statePath) }
         return true
     }
 
@@ -542,7 +483,7 @@ private func areEqual<T>(_ lhs: T, _ rhs: T) -> Bool {
 /// A `ModelAccess` subclass that intercepts `willAccess` callbacks to collect the
 /// backing key paths accessed when reading a model's properties.
 ///
-/// Used by `trackUndo(_ paths:)` and `trackUndo(excluding:)` to map user-provided
+/// Used by `trackUndo(_ paths:)` to map user-provided
 /// computed key paths (e.g. `\.items`) to the private backing storage paths (e.g. `\._items`)
 /// generated by the `@Model` macro. Must be installed via `usingActiveAccess` while
 /// reading from the LIVE model — frozen copies bypass `Context` and never fire `willAccess`.

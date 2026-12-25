@@ -6,8 +6,7 @@ import Dependencies
 ///
 /// Use `.local` (the default) for node-private state. Use `.environment` when you want a
 /// value set on an ancestor to be visible to all of its descendants without explicit passing.
-@_documentation(visibility: internal)
-public enum StoragePropagation: Sendable {
+enum StoragePropagation: Sendable {
     /// Read and write only on this context. Default behavior.
     case local
     /// Read walks up to the nearest ancestor that has set the value (or returns `defaultValue`).
@@ -54,18 +53,17 @@ public enum StoragePropagation: Sendable {
 /// - `.local` (default): the value is read and written on this node only.
 /// - `.environment`: writes store on this node; reads walk up to the nearest ancestor
 ///   that has set the value, returning `defaultValue` if none has.
-@_documentation(visibility: internal)
-public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
-    public func hash(into hasher: inout Hasher) { hasher.combine(key) }
+struct ContextStorage<Value: Sendable>: Hashable, Sendable {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
     /// The value returned when no storage entry has been set for this key.
-    public let defaultValue: Value
+    let defaultValue: Value
     let key: AnyHashableSendable
     /// The property name captured from the `LocalKeys`/`EnvironmentKeys` call site via `#function`.
     /// Used in test exhaustion failure messages to show `local.isDarkMode` instead of `UNKNOWN`.
     let name: String
     /// Controls whether the value propagates down the model hierarchy.
-    public let propagation: StoragePropagation
+    let propagation: StoragePropagation
     let onRemoval: (@Sendable (Value) -> Void)?
     /// When `true`, writes to this storage are not surfaced to `TestAccess` for observation
     /// or exhaustion checking. Used for system-internal storage (undo, memoize) that should
@@ -78,27 +76,7 @@ public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
     /// Not part of the key's identity: it is not hashed or compared.
     var excluded: ModelExclusion = []
 
-    /// Creates a context storage descriptor using the call-site source location as the unique key.
-    ///
-    /// Because each computed property on `LocalKeys`/`EnvironmentKeys` has its own source location,
-    /// distinct properties produce distinct keys automatically — no explicit key type is needed.
-    ///
-    /// - Parameters:
-    ///   - defaultValue: The value returned when no entry has been set.
-    ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
-    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
-    public init(
-        defaultValue: Value,
-        propagation: StoragePropagation = .local,
-        function: StaticString = #function,
-        fileID: StaticString = #fileID,
-        line: UInt = #line,
-        column: UInt = #column
-    ) {
-        self.init(storageDefault: defaultValue, propagation: propagation, function: function, fileID: fileID, line: line, column: column)
-    }
-
-    /// Internal designated form of the public initializer above.
+    /// Creates a descriptor using the call-site source location as the unique key.
     init(
         storageDefault defaultValue: Value,
         propagation: StoragePropagation = .local,
@@ -110,31 +88,6 @@ public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
         self.defaultValue = defaultValue
         self.propagation = propagation
         self.key = AnyHashableSendable(FileAndLine(fileID: fileID, filePath: fileID, line: line, column: column))
-        self.name = "\(function)".sanitizedPropertyName
-        self.onRemoval = nil
-        self.isSystemStorage = false
-        self.isEqual = nil
-    }
-
-    /// Creates a context storage descriptor with an explicit stable key.
-    ///
-    /// Use this when you need the key to be stable across source-file renames or when you want
-    /// to share a key across multiple call sites.
-    ///
-    /// - Parameters:
-    ///   - defaultValue: The value returned when no entry has been set.
-    ///   - key: An explicit stable key. Must be `Hashable` and `Sendable`.
-    ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
-    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
-    public init<K: Hashable & Sendable>(
-        defaultValue: Value,
-        key: K,
-        propagation: StoragePropagation = .local,
-        function: StaticString = #function
-    ) {
-        self.defaultValue = defaultValue
-        self.propagation = propagation
-        self.key = AnyHashableSendable(key)
         self.name = "\(function)".sanitizedPropertyName
         self.onRemoval = nil
         self.isSystemStorage = false
@@ -179,28 +132,7 @@ public struct ContextStorage<Value: Sendable>: Hashable, Sendable {
 }
 
 extension ContextStorage where Value: Equatable {
-    /// Creates a context storage descriptor for an `Equatable` value, using the call-site
-    /// source location as the unique key.
-    ///
-    /// Writes that do not change the currently stored value are suppressed — no observation
-    /// notifications are fired. This is the preferred init for `Equatable` value types.
-    ///
-    /// - Parameters:
-    ///   - defaultValue: The value returned when no entry has been set.
-    ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
-    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
-    public init(
-        defaultValue: Value,
-        propagation: StoragePropagation = .local,
-        function: StaticString = #function,
-        fileID: StaticString = #fileID,
-        line: UInt = #line,
-        column: UInt = #column
-    ) {
-        self.init(storageDefault: defaultValue, propagation: propagation, function: function, fileID: fileID, line: line, column: column)
-    }
-
-    /// Internal designated form of the public initializer above.
+    /// Creates a descriptor whose writes are suppressed when they don't change the stored value.
     init(
         storageDefault defaultValue: Value,
         propagation: StoragePropagation = .local,
@@ -212,28 +144,6 @@ extension ContextStorage where Value: Equatable {
         self.defaultValue = defaultValue
         self.propagation = propagation
         self.key = AnyHashableSendable(FileAndLine(fileID: fileID, filePath: fileID, line: line, column: column))
-        self.name = "\(function)".sanitizedPropertyName
-        self.onRemoval = nil
-        self.isSystemStorage = false
-        self.isEqual = { $0 == $1 }
-    }
-
-    /// Creates a context storage descriptor for an `Equatable` value with an explicit stable key.
-    ///
-    /// - Parameters:
-    ///   - defaultValue: The value returned when no entry has been set.
-    ///   - key: An explicit stable key. Must be `Hashable` and `Sendable`.
-    ///   - propagation: Whether the value is node-local or inheritable from ancestors. Defaults to `.local`.
-    @available(*, deprecated, message: "Declare a LocalStorage, EnvironmentStorage or PreferenceStorage instead. ContextStorage becomes internal in 2.0.")
-    public init<K: Hashable & Sendable>(
-        defaultValue: Value,
-        key: K,
-        propagation: StoragePropagation = .local,
-        function: StaticString = #function
-    ) {
-        self.defaultValue = defaultValue
-        self.propagation = propagation
-        self.key = AnyHashableSendable(key)
         self.name = "\(function)".sanitizedPropertyName
         self.onRemoval = nil
         self.isSystemStorage = false

@@ -40,6 +40,9 @@ against all of them rather than only the one in front of you.
 *Deterministic* means the test fails on every run without the fix. *Stress* means it
 fails only when a race goes the wrong way, so a pass is weak evidence.
 
+Numbers 18 and 19 were about `resetMemoization`, which 2.0 removed; code refers to the
+hazards by number, so the rest keep theirs.
+
 | # | Hazard | Test | Strength |
 |---|---|---|---|
 | 1 | One value-changing write leaves the entry dirty for good, so every read runs `produce()` | `MemoizeThrashTests.produceCountSettlesAfterDependencyWrite` | deterministic |
@@ -59,8 +62,6 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 15 | A re-evaluation racing a teardown runs `produce()` on the removed model | `MemoizeHazardTests.aReevaluationHeldAcrossATeardownDoesNotRunTheProducer` (DEBUG only; + `MemoizeDuringTeardownTests` loop) | deterministic |
 | 16 | A model removed during its first evaluation keeps an entry and live tracking on the dead context | `MemoizeHazardTests.removalDuringTheFirstEvaluationLeavesNoEntry` | deterministic |
 | 17 | A queued re-evaluation fires after the model is removed | `ConcurrencyTests.memoizeCallbackDoesNotFireAfterModelRemoved` | stress |
-| 18 | `resetMemoization` during a background re-evaluation leaves a clean entry with no tracking, stale for good | `MemoizeHazardTests.resetDuringABackgroundReevaluationLeavesNoStaleEntry` | deterministic |
-| 19 | `resetMemoization` then a read returns the old value | `MemoizeTests.testResetMemoizationThenImmediateReaccess` | deterministic |
 | 20 | Memoize on a removed or never-anchored model reports or caches | `RemovedModelReadTests.neverAnchoredModelComputesMemoizeSilently`, `removedChildReadsItsLiveAncestorsWithoutReporting` | deterministic |
 | 21 | AB-BA deadlock: tree lock then test write lock on first access | `MemoizeLockOrderDeadlockTests.memoizeFirstAccessConcurrentWithWritesStaysSettled` | stress |
 | 22 | Under a probe access, a nested memoize inverts the write-lock order | `MemoizeProbeLockInversionTests.memoizeUnderProbeAccessDoesNotInvertWriteLockOrder` | stress |
