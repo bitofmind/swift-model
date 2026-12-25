@@ -48,6 +48,22 @@ extension SODDefaultService: DependencyKey {
 }
 @Model private struct SODDefaultRoot { var users: [SODDefaultUser] = [] }
 
+/// Its default is read by two hierarchies that are alive at the same time.
+@Model private struct SODTwiceService {
+    var activations = 0
+    var flavor: String { node[SODFlavor.self].name }
+    func onActivate() { activations += 1 }
+}
+extension SODTwiceService: DependencyKey {
+    static let liveValue = SODTwiceService()
+    static let testValue = SODTwiceService()
+}
+@Model private struct SODTwiceUser {
+    let id: String
+    @ModelDependency var service: SODTwiceService
+}
+@Model private struct SODTwiceRoot { var users: [SODTwiceUser] = [] }
+
 // MARK: - Injected dependency models
 
 @Model private struct SODInjectedService {
@@ -330,5 +346,35 @@ struct SingleOwnershipDependencyTests {
         #expect(service.context?.parents.count == 1)
         root.held = nil
         #expect(service.node.isAlive)
+    }
+
+    /// The static default is one instance, so the second hierarchy finds it in use and takes a
+    /// copy. The copy is a default like the first one, not an injected instance: it activates
+    /// at once and takes the root's dependencies.
+    @Test func aDefaultDependencyModelActivatesInASecondHierarchy() {
+        func anchor(_ name: String) -> SODTwiceRoot {
+            SODTwiceRoot(users: [
+                SODTwiceUser(id: "a").withDependencies { $0[SODFlavor.self] = SODFlavor(name: "reader") },
+                SODTwiceUser(id: "b"),
+            ]).withAnchor(options: .singleOwnership) {
+                $0[SODFlavor.self] = SODFlavor(name: name)
+            }
+        }
+        let first = anchor("first")
+        let second = anchor("second")
+        for (root, name) in [(first, "first"), (second, "second")] {
+            let service = root.users[0].service
+            #expect(service.activations == 1)
+            #expect(service.flavor == name)
+            #expect(root.users[1].service.node.modelID == service.node.modelID)
+            #expect(root.users[1].service.activations == 1)
+            #expect(typeNames(service.node.mapHierarchy(for: .ancestors) { $0 }) == ["SODTwiceRoot"])
+        }
+        #expect(first.users[0].service.node.modelID != second.users[0].service.node.modelID)
+
+        // Neither goes with a model that read it.
+        second.users.removeAll()
+        second.users.append(SODTwiceUser(id: "c"))
+        #expect(second.users[0].service.activations == 1)
     }
 }
