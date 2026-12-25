@@ -900,11 +900,15 @@ package func _withTestTimeout<R: Sendable>(
         case .cancelled:
             throw CancellationError()   // unreachable: filtered above
         case .timeout(let kind):
+            // The limit that fired says little about when: a window starts over with every
+            // activity, so a test can run for minutes before it goes quiet for 30 s.
+            let elapsedSeconds = Double(monotonicNanoseconds() &- startNs) / 1_000_000_000
+            let elapsed = _wholeSeconds(elapsedSeconds)
             if reportIssueOnTimeout {
                 _StallWatchdog.shared?.requestReport(reason: "[TRAIT timeout] test=\"\(testTag)\"")
                 switch kind {
                 case .window:
-                    let what = activityProbe == nil ? "ran for more than \(seconds) s" : "did nothing for \(seconds) s"
+                    let what = activityProbe == nil ? "ran for more than \(seconds) s" : "did nothing for \(seconds) s, \(elapsed) after it started"
                     reportIssue(
                         "[TRAIT timeout] test=\"\(testTag)\" \(what). " +
                         "A correct test should complete in milliseconds even under heavy CI load. " +
@@ -915,7 +919,7 @@ package func _withTestTimeout<R: Sendable>(
                 case .absoluteCeiling:
                     let ceilingSeconds: Double = seconds * Double(_traitAbsoluteCeilingMultiple)
                     var message = "[TRAIT timeout — ABSOLUTE CEILING] test=\"\(testTag)\" ran "
-                    message += "\(ceilingSeconds)s without completing, and the inactivity watchdog "
+                    message += "\(ceilingSeconds) s of machine time (\(elapsed) on the clock) without completing, and the inactivity watchdog "
                     message += "never fired. That combination is diagnostic: the executor reported "
                     message += "itself busy the whole time. Usually a task never stopped running: a "
                     message += "busy loop, such as a timer loop sleeping on a clock that returns at "
@@ -928,14 +932,14 @@ package func _withTestTimeout<R: Sendable>(
                     )
                 case .allowance:
                     reportIssue(
-                        "[TRAIT timeout] test=\"\(testTag)\" was still running shortly before its " +
+                        "[TRAIT timeout] test=\"\(testTag)\" was still running after \(elapsed), shortly before its " +
                         "\(_wholeSeconds(allowanceSeconds ?? 0)) allowance (SWIFT_MODEL_TEST_ALLOWANCE), so it is failed " +
                         "here, while the failure can still say where it was.\(stuck)",
                         fileID: fileID, filePath: filePath, line: line, column: column
                     )
                 }
             }
-            throw _TestTimeoutError(testTag: testTag, seconds: seconds)
+            throw _TestTimeoutError(testTag: testTag, kind: kind, seconds: seconds, elapsedSeconds: elapsedSeconds)
         }
     }
 }
@@ -1017,9 +1021,22 @@ final class _LastResortReport: @unchecked Sendable {
     }
 }
 
-package struct _TestTimeoutError: Error, Equatable {
+package struct _TestTimeoutError: Error, Equatable, CustomStringConvertible {
     package let testTag: String
+    package let kind: _TimeoutKind
+    /// The inactivity window (or, without one, the time limit).
     package let seconds: Double
+    /// How long the test had run when it timed out.
+    package let elapsedSeconds: Double
+
+    package var description: String {
+        let reason = switch kind {
+        case .window: "the limit is \(seconds) s without activity"
+        case .allowance: "it was close to its SWIFT_MODEL_TEST_ALLOWANCE"
+        case .absoluteCeiling: "it never stopped being busy"
+        }
+        return "Test \"\(testTag)\" timed out after \(_wholeSeconds(elapsedSeconds)): \(reason)"
+    }
 }
 
 #if canImport(Dispatch)
