@@ -2155,7 +2155,7 @@ class AnyContext: @unchecked Sendable {
             return
         }
 
-        if !modelSrc._isLive && modelRef.context != nil {
+        if !modelSrc._isLive, let liveContext = modelRef.context, cacheKey != nil || liveContext.rootParent === rootParent {
             // Model has a live context (was `.reference` SourceKind with context).
             let reference = modelRef
             if let child = reference.context, child.rootParent === rootParent {
@@ -2190,7 +2190,6 @@ class AnyContext: @unchecked Sendable {
             } else if dependencyContext(for: ObjectIdentifier(D.self)) == nil || reference.lifetime == .destructed {
                 if let cacheKey {
                     if let context = rootParent.dependencyContext(for: ObjectIdentifier(D.self)) as? Context<D> {
-                        model.withContextAdded(context: context)
                         model.modelContext = _ModelContext(context: context)
                     } else if single {
                         // A default (`liveValue` etc.) in use in another hierarchy: a copy of
@@ -2217,42 +2216,11 @@ class AnyContext: @unchecked Sendable {
                             child.addParent(self, callbacks: &postSetups)
                         }
                     }
-                } else {
-                    // If the model already has a live context (e.g. a @Model dependency whose
-                    // testValue/liveValue was previously anchored), make a fresh copy preserving
-                    // its identity so it can be re-anchored cleanly.
-                    // If it has no context, initialCopy suffices and preserves the model's identity.
-                    if model.context != nil {
-                        model = model.initialDependencyCopy
-                    } else {
-                        model = model.initialCopy
-                    }
-                    // After the copy transforms above, context must be nil. It can still be non-nil
-                    // in the extreme edge case where _stateCleared AND _hasGenesis == false (e.g.
-                    // a reference that was cleared before its first anchoring). Guard defensively
-                    // rather than crashing — the dependency simply won't be registered this call.
-                    guard model.context == nil else { return }
-                    let host = single ? injectedDependencyHost : self
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
-                    if single {
-                        child.lock { child.awaitsSettlement = true }
-                        holdInjectedDependency(child, overrides: layerOverrides)
-                    }
-                    child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
-                    // Unconditional set: this branch is entered when the entry is nil OR the
-                    // previous dep context was destructed — the destructed entry must be replaced.
-                    setDependencyContext(child, for: ObjectIdentifier(D.self))
-                    model.withContextAdded(context: child)
-                    model.modelContext = _ModelContext(context: child)
-                    if !single {
-                        postSetups.append {
-                            _ = child.onActivate()
-                        }
-                    }
                 }
             }
         } else {
-            // Fresh pre-anchor model from DependencyValues (was `.pending`/`.live` SourceKind).
+            // Fresh pre-anchor model from DependencyValues (was `.pending`/`.live` SourceKind),
+            // or an injected one in use in another tree.
             // All pre-anchor copies of the model share the same Reference (class). After
             // Context.init calls setContext, those copies (e.g. test code's `sharedDep`)
             // automatically route writes to the context via ref._context.
@@ -2264,20 +2232,13 @@ class AnyContext: @unchecked Sendable {
                 // root-level override (e.g. grandchild sees childDep, not rootDep).
                 let depTypeID = ObjectIdentifier(D.self)
                 if let context = nearestDependencyContext(for: depTypeID) as? Context<D> {
-                    model.withContextAdded(context: context)
                     model.modelContext = _ModelContext(context: context)
                 } else {
                     // Atomically claim this Reference or fork a genesis-state copy if another
                     // Context is already using it (concurrent test sharing a static `let testValue`).
                     // `reserveOrFork` pre-increments _liveContextCount under the Reference lock,
                     // eliminating the TOCTOU race between checking model.context and setContext.
-                    let ref = model.modelContext._source.reference
-                    let reservedRef = ref.reserveOrFork()
-                    if reservedRef !== ref {
-                        var mc = model.modelContext
-                        mc._source = _ModelSourceBox(reference: reservedRef)
-                        model.modelContext = mc
-                    }
+                    model.modelContext.setReference(model.modelContext._source.reference.reserveOrFork())
                     // If this is a live/internal copy (unlikely but defensive), fall back
                     if model.context != nil {
                         model = model.initialDependencyCopy
@@ -2303,7 +2264,6 @@ class AnyContext: @unchecked Sendable {
                     // — these writes are synchronized by rootParent's `dependenciesLock`, not
                     // by the hierarchy lock we hold.
                     rootParent.setDependencyContext(child, for: depTypeID)
-                    model.withContextAdded(context: child)
                     model.modelContext = _ModelContext(context: child)
                     rootParent.setCachedDependencyValue(model, for: cacheKey)
                     postSetups.append {
@@ -2332,10 +2292,12 @@ class AnyContext: @unchecked Sendable {
             } else {
                 // Check if a dependency context for the same original model already exists
                 // (e.g. shared dependency anchored by a sibling child via withDependencies).
-                // All copies share the same Reference, so modelID is the same across copies.
+                // All copies share the same Reference, so modelID is the same across copies. The key
+                // is the original's ID: the context's model has another when the original is in
+                // use in another tree.
                 let pendingKey = _PendingDepKey(typeID: ObjectIdentifier(D.self), modelID: model.modelID)
                 let depTypeID = ObjectIdentifier(D.self)
-                if let existing = rootParent.cachedDependencyValue(for: pendingKey) as? Context<D> {
+                if let existing = rootParent.cachedDependencyValue(for: pendingKey) as? Context<D>, existing.lifetime < .destructed {
                     if auditsOwnership {
                         let firstInjector = existing.parents.first?.typeDescription ?? "?"
                         let injector = typeDescription
@@ -2343,7 +2305,6 @@ class AnyContext: @unchecked Sendable {
                             existing.reportOwnership(.dependencyInjectedTwice, model: existing.typeDescription, places: [firstInjector, injector])
                         }
                     }
-                    model.withContextAdded(context: existing)
                     model.modelContext = _ModelContext(context: existing)
                     if linkDependencyContext(existing, for: depTypeID) {
                         if single {
@@ -2353,7 +2314,8 @@ class AnyContext: @unchecked Sendable {
                         }
                     }
                 } else {
-                    assert(model.context == nil)
+                    // Another tree can take the model at any time, as above.
+                    model.modelContext.setReference(model.modelContext._source.reference.reserveOrFork())
                     // Under single ownership an injected dependency model sits between this
                     // model's parent and this model: configured by the layers up to and
                     // including the one that injected it, kept alive by its injectors.
@@ -2365,7 +2327,6 @@ class AnyContext: @unchecked Sendable {
                     }
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     setDependencyContext(child, for: depTypeID)
-                    model.withContextAdded(context: child)
                     model.modelContext = _ModelContext(context: child)
                     // No _linkedReference needed: all pre-anchor copies already hold child.reference
                     // (the single shared Reference). After setContext, ref._context = child.
