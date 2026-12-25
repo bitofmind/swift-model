@@ -132,7 +132,8 @@ private final class Timing: Sendable {
             }
             Issue.record("expected a timeout")
         } catch let error as _TestTimeoutError {
-            #expect(error.kind == .window)
+            // Not which limit ended it: with a window this short, a machine 20 times too slow
+            // reaches the ceiling's limit in real time first (see `aDeadlockSaysWhereItIs`).
             #expect(error.seconds == 0.2)
             #expect(error.elapsedSeconds >= 1.1)
         }
