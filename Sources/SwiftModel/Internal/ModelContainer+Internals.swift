@@ -38,15 +38,17 @@ extension ModelContainer {
         transformModel(with: MakeInitialTransformer())
     }
 
+    /// A model of its own, with the initial state of this one. Never the same identity: one tree
+    /// can hold several copies of a default, each with its own overrides.
     var initialDependencyCopy: Self {
-        transformModel(with: RenewTransformer())
+        transformModel(with: RenewTransformer(keepsRemovedIdentity: false))
     }
 
     /// Gives the models this one holds, at every level, their initial state and a Reference of
     /// their own. The initial state of a model that was anchored before holds the children of
     /// that time, which are removed, or in another tree when it is in use there too.
     mutating func renewChildren() {
-        var visitor = ModelTransformerVisitor(root: self, path: \.self, transformer: RenewTransformer())
+        var visitor = ModelTransformerVisitor(root: self, path: \.self, transformer: RenewTransformer(keepsRemovedIdentity: true))
         visit(with: &visitor, includeSelf: false)
         self = visitor.root
     }
@@ -103,6 +105,8 @@ private struct MakeInitialTransformer: ModelTransformer {
 }
 
 private struct RenewTransformer: ModelTransformer {
+    let keepsRemovedIdentity: Bool
+
     func transform<M: Model>(_ model: inout M) -> Void {
         // Takes no tree's lock: this runs while a dependency is resolved, with this tree's lock
         // held, and the model can be live in another tree doing the same with ours (a deadlock
@@ -111,7 +115,7 @@ private struct RenewTransformer: ModelTransformer {
         if reference.context != nil, model.modelSetup == nil {
             model.modelContext.access = nil
         }
-        model.modelContext.setReference(reference.renewed())
+        model.modelContext.setReference(reference.renewed(keepsRemovedIdentity: keepsRemovedIdentity))
     }
 }
 

@@ -3124,12 +3124,12 @@ extension Context {
             }
         }
 
-        /// A new Reference with this one's initial state, for a child of a model that is
-        /// anchored again. It keeps the identity of a removed model; one still in use in
-        /// another tree keeps its own.
-        func renewed() -> Context<M>.Reference {
+        /// A new Reference with this one's initial state. With `keepsRemovedIdentity`, for a child
+        /// of a model that is anchored again, it takes over the identity of a removed model; one
+        /// still in use in another tree keeps its own.
+        func renewed(keepsRemovedIdentity: Bool) -> Context<M>.Reference {
             lock {
-                Context<M>.Reference(modelID: _isDestructed ? modelID : .generate(), state: _genesisState)
+                Context<M>.Reference(modelID: keepsRemovedIdentity && _isDestructed ? modelID : .generate(), state: _genesisState)
             }
         }
 
