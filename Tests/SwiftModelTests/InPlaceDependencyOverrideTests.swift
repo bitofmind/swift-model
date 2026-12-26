@@ -52,6 +52,25 @@ struct InPlaceDependencyOverrideTests {
         withExtendedLifetime(anchor) {}
     }
 
+    /// Also when an earlier tree used the default and is gone: each override is a model of its own.
+    @Test(arguments: modes) func siblingsKeepTheirOwnOverrides(options: ModelOption) {
+        for _ in 1...3 {
+            let siblings = [1, 2, 3].map { value in
+                IpReader().withDependencies {
+                    $0.ipStore.value = value
+                    $0.ipStore.child = IpPart(value: value * 10)
+                }
+            }
+            let (parent, anchor) = IpSiblings(readers: siblings).returningAnchor(options: options)
+            #expect(parent.readers.map(\.store.value) == [1, 2, 3])
+            #expect(parent.readers.map(\.store.child.value) == [10, 20, 30])
+            #expect(parent.store.value == 0)
+            #expect(parent.store.child.value == 0)
+            #expect(Set(parent.readers.map(\.store.modelID) + [parent.store.modelID]).count == 4)
+            withExtendedLifetime(anchor) {}
+        }
+    }
+
     @Test(arguments: modes) func onlyReadingItInAChildOverridesNothing(options: ModelOption) {
         let child = IpReader().withDependencies { _ = $0.ipStore.value }
         let (parent, anchor) = IpParent(child: child).returningAnchor(options: options) { $0.ipStore.value = 1 }
@@ -97,6 +116,11 @@ struct InPlaceDependencyOverrideTests {
 
 @Model private struct IpParent {
     var child: IpReader
+    @ModelDependency(\.ipStore) var store: IpStore
+}
+
+@Model private struct IpSiblings {
+    var readers: [IpReader]
     @ModelDependency(\.ipStore) var store: IpStore
 }
 

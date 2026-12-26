@@ -250,11 +250,19 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         if model.context != nil || model.lifetime == .frozenCopy {
             reportModelUseIssue("It is not allowed to add an already anchored or frozen \(modelTypeName(M.self)) model, instead create a new instance.", .write)
         }
+        // A model anchored before (a `static let testValue` in a later test), or in use in
+        // another tree, starts from its initial state, and so do the models it holds. Those are
+        // renewed first: `initialCopy` takes the current state of one that is live elsewhere.
+        var localModel = model
+        if model.modelContext._source.reference.prepareForAnchoring() {
+            localModel.modelContext._source._transitionToLive()
+            localModel.renewChildren()
+        }
         // initialCopy transitions the source to .live without creating a new Reference.
         // All pre-anchor copies of this model share the same Reference (class). After
         // setContext is called below, those copies automatically route to this context
         // via ref._context — no _linkedReference forwarding needed.
-        var localModel = model.initialCopy
+        localModel = localModel.initialCopy
 
         let modelSetup = model.modelSetup
         let setupClosures = modelSetup?.setupClosures ?? []
@@ -331,14 +339,9 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             capturedDependencies = baseDependencies ?? parent!.capturedDependencies
         }
 
-        // If this Reference was previously destroyed (re-anchoring a static let testValue),
-        // restore state from _genesisState so withContextAdded can traverse children.
-        // The full re-anchoring reset (_isDestructed, generation) happens in setContext below.
         if !ownOverrides.isEmpty {
             ownDependencyOverrides = ownOverrides
         }
-
-        reference.prepareForReanchoring()
 
         localModel.withContextAdded(context: self)
         // Nil out access on localModel: the incoming model may carry ModelSetupAccess
@@ -2660,6 +2663,10 @@ extension Context {
         /// Set by `reserveOrFork()` before Context.init to pre-increment `_liveContextCount`.
         /// Consumed (cleared) by the next `setContext(_:)` call.
         private var _isReserved: Bool = false
+        /// `prepareForAnchoring()` restored the initial state for the coming `setContext(_:)`.
+        private var _isRestored: Bool = false
+        /// Made by `reserveOrFork()`: `state` holds the children of the Reference it is from.
+        private var _isFork: Bool = false
         /// Lazy context factory, set by `registerLazyChild` for collection elements.
         /// Cleared (set to nil) after first use in `materializeLazyContext()`.
         /// Returns nil if the parent context was deallocated before the child was materialized.
@@ -2722,8 +2729,7 @@ extension Context {
         /// A read after that reset gets the initial state, not the last one, and is reported
         /// (`reportReadAfterReset`). Guarded by `lock`, like `_stateCleared`.
         @exclusivity(unchecked) var _resetAfterTimeToLive: UInt64?
-        /// Genesis state captured at the first `setContext` call (post-`withContextAdded`).
-        /// All property values are correct at that point (no self-referencing closures yet).
+        /// Genesis state, captured when the first context starts to take the model.
         /// Used to restore `state` when re-anchoring a static dependency model, and as a
         /// safe fallback for reads on a cleared reference. Falls back to `state` until
         /// captured (never read before `_hasGenesis = true` in practice).
@@ -2732,7 +2738,7 @@ extension Context {
             get { _genesisStorage ?? state }
             set { _genesisStorage = newValue }
         }
-        /// True once genesis has been captured (set in `setContext` on first anchor).
+        /// True once genesis has been captured.
         @exclusivity(unchecked) @usableFromInline var _hasGenesis: Bool = false
         /// Changes with each write to a tracked property of a pre-anchor Reference. Tells
         /// whether a `withDependencies` closure changed a dependency model it read (see
@@ -3093,19 +3099,37 @@ extension Context {
             lock { !_stateCleared || _hasGenesis }
         }
 
-        /// Restores `state` from `_genesisState` if the Reference was previously destroyed.
-        /// Must be called before `withContextAdded` so child-model traversal can read state.
-        /// The full re-anchoring reset (`_isDestructed`, generation) happens in `setContext`.
+        /// Records the initial state, or restores it if the Reference was previously destroyed.
+        /// Returns whether `state` is now the initial state of an earlier anchoring, whose
+        /// children have to be renewed. Must be called before `withContextAdded`, which
+        /// registers the children in `state`.
         ///
         /// Always restores genesis (not just when `_stateCleared`) so that re-anchored
         /// `static let testValue` models start from a clean initial state even while the
         /// TTL window is open from a prior test run. Without this, a test that mutated the
         /// model's state would leave those mutations visible to the next test.
-        func prepareForReanchoring() {
+        func prepareForAnchoring() -> Bool {
             lock {
-                guard _isDestructed, _hasGenesis else { return }
+                guard _isDestructed, _hasGenesis else {
+                    if _context == nil, !isSnapshot { captureInitialState() }
+                    return _isFork
+                }
                 state = _genesisState
                 _stateCleared = false
+                _resetAfterTimeToLive = nil
+                _isRestored = true
+                // The earlier context's deferred `clear` must not reach the restored state.
+                _generation += 1
+                return true
+            }
+        }
+
+        /// A new Reference with this one's initial state. With `keepsRemovedIdentity`, for a child
+        /// of a model that is anchored again, it takes over the identity of a removed model; one
+        /// still in use in another tree keeps its own.
+        func renewed(keepsRemovedIdentity: Bool) -> Context<M>.Reference {
+            lock {
+                Context<M>.Reference(modelID: keepsRemovedIdentity && _isDestructed ? modelID : .generate(), state: _genesisState)
             }
         }
 
@@ -3217,7 +3241,7 @@ extension Context {
             lock.lock()
             guard let hierarchyLock = _hierarchyLock else {
                 // No live context: run under this Reference's own lock, which every
-                // whole-state swap (`clear`, `setContext`, `prepareForReanchoring`) holds.
+                // whole-state swap (`clear`, `setContext`, `prepareForAnchoring`) holds.
                 // A removed model's deferred last-seen release can run AFTER its Context
                 // deinitialised (under a test scope it waits for the scope's end), so
                 // "no context" does not mean "no concurrent writer".
@@ -3229,6 +3253,15 @@ extension Context {
             hierarchyLock.lock()
             defer { hierarchyLock.unlock() }
             return body()
+        }
+
+        /// Records the initial state, before a first context changes anything: the children in
+        /// it still have the setup (`withDependencies`) they were made with, and a copy made
+        /// for another tree meanwhile reads a state nobody writes to. Lock held.
+        private func captureInitialState() {
+            guard !_hasGenesis else { return }
+            _genesisState = state
+            _hasGenesis = true
         }
 
         /// Atomically claims this Reference for a new Context, or creates a fresh
@@ -3244,6 +3277,7 @@ extension Context {
                 if _liveContextCount == 0 {
                     _liveContextCount = 1
                     _isReserved = true
+                    captureInitialState()
                     return self
                 }
                 let initialState = _hasGenesis ? _genesisState : state
@@ -3254,6 +3288,7 @@ extension Context {
                 }
                 newRef._liveContextCount = 1
                 newRef._isReserved = true
+                newRef._isFork = true
                 return newRef
             }
         }
@@ -3264,31 +3299,20 @@ extension Context {
         func setContext(_ context: Context) -> Int {
             lock {
                 if _isDestructed {
-                    // Re-anchoring a static dependency model: restore initial state from genesis.
-                    // `_genesisState` holds the state at first-anchor time (correct values,
-                    // no self-referencing closures). `prepareForReanchoring()` may have already
-                    // restored `state`, but ensure it is set here too in case the old
-                    // Context.deinit ran between prepareForReanchoring and setContext.
-                    //
-                    // Always restore genesis regardless of `_stateCleared` — even when the
-                    // TTL window is still open (state not yet zeroed), the previous test's
-                    // mutations must not bleed into the next test's anchor.
-                    if _hasGenesis {
+                    // Re-anchoring a static dependency model. `prepareForAnchoring()` has
+                    // restored the initial state, and the new children are registered in it.
+                    // Restore it here only if the model was removed after that.
+                    if _hasGenesis, !_isRestored {
                         state = _genesisState
                         _stateCleared = false
                         _resetAfterTimeToLive = nil
                     }
+                    _isRestored = false
                     _isDestructed = false
                     _lastParent = nil
                     _lastDependencies = nil
-                } else if !_hasGenesis {
-                    // First anchor: capture genesis state. At this point `withContextAdded` has
-                    // run so all property values (including MIDDLE properties from user-written
-                    // inits) are correct. No self-referencing closures exist yet (those are set
-                    // up in onActivate, which runs after setContext returns).
-                    _genesisState = state
-                    _hasGenesis = true
                 }
+                captureInitialState()
                 _generation += 1
                 if _isReserved {
                     // Count was pre-incremented by reserveOrFork(); just consume the reservation.
