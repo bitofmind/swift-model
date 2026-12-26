@@ -142,6 +142,8 @@ A reference never anchors the model, never keeps it alive and never changes its 
 
 A removed model still reads its last state for a while after its removal, then its initial values, so use `alive` or `ifAlive` rather than the plain value when it matters whether the model is still there. A reference to a model nothing owns yet becomes alive once an owner anchors it.
 
+The owner can be in another anchored root: pass the live model in, and reads, writes and observation reach that same instance. It is removed when its own root goes away, whatever the other root does.
+
 `@ModelRef` also works in plain structs, where it is plain storage. Where an attribute cannot go, use the type: an enum payload `case segment(ModelRef<SegmentModel>)`, a dictionary value, a tuple. References compare and hash by the identity of the models they point at, not by their state.
 
 ### Shared models
