@@ -44,13 +44,12 @@ The cap is an inactivity window (`_DrainTestExecutor.watchdogActivityNs`). A que
 
 A thread takes SwiftModel's locks in this order (`LockRank` in `LockOrder.swift`):
 
-1. `TestAccess.lock`, the test harness's record of the model. Tests only.
-2. `AnyContext.lock`, one per model tree.
-3. `Context.Reference.lock`, one per model.
+1. `AnyContext.lock`, one per model tree. `TestAccess.lock`, which guards the test harness's
+   record of the model, is the same lock.
+2. `Context.Reference.lock`, one per model.
 
-It may re-enter a lock it already holds. Code that takes the tree lock and might write a
-property, or run user code that does, calls `acquireWriteLock()` first, as
-`Context.transaction` does.
+It may re-enter a lock it already holds. The writers' `acquireWriteLock()` calls date from
+when the test harness had a lock of its own; now they only re-enter the tree lock.
 
 `SWIFT_MODEL_LOCK_ORDER=trap` checks this on every acquisition and stops at the first one
 out of order. `scripts/test` and CI's macOS jobs set it (Apple platforms only: elsewhere
