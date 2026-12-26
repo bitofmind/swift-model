@@ -216,6 +216,13 @@ class AnyContext: @unchecked Sendable {
         dependenciesLock { _dependencyCache[key] }
     }
 
+    /// The cached value as a `Value`, or `nil` when none is cached. `cachedDependencyValue(for:) as? Value`
+    /// can't tell the two apart for an optional `Value`: a missing entry casts to "cached as `nil`".
+    func cachedDependencyValue<Value>(for key: AnyHashable, as type: Value.Type) -> Value? {
+        guard let cached = cachedDependencyValue(for: key) else { return nil }
+        return cached as? Value
+    }
+
     /// Leaf-locked write to the dependency cache. Any replaced value is released
     /// outside the leaf lock (releasing a model copy can run arbitrary deinit chains).
     func setCachedDependencyValue(_ value: Any, for key: AnyHashable) {
@@ -2357,14 +2364,14 @@ class AnyContext: @unchecked Sendable {
 
     func dependency<Value>(for keyPath: KeyPath<DependencyValues, Value>&Sendable) -> Value {
         // Resolved before: the tree's lock is enough, and a test's writers don't block it.
-        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: keyPath) as? Value : nil }) {
+        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: keyPath, as: Value.self) : nil }) {
             return value
         }
         return withDependencySetupLocks {
             if !ignoredDependencyOverrides.isEmpty {
                 reportIgnoredDependencyOverride(AnyHashableSendable(keyPath))
             }
-            if let value = cachedDependencyValue(for: keyPath) as? Value {
+            if let value = cachedDependencyValue(for: keyPath, as: Value.self) {
                 return value
             }
 
@@ -2401,14 +2408,14 @@ class AnyContext: @unchecked Sendable {
 
     func dependency<Value: DependencyKey>(for type: Value.Type) -> Value where Value.Value == Value {
         let key = ObjectIdentifier(type)
-        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: key) as? Value : nil }) {
+        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: key, as: Value.self) : nil }) {
             return value
         }
         return withDependencySetupLocks {
             if !ignoredDependencyOverrides.isEmpty {
                 reportIgnoredDependencyOverride(AnyHashableSendable(key))
             }
-            if let value = cachedDependencyValue(for: key) as? Value {
+            if let value = cachedDependencyValue(for: key, as: Value.self) {
                 return value
             }
 
