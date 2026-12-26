@@ -149,7 +149,9 @@ private struct DependencyMetadataKey: Hashable, @unchecked Sendable {
 }
 
 final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
-    let lock = LockOrder.makeLock(.testAccess)
+    /// The tree's own lock (`context.lock`), not a second one, so the two can't be taken in
+    /// the wrong order. `acquireWriteLock()` therefore re-enters the lock its caller takes next.
+    let lock: NSRecursiveLock
     let context: Context<Root>
 
     // The most recent fully-settled snapshot of the root model. Updated by didModify
@@ -537,6 +539,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         self.fileAndLine = fileAndLine
         self.tickScheduler = tickScheduler
         context = Context(model: model, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
+        lock = context.lock
 
         super.init(useWeakReference: true, ownsWriteLock: true)
 
