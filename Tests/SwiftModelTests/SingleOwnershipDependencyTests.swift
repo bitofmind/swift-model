@@ -2,7 +2,7 @@ import Testing
 @testable import SwiftModel
 import Dependencies
 
-// Dependency models under `ModelOption.singleOwnership`: readers are never parents, a default
+// Dependency models: readers are never parents, a default
 // one sits at the root, and an injected one sits between the injecting model's parent and
 // that model, configured by the layers up to and including the one that injected it and
 // kept alive by the models that injected it.
@@ -152,7 +152,7 @@ extension SODOuter: DependencyKey {
 
 struct SingleOwnershipDependencyTests {
     @Test func aDefaultDependencyModelIsConfiguredByTheRoot() {
-        let root = SODDefaultRoot().withAnchor(options: .singleOwnership) {
+        let root = SODDefaultRoot().withAnchor {
             $0[SODFlavor.self] = SODFlavor(name: "root")
         }
         root.users.append(SODDefaultUser(id: "a").withDependencies { $0[SODFlavor.self] = SODFlavor(name: "A") })
@@ -169,7 +169,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func anInjectedDependencyModelSitsBesideItsInjector() {
-        let root = SODInjectedRoot().withAnchor(options: .singleOwnership)
+        let root = SODInjectedRoot().withAnchor()
         root.users.append(
             SODInjectedUser(id: "a")
                 .withDependencies {
@@ -193,7 +193,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func oneInstanceInjectedInSeveralModelsLivesWhileAnyOfThem() {
-        let root = SODSharedRoot().withAnchor(options: .singleOwnership)
+        let root = SODSharedRoot().withAnchor()
         let shared = SODSharedService()
         root.users.append(contentsOf: [
             SODSharedUser(id: "a").withDependencies { $0[SODSharedService.self] = shared },
@@ -211,7 +211,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func injectingALiveInstanceLaterOnlyRefersToIt() {
-        let root = SODLaterRoot().withAnchor(options: .singleOwnership)
+        let root = SODLaterRoot().withAnchor()
         root.users.append(SODLaterUser(id: "a").withDependencies { $0[SODLaterService.self] = SODLaterService() })
         let service = root.users[0].service
         root.users.append(SODLaterUser(id: "b").withDependencies { $0[SODLaterService.self] = service })
@@ -224,7 +224,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func oneInstanceInjectedInSeveralModelsIsConfiguredWhereTheyMeet() {
-        let root = SODMeetRoot().withAnchor(options: .singleOwnership) {
+        let root = SODMeetRoot().withAnchor {
             $0[SODFlavor.self] = SODFlavor(name: "root")
         }
         let shared = SODMeetService()
@@ -266,7 +266,7 @@ struct SingleOwnershipDependencyTests {
             SODMeetGroup(users: [SODMeetUser(id: "a").withDependencies { $0[SODMeetService.self] = shared }]),
             SODMeetGroup(users: [SODMeetUser(id: "b").withDependencies { $0[SODMeetService.self] = shared }])
                 .withDependencies { $0[SODFlavor.self] = SODFlavor(name: "second") },
-        ]).withAnchor(options: .singleOwnership) {
+        ]).withAnchor {
             $0[SODFlavor.self] = SODFlavor(name: "root")
         }
         let service = root.groups[1].users[0].service
@@ -281,7 +281,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func aSharedInstanceReadingAKeyPathItsInjectorOverridesIsReported() {
-        let root = SODMeetRoot().withAnchor(options: .singleOwnership)
+        let root = SODMeetRoot().withAnchor()
         let shared = SODMeetService()
         root.groups.append(SODMeetGroup(users: [
             SODMeetUser(id: "a").withDependencies {
@@ -301,7 +301,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func aSharedInstanceSeesItsOwnOverrides() {
-        let root = SODMeetRoot().withAnchor(options: .singleOwnership)
+        let root = SODMeetRoot().withAnchor()
         let shared = SODMeetService().withDependencies { $0[SODFlavor.self] = SODFlavor(name: "own") }
         root.groups.append(SODMeetGroup(users: [
             SODMeetUser(id: "a").withDependencies {
@@ -314,7 +314,7 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func anInjectedDependencyModelSeesTheOnesInjectedBesideIt() {
-        let root = SODOuterRoot().withAnchor(options: .singleOwnership)
+        let root = SODOuterRoot().withAnchor()
         root.users.append(SODOuterUser(id: "a").withDependencies {
             $0[SODInner.self] = SODInner(value: "beside")
             $0[SODOuter.self] = SODOuter()
@@ -323,12 +323,12 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func storingAnInjectedDependencyModelInAPropertyOnlyRefersToIt() {
-        let root = SODStoredRoot().withAnchor(options: .singleOwnership)
+        let root = SODStoredRoot().withAnchor()
         root.users.append(SODStoredUser(id: "a").withDependencies { $0[SODStoredService.self] = SODStoredService() })
         let service = root.users[0].service
         root.held = service
         // One parent link: its host. The property is not one.
-        #expect(service.context?.parents.count == 1)
+        #expect(service.context?.parent != nil)
         root.held?.count += 1
         #expect(service.count == 1)
 
@@ -340,10 +340,10 @@ struct SingleOwnershipDependencyTests {
     }
 
     @Test func storingADefaultDependencyModelInAPropertyOnlyRefersToIt() {
-        let root = SODStoredRoot(users: [SODStoredUser(id: "a")]).withAnchor(options: .singleOwnership)
+        let root = SODStoredRoot(users: [SODStoredUser(id: "a")]).withAnchor()
         let service = root.users[0].service
         root.held = service
-        #expect(service.context?.parents.count == 1)
+        #expect(service.context?.parent != nil)
         root.held = nil
         #expect(service.node.isAlive)
     }
@@ -356,7 +356,7 @@ struct SingleOwnershipDependencyTests {
             SODTwiceRoot(users: [
                 SODTwiceUser(id: "a").withDependencies { $0[SODFlavor.self] = SODFlavor(name: "reader") },
                 SODTwiceUser(id: "b"),
-            ]).withAnchor(options: .singleOwnership) {
+            ]).withAnchor {
                 $0[SODFlavor.self] = SODFlavor(name: name)
             }
         }

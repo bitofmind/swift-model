@@ -146,38 +146,24 @@ The owner can be in another anchored root: pass the live model in, and reads, wr
 
 `@ModelRef` also works in plain structs, where it is plain storage. Where an attribute cannot go, use the type: an enum payload `case segment(ModelRef<SegmentModel>)`, a dictionary value, a tuple. References compare and hash by the identity of the models they point at, not by their state.
 
-### Shared models
+### One owner
 
-A model usually lives at one place in the hierarchy, but the same *instance* can live at several points at once. Unlike approaches that synchronise a copied *value* across consumers, a shared SwiftModel model is a single live instance — it keeps its full lifecycle, runs `onActivate()` once, and sends/receives events once (emissions and deliveries are coalesced across its locations). It's activated on first anchoring and deactivated when its last reference is removed, inheriting the dependencies of its initial entry point.
+Every model has one owner: the property that first holds it. The owner keeps it alive and decides its place in the hierarchy (its ancestors, environment and the events it sends up). Every other place should point at it with [`@ModelRef`](#referencing-models-owned-elsewhere).
 
-`node.isUniquelyReferenced` is `true` when a model has exactly one owner and `false` when shared. It participates in observation like any property, so you can drive logic from it — react with `onChange(of:)`, restart a `task(id:)` on it, or fold it into a computed property:
+A model stored in a second owning property is reported as an issue naming both places, once the write (or the `node.transaction` it is part of) has completed. It fails a test and shows as a runtime warning in an app, once per anchored tree. The second property keeps the same live model but only points at it, as `@ModelRef` would: when the owner removes the model, it is removed. The same goes for a model from another anchored tree, and for the root of a tree stored in one of its descendants.
+
+To **move** a model, add it to its new place and remove it from the old one, in either order, inside one `node.transaction`:
 
 ```swift
-func onActivate() {
-    node.onChange(of: node.isUniquelyReferenced) { _, isExclusive in
-        isEditable = isExclusive
-    }
+node.transaction {
+    done.append(item)
+    todo.removeAll { $0.id == item.id }
 }
 ```
 
-#### Preparing for single ownership
+The model stays alive and active throughout, and the new place takes it over.
 
-SwiftModel 2.0 gives every model one owner. Only the property that holds it keeps it alive and decides its place in the hierarchy; every other place points at it with [`@ModelRef`](#referencing-models-owned-elsewhere). To find the places in your code that 2.0 will treat differently, run your app or tests with the environment variable `SWIFT_MODEL_OWNERSHIP=audit`. It changes nothing and fails no test. It logs to standard error, once each:
-
-- a model held by two or more properties once a write (or the `node.transaction` it is part of) completes,
-- a model anchored in one tree stored in a property of another,
-- a default dependency model (`liveValue`/`testValue`) first read below a `withDependencies` override, so its own dependencies come from that reader rather than the root,
-- one dependency-model instance injected at two models, or a model held by a property that is also injected as a dependency.
-
-To collect findings from several test processes, set `SWIFT_MODEL_OWNERSHIP_LOG=<path>` instead: each finding is appended to that file as one tab-separated line.
-
-To try single ownership itself, anchor with the `.singleOwnership` option:
-
-```swift
-let app = AppModel().withAnchor(options: .singleOwnership)
-```
-
-Each model's owner is then the property that first holds it. A model stored in a second owning property, or a model from another anchored tree stored in this one, is reported as an issue naming the places: it fails a test, and shows as a runtime warning in an app, once per anchored tree. That second property keeps the same live model but only points at it, like `@ModelRef`: when the owner removes the model, it is removed. To move a model, add it to its new place and remove it from the old one, in either order, inside one `node.transaction`. Dependency models are never children of the models that read them: a default one sits at the root and takes the root's dependencies, wherever it is read first; one injected with `withDependencies` sits at the injecting model's parent, takes the dependencies of that parent and of the `withDependencies` layers up to and including its own, and lives as long as that model. One instance injected in several models in one change (one anchoring or one write) sits where they meet, takes the dependencies there, and lives while any of them is there (reading a dependency one of them overrides is reported, since it doesn't see that override); injecting an instance that is already live only refers to it, and so does a property that stores a dependency model. `SWIFT_MODEL_OWNERSHIP=single` turns the option on for every tree in the process, for example for a whole test run, and also logs the other findings above.
+Models used as dependencies follow their own rules: see [Models as dependencies](Dependencies.md#models-as-dependencies).
 
 ## SwiftUI Integration
 

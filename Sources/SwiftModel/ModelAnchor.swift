@@ -25,7 +25,7 @@ public extension Model {
     /// `withAnchor()` in the same scope reports an issue naming both models.
     ///
     /// - Parameters:
-    ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
+    ///   - options: Options for the anchored hierarchy.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
     func withAnchor(
         options: ModelOption = [],
@@ -85,7 +85,7 @@ public extension Model {
     ///     }
     ///
     /// - Parameters:
-    ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
+    ///   - options: Options for the anchored hierarchy.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
     func returningAnchor(options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
         _returningAnchor(function: "returningAnchor()", options: options, withDependencies: dependencies)

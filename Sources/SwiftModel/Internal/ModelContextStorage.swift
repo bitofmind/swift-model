@@ -383,67 +383,30 @@ extension AnyContext {
     ///
     /// The same walk as `reduceHierarchy(for: [.self, .ancestors])` with its observed
     /// parents (a removed context continues from the parent it was removed from), written
-    /// out because this is a hot read: one lock window per level instead of two, no
-    /// visited set unless a context has several parents (only then can a walk reach a
-    /// context twice), and no thrown error to stop at the first hit. Several parents are
-    /// walked depth first in order, as `reduceHierarchy` does.
+    /// out because this is a hot read: one lock window per level instead of two, and no
+    /// thrown error to stop at the first hit.
     func environmentValue<V>(for storage: ContextStorage<V>) -> V {
-        var visited: Set<ObjectIdentifier>?
-        return AnyContext.environmentValue(from: self, for: storage, visited: &visited) ?? storage.defaultValue
-    }
-
-    private enum EnvironmentStep<V> {
-        case found(V)
-        case parent(AnyContext)
-        case parents([AnyContext])
-        case root
-    }
-
-    private static func environmentValue<V>(from start: AnyContext, for storage: ContextStorage<V>, visited: inout Set<ObjectIdentifier>?) -> V? {
-        var context = start
+        var context: AnyContext = self
         while true {
-            if visited != nil, !visited!.insert(ObjectIdentifier(context)).inserted {
-                return nil
-            }
             // Register both dependencies before reading under the lock: the registrations
             // take the `TestAccess` lock, which must not be taken under the hierarchy lock
             // (see `reduce(for:…)`), and a read must be registered before it is made.
             context.willAccessParents()
             context.willAccessStorage(storage)
-            let step: EnvironmentStep<V> = context.lock {
+            let (value, next): (V?, AnyContext?) = context.lock {
                 // Unwrap the entry before casting: for an optional `V`, a missing entry
                 // (`nil`) would cast to `V` and read as found.
                 if let entry = context.contextStorage[storage.key], let value = entry.value as? V {
-                    return .found(value)
+                    return (.some(value), nil)
                 }
-                let parents = context.weakParents
-                if parents.isEmpty {
-                    if context.unprotectedIsDestructed, let last = context.lastParent?.parent {
-                        return .parent(last)
-                    }
-                    return .root
+                if context.weakParent == nil, context.unprotectedIsDestructed {
+                    return (nil, context.lastParent?.parent)
                 }
-                if parents.count == 1 {
-                    return parents[0].parent.map { .parent($0) } ?? .root
-                }
-                return .parents(parents.compactMap(\.parent))
+                return (nil, context.weakParent?.parent)
             }
-            switch step {
-            case let .found(value):
-                return value
-            case .root:
-                return nil
-            case let .parent(parent):
-                context = parent
-            case let .parents(parents):
-                if visited == nil { visited = [ObjectIdentifier(context)] }
-                for parent in parents {
-                    if let value = environmentValue(from: parent, for: storage, visited: &visited) {
-                        return value
-                    }
-                }
-                return nil
-            }
+            if case let .some(value) = value { return value }
+            guard let next else { return storage.defaultValue }
+            context = next
         }
     }
 

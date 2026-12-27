@@ -7,8 +7,8 @@ import Dependencies
 // the model's values would overflow the stack. Such a write is reported and changes nothing.
 @Suite(.modelTesting(exhaustivity: .off))
 struct CyclicStoreTests {
-    @Test(arguments: [ModelOption(), .singleOwnership]) func anAncestorStoredInItsDescendant(options: ModelOption) {
-        let root = CyNode(id: 0, next: CyNode(id: 1, next: CyNode(id: 2))).withAnchor(options: options)
+    @Test func anAncestorStoredInItsDescendant() {
+        let root = CyNode(id: 0, next: CyNode(id: 1, next: CyNode(id: 2))).withAnchor()
         let middle = root.next!
         let leaf = middle.next!
 
@@ -26,15 +26,15 @@ struct CyclicStoreTests {
         #expect(leaf.existential == nil && leaf.existentials.isEmpty)
 
         // Nothing is left behind, and the models still work.
-        #expect(root.context!.parents.isEmpty)
+        #expect(root.context!.parent == nil)
         leaf.items = [CyNode(id: 7)]
         #expect(leaf.items.map(\.id) == [7])
         root.next = nil
         #expect(root.node.isAlive && !leaf.node.isAlive)
     }
 
-    @Test(arguments: [ModelOption(), .singleOwnership]) func anAncestorStoredInASingleModelProperty(options: ModelOption) {
-        let root = CySingleRoot(child: CySingleHolder(target: CyNode(id: 1))).withAnchor(options: options)
+    @Test func anAncestorStoredInASingleModelProperty() {
+        let root = CySingleRoot(child: CySingleHolder(target: CyNode(id: 1))).withAnchor()
         let node = root.child.target
         node.next = CyNode(id: 2, single: CySingleHolder(target: CyNode(id: 3)))
         let holder = node.next!.single!
@@ -44,22 +44,22 @@ struct CyclicStoreTests {
     }
 
     /// Neither is an ancestor of the other, but the second store would close the loop.
-    @Test(arguments: [ModelOption(), .singleOwnership]) func twoModelsStoredInEachOther(options: ModelOption) {
-        let root = CyNode(id: 0, items: [CyNode(id: 1), CyNode(id: 2)]).withAnchor(options: options)
+    @Test func twoModelsStoredInEachOther() {
+        let root = CyNode(id: 0, items: [CyNode(id: 1), CyNode(id: 2)]).withAnchor()
         let (a, b) = (root.items[0], root.items[1])
-        withIssueReporters([]) { a.next = b }  // a second owner, with `.singleOwnership`
+        withIssueReporters([]) { a.next = b }  // reported: `a` only points at it
         #expect(refuses { b.next = a })
         #expect(b.next == nil)
         #expect(a.next?.id == 2)
     }
 
     /// The dependency model hangs below the root, which would be its own ancestor.
-    @Test(arguments: [ModelOption(), .singleOwnership]) func theRootStoredInADependencyItReads(options: ModelOption) {
-        let root = CyReader().withAnchor(options: options)
+    @Test func theRootStoredInADependencyItReads() {
+        let root = CyReader().withAnchor()
         let store = root.store
         #expect(refuses { store.reader = root })
         #expect(store.reader == nil)
-        #expect(root.context!.parents.isEmpty)
+        #expect(root.context!.parent == nil)
         #expect(root.node.isAlive)
     }
 

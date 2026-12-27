@@ -85,11 +85,11 @@ struct ModelContextTests {
     
     @Test func testAssigningAnchoredModel() {
         let root = RootModel().withAnchor()
-        root.optChild = root.child
+        withKnownIssue { root.optChild = root.child } matching: { "\($0)".contains("ChildModel is held by RootModel.child and RootModel.optChild") }
 
         root.optChild = ChildModel()
 
-        root.child = root.optChild!
+        withKnownIssue { root.child = root.optChild! } matching: { "\($0)".contains("ChildModel is held by RootModel.optChild and RootModel.child") }
     }
 
     @Test func testDetaching() {

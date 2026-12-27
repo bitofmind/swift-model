@@ -389,7 +389,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             .appending(path: path)
 
         // Lazily register an element-path maker for this collection property the first time it is
-        // visited. The maker is consulted by rootPathTree() only when rootPaths is queried
+        // visited. The maker is consulted by `rootPath` only when it is queried
         // (TestAccess / undo observation) — never in production. One closure per property.
         if context.collectionElementPathMakersStore?[collectionPath] == nil {
             context.lock {

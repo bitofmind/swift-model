@@ -77,7 +77,7 @@ destination they show as *disabled*, which is expected and not a failure.
 - **`Context`**: Internal reference type that backs each live model instance. Holds the lock, dependency overrides, child contexts, and task lifetime.
 - **`ModelAccess`**: Base class for all observation/access strategies (SwiftUI's `@Observable`, test access, etc.).
 - **`ModelTester`**: Test harness. Wraps a model with `TestAccess` and exhaustively tracks state changes, events, tasks, and probe calls. Created via `ModelTester(model, ...)` (requires `@testable import`) or anchored via `withAnchor()` inside `@Test(.modelTesting)` (public API).
-- **`ModelOption`**: `OptionSet` passed to `withAnchor(options:)`. Its only public member is `.singleOwnership`; the rest (`disableObservationRegistrar`, `disableMemoizeCoalescing`, …) are internal and used only in tests via `@testable import`.
+- **`ModelOption`**: `OptionSet` passed to `withAnchor(options:)`. It has no public members left but the deprecated `.singleOwnership`; the rest (`disableObservationRegistrar`, `disableMemoizeCoalescing`, …) are internal and used only in tests via `@testable import`.
 
 Tracked property reads are the hot path (~0.5–1 μs each, even in Release).
 Before changing accessors, `Context` read/write paths or observation

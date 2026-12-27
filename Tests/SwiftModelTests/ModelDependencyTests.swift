@@ -146,30 +146,23 @@ struct ModelDependencyTests {
                 $0.testResult = testResult
             }
 
+            // Injected in one change, both children hold the one instance.
             let sharedDep = Dependency(value: 8)
-            model.children.append(Child(id: 3).withDependencies {
-                $0[Dependency.self] = sharedDep
-            })
-
-            await expect(model.children[0].dependency.value == 8)
-
-            sharedDep.value -= 1
-
-            try await waitUntil(testResult.value.contains("(->7)"))
-
-            model.children.append(Child(id: 4).withDependencies {
-                $0[Dependency.self] = sharedDep
-            })
+            model.children = [3, 4].map { id in
+                Child(id: id).withDependencies {
+                    $0[Dependency.self] = sharedDep
+                }
+            }
 
             await expect {
-                model.children[0].dependency.value == 7
-                model.children[1].dependency.value == 7
+                model.children[0].dependency.value == 8
+                model.children[1].dependency.value == 8
             }
-            try await waitUntil(testResult.value.contains("(4:7)"))
+            try await waitUntil(testResult.value.contains("(3:8)") && testResult.value.contains("(4:8)"))
 
             sharedDep.value -= 2
             // Both children share `sharedDep` and observe its value, so the
-            // change delivers "(->5)" to EACH — reactively, while both are still
+            // change delivers "(->6)" to EACH — reactively, while both are still
             // alive. Wait for both deliveries here, before any teardown. The old
             // test waited for only one and let the second arrive entangled with
             // child teardown ("a deinit chain whose timing is at the mercy of
@@ -177,16 +170,16 @@ struct ModelDependencyTests {
             // testSharedDependency parallel flake. Asserting both observations up
             // front, while the children exist, makes the log deterministic.
             await expect {
-                model.children[0].dependency.value == 5
-                model.children[1].dependency.value == 5
+                model.children[0].dependency.value == 6
+                model.children[1].dependency.value == 6
             }
-            try await waitUntil(testResult.value.contains("(->5)(->5)"))
+            try await waitUntil(testResult.value.contains("(->6)(->6)"))
 
             model.children.remove(at: 0)
 
             await expect {
                 model.children.count == 1
-                model.children[0].dependency.value == 5
+                model.children[0].dependency.value == 6
             }
 
             model.children.removeAll()
@@ -197,12 +190,12 @@ struct ModelDependencyTests {
             }
             // "d" is the dependency's onCancel teardown log; by the time
             // lifetime == .destructed it is imminent. (No large timeout needed —
-            // the load-sensitive "(->5)(->5)" wait moved up, above.)
-            try await waitUntil(testResult.value.contains("(->5)(->5)d"))
+            // the load-sensitive "(->6)(->6)" wait moved up, above.)
+            try await waitUntil(testResult.value.contains("(->6)(->6)d"))
 
-            #expect(testResult.value == "D(1:4711)D(3:8)(->7)(4:7)(->5)(->5)d")
+            #expect(testResult.value == "D(1:4711)D(3:8)(4:8)(->6)(->6)d")
         }
-        #expect(testResult.value == "D(1:4711)D(3:8)(->7)(4:7)(->5)(->5)dd")
+        #expect(testResult.value == "D(1:4711)D(3:8)(4:8)(->6)(->6)dd")
     }
 
     @Test func testDefaultDependency() async throws {

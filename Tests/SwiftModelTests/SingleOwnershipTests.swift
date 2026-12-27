@@ -2,12 +2,11 @@ import Testing
 @testable import SwiftModel
 import Dependencies
 
-// `ModelOption.singleOwnership`, through the public `withAnchor(options:)`: what single
-// ownership does not allow is reported, and a second owning place only points at the model.
+// Every model has a single owner: a second owning place is reported and only points at it.
 // Each test uses its own model types, so the messages it matches are its own.
 
 private func singleOwner<M: Model>(_ model: M) -> M {
-    model.withAnchor(options: .singleOwnership)
+    model.withAnchor()
 }
 
 private func issueText(_ issue: Issue) -> String {
@@ -15,6 +14,7 @@ private func issueText(_ issue: Issue) -> String {
 }
 
 @Model private struct SOItem { let id: Int }
+
 @Model private struct SOLists {
     var left: [SOItem] = []
     var right: [SOItem] = []
@@ -81,12 +81,6 @@ private func issueText(_ issue: Issue) -> String {
 
 @Model private struct SOCrossItem { let id: Int }
 @Model private struct SOCrossList { var items: [SOCrossItem] = [] }
-
-@Model private struct SOPlainItem { let id: Int }
-@Model private struct SOPlainLists {
-    var left: [SOPlainItem] = []
-    var right: [SOPlainItem] = []
-}
 
 @Model private struct SOService { var count = 0 }
 extension SOService: DependencyKey {
@@ -188,13 +182,13 @@ struct SingleOwnershipTests {
         let item = lists.left[0]
         lists.node.transaction {
             lists.right.append(item)
-            #expect(item.context?.parents.count == 1)
+            #expect(item.context?.parent != nil)
             lists.left.removeAll()
             #expect(item.node.isAlive)
-            #expect(item.context?.parents.count == 1)
+            #expect(item.context?.parent != nil)
             #expect(item.node.mapHierarchy(for: .parent) { $0 is SOStepLists ? "lists" : nil } == ["lists"])
         }
-        #expect(item.context?.parents.count == 1)
+        #expect(item.context?.parent != nil)
         // The new place owns it now: removing it there removes it.
         lists.right.removeAll()
         #expect(!item.node.isAlive)
@@ -228,7 +222,7 @@ struct SingleOwnershipTests {
         }
         #expect(item.node.isAlive)
         #expect(lists.right.map(\.id) == [1])
-        #expect(item.context?.parents.count == 1)
+        #expect(item.context?.parent != nil)
         lists.right.removeAll()
         #expect(!item.node.isAlive)
     }
@@ -281,12 +275,6 @@ struct SingleOwnershipTests {
         }
     }
 
-    @Test func withoutTheOptionNothingIsReported() {
-        let lists = SOPlainLists(left: [SOPlainItem(id: 1)]).withAnchor()
-        lists.right.append(lists.left[0])
-        #expect(lists.right.map(\.id) == [1])
-    }
-
     @Test func sharedDependencyModelsAreNotReported() {
         // Injecting one instance at several places, or injecting a child the tree already
         // owns, are allowed under single ownership.
@@ -299,8 +287,8 @@ struct SingleOwnershipTests {
         #expect(root.users[1].service.count == 1)
     }
 
-    @Test func returningAnchorTakesOptions() {
-        let (lists, anchor) = SOLists(left: [SOItem(id: 2)]).returningAnchor(options: .singleOwnership)
+    @Test func aSecondOwnerIsReportedWithAnExplicitAnchor() {
+        let (lists, anchor) = SOLists(left: [SOItem(id: 2)]).returningAnchor()
         withKnownIssue {
             lists.right.append(lists.left[0])
         } matching: { issue in
@@ -318,8 +306,8 @@ struct SingleOwnershipTests {
 
 @Suite(.modelTesting(exhaustivity: .off))
 struct SingleOwnershipModelTestingTests {
-    @Test func optionsReachTheTestScope() {
-        let lists = SOTraitLists(left: [SOTraitItem(id: 1)]).withAnchor(options: .singleOwnership)
+    @Test func aSecondOwnerIsReportedInATestScope() {
+        let lists = SOTraitLists(left: [SOTraitItem(id: 1)]).withAnchor()
         withKnownIssue {
             lists.right.append(lists.left[0])
         } matching: { issue in

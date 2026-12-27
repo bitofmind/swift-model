@@ -20,7 +20,7 @@ A model goes through three states: **initial**, **anchored** and **removed**. Wh
 | `node.environment`, `node.preference`, `node.local` | defaults | from its tree | from the parents it was removed from |
 | `node.memoize` | computed on every read | cached | computed on every read |
 | `node.isAlive` | `false` | `true` | `false` |
-| Store it in another model | anchors it there | shares it (see [Shared models](Models.md#shared-models)); with `.singleOwnership`, reported, and the second property only points at it | reported: use `@ModelRef` |
+| Store it in another model | anchors it there | reported: it keeps its owner, and the second property only points at it (see [One owner](Models.md#one-owner)) | reported: use `@ModelRef` |
 
 "Reported" means SwiftModel reports an issue that names the model and the property or call. In a test it is a failure; in an app it is a runtime warning. A reported write or effect has no effect.
 
