@@ -11,8 +11,8 @@ import Dependencies
 /// Reproduction for the AB-BA deadlock between two contexts' hierarchy locks.
 ///
 /// `AnyContext.dependency(for:)` holds ITS OWN hierarchy lock while resolving a model
-/// dependency, and that resolution copies the dependency model — `initialDependencyCopy`
-/// → `shallowCopy` → `Reference.lifetime` / `makeFrozen` → **another context's** hierarchy
+/// dependency, and that resolution copies the dependency model — then through
+/// `shallowCopy` → `Reference.lifetime` / `makeFrozen` → **another context's** hierarchy
 /// lock. Two threads resolving dependencies that reach into each other's trees acquire the
 /// two locks in opposite order and deadlock; a live `sample` of a wedged CI run on
 /// 2026-09-07 showed exactly that, with the drive executor queued behind one of them, which
@@ -64,7 +64,7 @@ private final class Counter: @unchecked Sendable {
 
 struct DependencyLockInversionTests {
     /// Regression test for the AB-BA fixed by giving `modeLifeTime` its own leaf lock and
-    /// by resolving genesis state before `shallowCopy` in `MakeInitialDependencyCopyTransformer`
+    /// by copying the initial state rather than the live one (`unclaimedCopy`)
     /// — the two places where `dependency(for:)` reached a *foreign* hierarchy lock while
     /// holding its own. Deadlocked on the very first iteration before the fix (zero
     /// iterations completed); completes 200 iterations in ~0.2 s after it.

@@ -274,13 +274,10 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
         let isSelf = path == \Value.self && containerPath == \M.self && elementPath == \Container.self
 
         // For child models, one combined check (`childFastPathLocked`):
-        //  • destructed/frozen: bail — they were removed, don't re-anchor them. (For the
-        //    top-level model being anchored, `isSelf`, this is allowed even if destructed —
-        //    the re-anchoring case, e.g. undo restoring a deleted item or a static testValue
-        //    across tests — so `isSelf` skips the whole check.)
-        //  • lazily pending (a creator but no context yet): skip. This prevents the second
-        //    withContextAdded traversal in returningAnchor (and updateContext re-traversals)
-        //    from prematurely triggering childContext() → materializeLazyContext(), which
+        //  • destructed/frozen: bail — a removed model stays removed. (The model being
+        //    anchored, `isSelf`, has its context already, so it skips the whole check.)
+        //  • lazily pending (a creator but no context yet): skip. This prevents updateContext
+        //    re-traversals from prematurely triggering childContext() → materializeLazyContext(), which
         //    would fire onActivate() before the parent's onActivate() runs.
         //  • registered here with a current context: done — no key-path construction. The
         //    common case for existing elements during `append`/`remove` on large arrays. A
@@ -313,7 +310,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
         //
         // Direct single-model children (e.g. `var child: Child`) are always eager regardless —
         // the MutableCollection check excludes them.
-        // Construct the full element key path. Only reached for new or re-anchoring elements,
+        // Construct the full element key path. Only reached for new elements,
         // so the O(path-composition) cost is paid at most once per added/changed item.
         let modelElementPath = elementPath.appending(path: path)
 
@@ -324,15 +321,17 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
 
         let childContext = isSelf ? (context as! Context<T>) : context.childContext(containerPath: containerPath, elementPath: modelElementPath, childModel: childModel)
 
-        // Also trigger re-anchoring when a non-self child is in .live mode (internal direct-access):
+        // Also register again when a non-self child is in .live mode (internal direct-access):
         // MakeInitialTransformer can leave children live even after Context.init sets the context,
         // causing subsequent user writes to bypass context routing (no lock, no observation, no undo).
         if childContext !== childModel.context || (!isSelf && childModel.modelContext._source._isLive) {
-            value[keyPath: path].withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
             // For non-self children: set .reference source so they can redirect through context.
             // For self (readModel in Context.init): leave .live source intact so key path access
-            // reads directly from Reference._state without going through the context subscript.
-            if !isSelf {
+            // reads directly from Reference._state without going through the context subscript,
+            // and register the model's own children. A child's are registered by its own context.
+            if isSelf {
+                value[keyPath: path].withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
+            } else {
                 value[keyPath: path].modelContext = _ModelContext(context: childContext)
             }
         }
@@ -364,7 +363,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
     /// `visit<T: Model>(path:)` records the diagnostic for the former and the latter must go
     /// through `childContext` so that onActivate() fires and they participate in the hierarchy.
     /// A .live (internal direct-access) element is not skipped either: it bypasses context
-    /// routing even when its context reference is correct and needs to be re-anchored so that
+    /// routing even when its context reference is correct and needs to be registered again so that
     /// user writes route through the context (observation, locking, undo).
     mutating func shouldSkipElement<T: Model>(element: T, id: AnyHashable) -> Bool {
         if case .upToDate = context.childFastPath(element, at: containerPath, hierarchyLockHeld: hierarchyLockHeld, liveIsStale: true) {
@@ -471,7 +470,6 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                     let childContext = context.childContextForCollection(containerPath: collectionPath, childModel: element)
                     if childContext !== element.modelContext.context || element.modelContext._source._isLive {
                         var registered = element
-                        registered.withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
                         registered.modelContext = _ModelContext(context: childContext)
                         collection[index] = registered
                         didChange = true
@@ -597,9 +595,6 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
             childModel: childModel
         )
         if childCtx !== childModel.modelContext.context {
-            value[keyPath: path].withContextAdded(
-                context: childCtx, containerPath: \.self, elementPath: \.self,
-                includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
             value[keyPath: path].modelContext = _ModelContext(context: childCtx)
             didChange = true
         }

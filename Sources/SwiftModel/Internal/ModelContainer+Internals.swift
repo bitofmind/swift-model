@@ -38,19 +38,12 @@ extension ModelContainer {
         transformModel(with: MakeInitialTransformer())
     }
 
-    /// A model of its own, with the initial state of this one. Never the same identity: one tree
-    /// can hold several copies of a default, each with its own overrides.
-    var initialDependencyCopy: Self {
-        transformModel(with: RenewTransformer(keepsRemovedIdentity: false))
-    }
-
-    /// Gives the models this one holds, at every level, their initial state and a Reference of
-    /// their own. The initial state of a model that was anchored before holds the children of
-    /// that time, which are removed, or in another tree when it is in use there too.
-    mutating func renewChildren() {
-        var visitor = ModelTransformerVisitor(root: self, path: \.self, transformer: RenewTransformer(keepsRemovedIdentity: true))
-        visit(with: &visitor, includeSelf: false)
-        self = visitor.root
+    /// A copy whose models, at every level, have their initial state and a Reference that no
+    /// context has taken. A removed model anchored again keeps its identity. A copy of a
+    /// dependency model must not: one tree can hold several copies of a default, each with its
+    /// own overrides.
+    func unclaimedCopy(keepsRemovedIdentity: Bool) -> Self {
+        transformModel(with: UnclaimedCopyTransformer(keepsRemovedIdentity: keepsRemovedIdentity))
     }
 
     func reduceValue<Reducer: ValueReducer>(with reducer: Reducer.Type, initialValue: Reducer.Value) -> Reducer.Value {
@@ -104,18 +97,18 @@ private struct MakeInitialTransformer: ModelTransformer {
     }
 }
 
-private struct RenewTransformer: ModelTransformer {
+private struct UnclaimedCopyTransformer: ModelTransformer {
     let keepsRemovedIdentity: Bool
 
     func transform<M: Model>(_ model: inout M) -> Void {
         // Takes no tree's lock: this runs while a dependency is resolved, with this tree's lock
-        // held, and the model can be live in another tree doing the same with ours (a deadlock
-        // seen on CI, 2026-09-07). The initial state is guarded by the Reference's own lock.
+        // held, and the model can be live in another tree doing the same with ours. The initial
+        // state is guarded by the Reference's own lock.
         let reference = model.modelContext._source.reference
         if reference.context != nil, model.modelSetup == nil {
             model.modelContext.access = nil
         }
-        model.modelContext.setReference(reference.renewed(keepsRemovedIdentity: keepsRemovedIdentity))
+        model.modelContext.setReference(reference.unclaimedCopy(keepsRemovedIdentity: keepsRemovedIdentity))
     }
 }
 

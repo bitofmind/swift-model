@@ -225,11 +225,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     }
 
     @usableFromInline let reference: Reference
-    /// The generation of `reference` at the time this context called `setContext`.
-    /// Used by `deinit` to avoid niling `_stateHolder` when a newer context has
-    /// re-anchored the same Reference (e.g. a `static let testValue` model reused
-    /// across tests).
-    private var referenceGeneration: Int = 0
 
     // Seed model with correct `let` property values (e.g. LockedValue counters).
     // Set to localModel after withContextAdded so that var properties are backed by
@@ -242,33 +237,27 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///   injected dependency model starts from: its host's plus the `withDependencies` layers
     ///   of its injector up to and including the one that injected it. Nil: the parent's.
     init(model: M, lock: NSRecursiveLock, dependencies: ((inout ModelDependencies) -> Void)?, parent: AnyContext?, isDepContext: Bool = false, baseDependencies: DependencyValues? = nil) {
-        // Allow `.initial` (normal first-time anchoring) and `.destructed` (re-anchoring a static
-        // dependency model across test runs, or re-anchoring via undo). Block `.active` (already has
-        // a live context) and `.frozenCopy` snapshots which must not be anchored.
-        if model.context != nil || model.lifetime == .frozenCopy {
+        // A removed model (`.destructed`) can be anchored again: a root, a static dependency
+        // default, a model an undo restores. It gets a new Reference (`claim()` below).
+        // So does a dependency model in use in another tree: read nothing here that takes that
+        // tree's lock (`lifetime` does), since this one's is held.
+        if (model.context != nil && !isDepContext) || model.modelContext._source.reference.isSnapshot {
             reportModelUseIssue("It is not allowed to add an already anchored or frozen \(modelTypeName(M.self)) model, instead create a new instance.", .write)
         }
-        // A model anchored before (a `static let testValue` in a later test), or in use in
-        // another tree, starts from its initial state, and so do the models it holds. Those are
-        // renewed first: `initialCopy` takes the current state of one that is live elsewhere.
+        // The first context of a Reference takes it, and every copy of the model made before
+        // now routes to this context through it. Any later one starts from a deep copy of the
+        // initial state: a Reference belongs to one context, and once removed stays removed.
         var localModel = model
-        if model.modelContext._source.reference.prepareForAnchoring() {
-            localModel.modelContext._source._transitionToLive()
-            localModel.renewChildren()
+        while !localModel.modelContext._source.reference.claim() {
+            localModel = localModel.unclaimedCopy(keepsRemovedIdentity: !isDepContext)
         }
-        // initialCopy transitions the source to .live without creating a new Reference.
-        // All pre-anchor copies of this model share the same Reference (class). After
-        // setContext is called below, those copies automatically route to this context
-        // via ref._context — no _linkedReference forwarding needed.
+        // Transitions the source to .live; the Reference stays the one just claimed.
         localModel = localModel.initialCopy
+        reference = localModel.modelContext._source.reference
 
         let modelSetup = model.modelSetup
         let setupClosures = modelSetup?.setupClosures ?? []
         self.activations = modelSetup?.activations ?? []
-        // The Reference is the one already in the model (shared by all pre-anchor copies).
-        // `initialCopy` may transform `.reference` → `.pending` (for undo restore captures), so
-        // use `_anyReference` to cover all source kinds rather than `_liveReference` alone.
-        reference = localModel.modelContext._source._anyReference
         _modelSeed = localModel  // Phase-1 placeholder; updated in phase 2 after withContextAdded.
         super.init(lock: lock, parent: parent, isDepContext: isDepContext)
         referenceIdentity = ObjectIdentifier(reference)
@@ -345,7 +334,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         _modelSeed = localModel
         assert(reference.hasState || M._ModelState.self == _EmptyModelState.self,
                "Context<\(M.self)>.init: Reference has no state after withContextAdded")
-        referenceGeneration = reference.setContext(self)
+        reference.setContext(self)
         // Before activation, so a child's first read of a computed environment key (in its
         // own onActivate at the earliest) already finds this model's providers.
         installProviders()
@@ -399,11 +388,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     }
 
     deinit {
-        // Nil _stateHolder to break potential retain cycles: closures in _State
-        // can capture .reference models that hold this Reference, which holds
-        // _stateHolder strongly. The generation guard prevents niling state that
-        // a newer Context already claimed (re-anchored static dependency models).
-        reference.clearStateForGeneration(referenceGeneration)
+        reference.clearContext()
     }
 
     override func setRegisteredPosition(_ position: Int) {
@@ -477,11 +462,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
     override func onRemoval(callbacks: inout [() -> Void]) {
         super.onRemoval(callbacks: &callbacks)
-        // Must acquire own lock explicitly. When a separately-anchored model is added as a
-        // child of another hierarchy, teardown runs under the PARENT's lock, which differs
-        // from self.lock. The memoize GCD callback acquires self.lock and reads modifyCallbacks
-        // concurrently — without this, the two threads race on modifyCallbacksStore.
-        // NSRecursiveLock makes this safe for the same-hierarchy case (re-entrant).
+        // The memoize GCD callback reads modifyCallbacks under the lock concurrently.
         let modifies = lock {
             let m = modifyCallbacks.values.flatMap({ $0.values }) + propertyModifyCallbacks.values.flatMap({ $0.values })
             modifyCallbacks.removeAll()
@@ -495,23 +476,21 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             }
         }
 
-        reference.destruct(lastParent: lastParent, lastDependencies: capturedDependencies, isDependency: isDepContext)
+        reference.destruct(lastParent: lastParent, lastDependencies: capturedDependencies)
 
         // The removed model reads its last state until this release resets it to the
         // initial one, which breaks retain cycles through closures it stored. The release
         // swaps the state holding this tree's lock (lock order: hierarchy lock → Reference
         // lock, as in `destruct()` above, so a concurrent `Context.subscript._read` can't
         // race on `reference.state`), and lets go of the old state after both locks drop,
-        // so deinits it triggers can re-enter them. Generation-guarded: a re-anchor before
-        // the release must not have its live state wiped (see `clear(ifGeneration:)`).
+        // so deinits it triggers can re-enter them.
         // It holds the Reference weakly (a removed model nothing holds has no cycle to
         // break) and never this context.
         let contextLock = self.lock
-        let generation = referenceGeneration
         let release: @Sendable (_ removedAt: UInt64?) -> Void = { [weak reference] removedAt in
             guard let reference else { return }
             contextLock.lock()
-            let stateToRelease = reference.clear(ifGeneration: generation, removedAt: removedAt)
+            let stateToRelease = reference.clear(removedAt: removedAt)
             contextLock.unlock()
             _fixLifetime(stateToRelease)
         }
@@ -2225,13 +2204,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 }
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
-                // Only update myModelRef for same-hierarchy children (child.lock === self.lock).
-                // Cross-hierarchy children (e.g. re-anchoring into a different test's hierarchy)
-                // must not have their myModelRef overwritten under a foreign lock, as that would
-                // race with childFastPathLocked reading myModelRef under the child's own lock.
-                if child.lock === self.lock {
-                    child.myModelRef = modelRef
-                }
+                child.myModelRef = modelRef
                 didRegisterLocked(child, at: containerPath)
                 return child
             } else {
@@ -2298,9 +2271,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 }
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[containerPath, default: [:]][modelRef] = child
-                if child.lock === self.lock {
-                    child.myModelRef = modelRef
-                }
+                child.myModelRef = modelRef
                 didRegisterLocked(child, at: containerPath)
                 return child
             } else {
@@ -2405,7 +2376,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                     let childContext = childContextForCollection(containerPath: path, childModel: element)
                     if childContext !== element.modelContext.context {
                         var registered = element
-                        registered.withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: true)
                         registered.modelContext = _ModelContext(context: childContext)
                         collection[index] = registered
                         changed.append(registered)
@@ -2458,9 +2428,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
                 }
                 child.addParent(self, callbacks: &postLockCallbacks)
                 children[collectionPath, default: [:]][modelRef] = child
-                if child.lock === self.lock {
-                    child.myModelRef = modelRef
-                }
+                child.myModelRef = modelRef
                 didRegisterLocked(child, at: collectionPath)
                 return child
             } else {
@@ -2564,8 +2532,7 @@ extension Context {
     ///    under the context lock.
     /// 3. **Destructed**: `destruct()` sets `_isDestructed = true`. `state` is NOT cleared —
     ///    it retains the last-seen values so SwiftUI can still read them during the TTL window.
-    ///    `clearStateForGeneration` (from Context.deinit) nils `_context` once the last context
-    ///    deinits, but does NOT clear `state`.
+    ///    `clearContext` (from Context.deinit) nils `_context`, but does NOT clear `state`.
     /// 4. **Cleared**: `clear()` zeroes `state` after the last-seen TTL expires to break any
     ///    retain cycles (closures in `_State` may capture models holding this Reference).
     ///    Sets `_stateCleared = true`.
@@ -2573,6 +2540,12 @@ extension Context {
     /// ## Snapshot reference (`_snapshotLifetime != nil`)
     /// Created independently via `init(modelID:state:lifetime:)`. `_context` is always nil;
     /// `state` is immutable (writes are guarded at the source level); `_isDestructed` is false.
+    ///
+    /// ## One context per Reference
+    /// The first context to `claim()` a Reference takes it for good. A model anchored again (a
+    /// `static let` dependency default in the next test, a root whose tree is gone) starts from
+    /// an `unclaimedCopy` with the initial state, and what points at the removed one stays
+    /// removed.
     ///
     /// ## Single Reference per model lifetime
     /// All copies of a model (pending and live) share the same Reference from creation.
@@ -2597,7 +2570,7 @@ extension Context {
         @exclusivity(unchecked) private weak var _context: Context<M>?
         /// Strong reference to the live context's hierarchy lock, maintained in exact
         /// lockstep with `_context` (set in `setContext`, cleared in
-        /// `clearStateForGeneration` — the only two sites that touch `_context`).
+        /// `clearContext` — the only two sites that touch `_context`).
         ///
         /// `_context` has to stay `weak`: the Context holds this Reference strongly, so a
         /// strong back-reference would be a retain cycle and no Context would ever deinit.
@@ -2617,33 +2590,15 @@ extension Context {
         /// that still holds it, a SwiftUI body, teardown work) finds the real ancestors
         /// rather than none. Lives here rather than on the Context because the Context
         /// deinits shortly after removal while the model value can outlive it. Weak, so
-        /// it never extends a parent's lifetime. Reset when the model is anchored again.
+        /// it never extends a parent's lifetime.
         private var _lastParent: AnyContext.WeakParent?
         /// The dependencies this model resolved against when it was removed, so a removed
         /// model reads the values its tree used (test overrides included) instead of the
-        /// default ones. Released together with the last-seen state in `clear(ifGeneration:)`:
+        /// default ones. Released together with the last-seen state in `clear(removedAt:)`:
         /// a dependency value could capture the model and keep it alive.
         private var _lastDependencies: DependencyValues?
-        /// Whether the context removed last was a dependency context (see `isRemoved`).
-        @exclusivity(unchecked) private var _wasDependency = false
-        /// Monotonically-increasing generation counter. Incremented each time `setContext` runs
-        /// (including re-anchoring). `Context` stores its own generation so `deinit` can call
-        /// `clearStateForGeneration` without affecting state claimed by a newer Context.
-        private var _generation: Int = 0
-        /// The current anchoring generation (see `clear(ifGeneration:)`).
-        var generation: Int { lock { _generation } }
-        /// Number of live Context instances that have claimed this Reference (called `setContext`
-        /// but not yet called `clearStateForGeneration`). `_context` is only nilled when this
-        /// count drops to zero — prevents concurrent tests sharing a static `let testValue`
-        /// Reference from clearing each other's live state.
-        private var _liveContextCount: Int = 0
-        /// Set by `reserveOrFork()` before Context.init to pre-increment `_liveContextCount`.
-        /// Consumed (cleared) by the next `setContext(_:)` call.
-        private var _isReserved: Bool = false
-        /// `prepareForAnchoring()` restored the initial state for the coming `setContext(_:)`.
-        private var _isRestored: Bool = false
-        /// Made by `reserveOrFork()`: `state` holds the children of the Reference it is from.
-        private var _isFork: Bool = false
+        /// Whether a context has taken this Reference (see `claim()`). Never reset.
+        private var _isClaimed = false
         /// Lazy context factory, set by `registerLazyChild` for collection elements.
         /// Cleared (set to nil) after first use in `materializeLazyContext()`.
         /// Returns nil if the parent context was deallocated before the child was materialized.
@@ -2706,16 +2661,15 @@ extension Context {
         /// A read after that reset gets the initial state, not the last one, and is reported
         /// (`reportReadAfterReset`). Guarded by `lock`, like `_stateCleared`.
         @exclusivity(unchecked) var _resetAfterTimeToLive: UInt64?
-        /// Genesis state, captured when the first context starts to take the model.
-        /// Used to restore `state` when re-anchoring a static dependency model, and as a
-        /// safe fallback for reads on a cleared reference. Falls back to `state` until
-        /// captured (never read before `_hasGenesis = true` in practice).
+        /// The initial state, captured by `claim()` before the context changes anything.
+        /// What an `unclaimedCopy` starts from, and a safe fallback for reads on a cleared
+        /// reference. Falls back to `state` until captured.
         private var _genesisStorage: M._ModelState?
         @usableFromInline var _genesisState: M._ModelState {
             get { _genesisStorage ?? state }
             set { _genesisStorage = newValue }
         }
-        /// True once genesis has been captured.
+        /// True once genesis has been captured (set in `claim()`).
         @exclusivity(unchecked) @usableFromInline var _hasGenesis: Bool = false
         /// Changes with each write to a tracked property of a pre-anchor Reference. Tells
         /// whether a `withDependencies` closure changed a dependency model it read (see
@@ -2968,16 +2922,14 @@ extension Context {
         var writeTarget: (context: Context<M>?, isRemoved: Bool) {
             lock.lock()
             defer { lock.unlock() }
-            return (_context, _isDestructed && !_wasDependency)
+            return (_context, _isDestructed)
         }
 
-        /// True for a model removed from its tree: writes to it have no effect. Not for a
-        /// dependency model, which a later test re-anchors (`static let testValue`) and
-        /// whose dependency setup writes to it before that. A model that was never
-        /// anchored skips the lock (`_hasGenesis` is set once, at first anchoring).
+        /// True for a model removed from its tree: writes to it have no effect. A model that
+        /// was never anchored skips the lock (`_hasGenesis` is set once, at first anchoring).
         var isRemoved: Bool {
             guard _hasGenesis else { return false }
-            return lock { _isDestructed && !_wasDependency }
+            return lock { _isDestructed }
         }
 
         /// The live context together with its registrar identity token for the tracked
@@ -3026,7 +2978,7 @@ extension Context {
         /// strong retain/release it hands back — ~15% of an untracked read in the
         /// 8-thread contention profile — while the locking discipline is unchanged:
         /// Reference lock to resolve `_hierarchyLock` / `_isDestructed` (both written
-        /// under it — `setContext`, `clearStateForGeneration`, `destruct`), released
+        /// under it — `setContext`, `clearContext`, `destruct`), released
         /// before the hierarchy lock is taken (AnyContext.lock → Reference.lock order is
         /// never held across), then the projection under the hierarchy lock, like every
         /// other `state` read.
@@ -3076,52 +3028,17 @@ extension Context {
             lock { !_stateCleared || _hasGenesis }
         }
 
-        /// Records the initial state, or restores it if the Reference was previously destroyed.
-        /// Returns whether `state` is now the initial state of an earlier anchoring, whose
-        /// children have to be renewed. Must be called before `withContextAdded`, which
-        /// registers the children in `state`.
-        ///
-        /// Always restores genesis (not just when `_stateCleared`) so that re-anchored
-        /// `static let testValue` models start from a clean initial state even while the
-        /// TTL window is open from a prior test run. Without this, a test that mutated the
-        /// model's state would leave those mutations visible to the next test.
-        func prepareForAnchoring() -> Bool {
-            lock {
-                guard _isDestructed, _hasGenesis else {
-                    if _context == nil, !isSnapshot { captureInitialState() }
-                    return _isFork
-                }
-                state = _genesisState
-                _stateCleared = false
-                _resetAfterTimeToLive = nil
-                _isRestored = true
-                // The earlier context's deferred `clear` must not reach the restored state.
-                _generation += 1
-                return true
-            }
-        }
-
-        /// A new Reference with this one's initial state. With `keepsRemovedIdentity`, for a child
-        /// of a model that is anchored again, it takes over the identity of a removed model; one
-        /// still in use in another tree keeps its own.
-        func renewed(keepsRemovedIdentity: Bool) -> Context<M>.Reference {
-            lock {
-                Context<M>.Reference(modelID: keepsRemovedIdentity && _isDestructed ? modelID : .generate(), state: _genesisState)
-            }
-        }
-
-        /// True once any `Context` has claimed this Reference (`setContext` bumps
-        /// `_generation`). With no context now, the model was removed or is being torn
-        /// down, rather than never anchored. Only read when reporting an issue.
+        /// Whether a context has taken this Reference. With no context now, the model was
+        /// removed or is being torn down, rather than never anchored. Only read when
+        /// reporting an issue.
         var wasEverAnchored: Bool {
-            lock { _generation > 0 }
+            lock { _isClaimed }
         }
 
         /// Marks the model as destructed. `state` retains its last-seen values for the TTL window.
-        func destruct(lastParent: AnyContext.WeakParent?, lastDependencies: DependencyValues, isDependency: Bool) {
+        func destruct(lastParent: AnyContext.WeakParent?, lastDependencies: DependencyValues) {
             lock {
                 _isDestructed = true
-                _wasDependency = isDependency
                 _lastParent = lastParent
                 _lastDependencies = lastDependencies
             }
@@ -3144,7 +3061,7 @@ extension Context {
         /// any type carrying a class reference (e.g. SwiftUI.ScrollPosition) or an existential.
         /// If no genesis was captured the model was never anchored, so there are no retain
         /// cycles to break.
-        /// `_context` is intentionally NOT cleared here — that happens in `clearStateForGeneration`
+        /// `_context` is intentionally NOT cleared here — that happens in `clearContext`
         /// (called from Context.deinit). Clearing `_context` here would make `ModelNode.isDestructed`
         /// return `true` before `onCancel` callbacks fire, causing dependency lookups to fall
         /// through to the live default instead of the test override.
@@ -3156,17 +3073,8 @@ extension Context {
         /// triggered by the release may re-enter AnyContext.lock, so they must not run while
         /// either lock is held.
         ///
-        /// Generation-guarded: `clear` fires long after removal (the last-seen TTL task
-        /// sleeps ~2 s; the non-TTL path runs from the deferred teardown-callbacks array).
-        /// If this Reference has been re-anchored in the meantime (`setContext` bumped
-        /// `_generation` — an undo-driven re-anchor, or a static `testValue` dependency
-        /// claimed by the next test), clearing now would wipe the NEW hierarchy's live
-        /// state — and race its writers, which operate under a *different* hierarchy lock
-        /// than the stale caller holds. Returns nil (no-op) when outdated; `Context.deinit`'s
-        /// `clearStateForGeneration` applies the same discipline.
-        func clear(ifGeneration generation: Int, removedAt: UInt64? = nil) -> M._ModelState? {
+        func clear(removedAt: UInt64? = nil) -> M._ModelState {
             lock {
-                guard generation == _generation else { return nil }
                 _stateCleared = true
                 _resetAfterTimeToLive = removedAt
                 _lastDependencies = nil
@@ -3189,7 +3097,7 @@ extension Context {
         ///
         /// With no live context, `body` runs under this Reference's own lock instead.
         /// "No context" does NOT mean "no concurrent writer": a removed model's deferred
-        /// last-seen release (`clear(ifGeneration:)`) can run after its Context has
+        /// last-seen release (`clear(removedAt:)`) can run after its Context has
         /// deinitialised — under a test scope it waits for the scope's end, and measured
         /// that way about half of all releases find `_context` already nil. The release
         /// swaps `state` under the old hierarchy lock plus this Reference's lock, so
@@ -3218,7 +3126,7 @@ extension Context {
             lock.lock()
             guard let hierarchyLock = _hierarchyLock else {
                 // No live context: run under this Reference's own lock, which every
-                // whole-state swap (`clear`, `setContext`, `prepareForAnchoring`) holds.
+                // whole-state swap (`clear`) holds.
                 // A removed model's deferred last-seen release can run AFTER its Context
                 // deinitialised (under a test scope it waits for the scope's end), so
                 // "no context" does not mean "no concurrent writer".
@@ -3232,88 +3140,40 @@ extension Context {
             return body()
         }
 
-        /// Records the initial state, before a first context changes anything: the children in
-        /// it still have the setup (`withDependencies`) they were made with, and a copy made
-        /// for another tree meanwhile reads a state nobody writes to. Lock held.
-        private func captureInitialState() {
-            guard !_hasGenesis else { return }
-            _genesisState = state
-            _hasGenesis = true
-        }
-
-        /// Atomically claims this Reference for a new Context, or creates a fresh
-        /// independent Reference from genesis state if this Reference is already in use
-        /// by another Context (e.g. a concurrent test sharing a static `let testValue`).
-        ///
-        /// Returns `self` if unclaimed (`_liveContextCount == 0`), or a new forked Reference
-        /// if already claimed. Either way, the returned Reference has `_liveContextCount`
-        /// pre-incremented and `_isReserved` set, so the subsequent `setContext(_:)` call
-        /// skips its own increment to avoid double-counting.
-        func reserveOrFork() -> Context<M>.Reference {
+        /// Takes this Reference for a new context and records its initial state, which is
+        /// what `state` holds until then. Only the first caller gets it; the others have to
+        /// start from an `unclaimedCopy`.
+        func claim() -> Bool {
             lock {
-                if _liveContextCount == 0 {
-                    _liveContextCount = 1
-                    _isReserved = true
-                    captureInitialState()
-                    return self
-                }
-                let initialState = _hasGenesis ? _genesisState : state
-                let newRef = Context<M>.Reference(modelID: .generate(), state: initialState)
-                if _hasGenesis {
-                    newRef._genesisState = _genesisState
-                    newRef._hasGenesis = true
-                }
-                newRef._liveContextCount = 1
-                newRef._isReserved = true
-                newRef._isFork = true
-                return newRef
+                guard !_isClaimed, !isSnapshot else { return false }
+                _isClaimed = true
+                _genesisState = state
+                _hasGenesis = true
+                return true
             }
         }
 
-        /// Sets the context, returns the new generation. The caller (Context.init) stores the
-        /// generation so Context.deinit can call `clearStateForGeneration` correctly.
-        @discardableResult
-        func setContext(_ context: Context) -> Int {
+        /// A new Reference with this one's initial state. With `keepsRemovedIdentity` it takes
+        /// over the identity of a removed model; one in use elsewhere always keeps its own.
+        func unclaimedCopy(keepsRemovedIdentity: Bool) -> Context<M>.Reference {
             lock {
-                if _isDestructed {
-                    // Re-anchoring a static dependency model. `prepareForAnchoring()` has
-                    // restored the initial state, and the new children are registered in it.
-                    // Restore it here only if the model was removed after that.
-                    if _hasGenesis, !_isRestored {
-                        state = _genesisState
-                        _stateCleared = false
-                        _resetAfterTimeToLive = nil
-                    }
-                    _isRestored = false
-                    _isDestructed = false
-                    _lastParent = nil
-                    _lastDependencies = nil
-                }
-                captureInitialState()
-                _generation += 1
-                if _isReserved {
-                    // Count was pre-incremented by reserveOrFork(); just consume the reservation.
-                    _isReserved = false
-                } else {
-                    _liveContextCount += 1
-                }
+                Context<M>.Reference(modelID: keepsRemovedIdentity && (_isDestructed || isSnapshot) ? modelID : .generate(), state: _genesisState)
+            }
+        }
+
+        func setContext(_ context: Context) {
+            lock {
                 _context = context
                 _hierarchyLock = context.lock
-                return _generation
             }
         }
 
-        /// Decrements `_liveContextCount` and nils `_context` when the last Context deinits.
-        /// Does NOT clear `state` — it retains last-seen values for the TTL window.
-        /// `clear()` is called after TTL to zero `state` and break retain cycles.
-        func clearStateForGeneration(_ gen: Int) {
+        /// Called from `Context.deinit`. Does NOT clear `state`: it retains the last-seen
+        /// values for the TTL window, after which `clear()` breaks retain cycles.
+        func clearContext() {
             lock {
-                _liveContextCount -= 1
-                if _liveContextCount <= 0 {
-                    _liveContextCount = 0
-                    _context = nil  // Eliminate race: _context must be nil whenever _liveContextCount == 0
-                    _hierarchyLock = nil // Kept in lockstep with `_context` — see its doc comment.
-                }
+                _context = nil
+                _hierarchyLock = nil // Kept in lockstep with `_context` — see its doc comment.
             }
         }
     }

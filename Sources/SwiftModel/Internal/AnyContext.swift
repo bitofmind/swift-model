@@ -160,26 +160,14 @@ class AnyContext: @unchecked Sendable {
         return false
     }
 
-    // Protects `_dependencyContexts` and `_dependencyCache` independently of the hierarchy
-    // lock — the same leaf-lock pattern as `parentsLock` above. The hierarchy lock alone
-    // cannot protect these dictionaries: `setupModelDependency` writes to
-    // `rootParent`'s stores while holding only *self*'s hierarchy lock, and for a grafted
-    // (separately-anchored) child `self.lock !== rootParent.lock` — so a grafted child's
-    // dep setup raced the root hierarchy's own locked mutations. Likewise
-    // `nearestDependencyContext` reads each *ancestor*'s store while holding only self's
-    // hierarchy lock; taking the ancestor's hierarchy lock there would be the reverse of
-    // teardown's parent → child lock order (`removeParent` → `onRemoval`) — an AB-BA
-    // deadlock. The leaf lock resolves both: every store access (read or write, own or
-    // cross-hierarchy) goes through the accessors below, which take ONLY this lock.
+    // Protects `_dependencyContexts` and `_dependencyCache`, as `parentsLock` above does the
+    // parent. Every access goes through the accessors below, which take only this lock.
     //
     // Leaf-lock discipline: the closures passed to `dependenciesLock` touch nothing but
     // the two dictionaries — never call anything that can acquire another lock (context
     // locks, `parentsLock`, Reference locks, key-path construction) and never nest two
-    // contexts' `dependenciesLock`s. Same-context check-then-act sequences (e.g.
-    // check-nil-then-insert in `setupModelDependency`) remain atomic for same-hierarchy
-    // callers via the hierarchy lock they already hold; the insert-if-absent accessor
-    // additionally re-checks under the leaf lock so concurrent grafted writers can't
-    // corrupt the dictionaries (first insert wins).
+    // contexts' `dependenciesLock`s. Check-then-act sequences (e.g. check-nil-then-insert in
+    // `setupModelDependency`) are atomic through the tree's lock, which the caller holds.
     private let dependenciesLock = NSLock()
     private var _dependencyContexts: [ObjectIdentifier: AnyContext] = [:]
     private var _dependencyCache: [AnyHashable: Any] = [:]
@@ -191,8 +179,7 @@ class AnyContext: @unchecked Sendable {
 
     /// Atomically inserts `context` for `typeID` if no entry exists.
     /// Returns `true` if the insert happened, `false` if an entry was already present
-    /// (including `context` itself) — callers use this to decide whether to link
-    /// parents, so a lost cross-hierarchy race must not double-link.
+    /// (including `context` itself) — callers use this to decide whether to hold it.
     func addDependencyContextIfAbsent(_ context: AnyContext, for typeID: ObjectIdentifier) -> Bool {
         dependenciesLock {
             guard _dependencyContexts[typeID] == nil else { return false }
@@ -201,8 +188,8 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
-    /// Unconditionally (re)places the entry for `typeID` — used when re-anchoring a
-    /// destructed dependency context. Any replaced context is released outside the leaf lock.
+    /// Unconditionally (re)places the entry for `typeID` — used when a new
+    /// dependency context takes the place of a removed one. Any replaced context is released outside the leaf lock.
     func setDependencyContext(_ context: AnyContext, for typeID: ObjectIdentifier) {
         let replaced = dependenciesLock { _dependencyContexts.updateValue(context, forKey: typeID) }
         _ = replaced  // released here, outside the leaf lock
@@ -411,11 +398,9 @@ class AnyContext: @unchecked Sendable {
     /// the child's live context pointer.
     ///
     /// **Thread safety**: both the write (in `childContext`) and the read (in
-    /// `childFastPathLocked`) are guarded by the hierarchy lock AND require that the accessing
-    /// context shares the same lock as this context (`child.lock === self.lock`). Cross-hierarchy
-    /// accesses are rejected by the `existing.lock === lock` guard in `childFastPathLocked` and by
-    /// the matching guard in `childContext`, so no concurrent cross-lock read/write of this field
-    /// can occur.
+    /// `childFastPathLocked`) are guarded by the tree's lock. A value can hold a model of
+    /// another tree until its write is refused, so `childFastPathLocked` checks
+    /// `existing.lock === lock` first.
     /// `nonisolated(unsafe)`: locking discipline is enforced at the call sites.
     nonisolated(unsafe) var myModelRef: ModelRef?
 
@@ -1956,10 +1941,8 @@ class AnyContext: @unchecked Sendable {
     ///
     /// Each ancestor's store is read via `dependencyContext(for:)` — the `dependenciesLock`
     /// leaf lock — never the ancestor's hierarchy lock: the caller may hold self's hierarchy
-    /// lock (`dependency(for:)`), and for grafted ancestors `ctx.lock !== self.lock`, so
-    /// taking the ancestor's hierarchy lock here would reverse teardown's parent → child
-    /// lock order (AB-BA deadlock). Like the parent hops, each read is an independent
-    /// snapshot — never more than one lock at a time.
+    /// lock (`dependency(for:)`) or none. Like the parent hops, each read is an independent
+    /// snapshot — never more than one leaf lock at a time.
     func nearestDependencyContext(for typeID: ObjectIdentifier) -> AnyContext? {
         // Dep contexts search parents first so the root's explicit override wins over the dep
         // model's own testValue dep defaults (e.g. BackendModel.testValue overrides EnvDep to
@@ -2030,117 +2013,74 @@ class AnyContext: @unchecked Sendable {
     }
 
     func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, layer: DependencyValues? = nil, layerOverrides: [AnyHashableSendable: String] = [:], postSetups: inout [() -> Void]) {
-        let modelSrc = model.modelContext._source
-        let modelRef = modelSrc.reference
+        let source = model.modelContext._source
+        // Snapshot reference (frozen copies): no dependency setup needed.
+        guard !source.reference.isSnapshot else { return }
 
-        guard !modelRef.isSnapshot else {
-            // Snapshot reference (frozen copies) — no dependency setup needed.
+        if !source._isLive, let child = source.reference.context, child.rootParent === rootParent {
+            // Injected (`cacheKey == nil`: a read passes its key) again in the change that
+            // created it: this model holds it too. Once settled, and for a live child the
+            // tree owns, the injection only refers to it.
+            if linkDependencyContext(child, for: ObjectIdentifier(D.self)), cacheKey == nil, child.isDepContext {
+                holdInjectedDependency(child, overrides: layerOverrides)
+            }
             return
         }
 
-        if !modelSrc._isLive, let liveContext = modelRef.context, cacheKey != nil || liveContext.rootParent === rootParent {
-            // Model has a live context (was `.reference` SourceKind with context).
-            let reference = modelRef
-            if let child = reference.context, child.rootParent === rootParent {
-                // Injected (`cacheKey == nil`: a read passes its key) again in the change that
-                // created it: this model holds it too. Once settled, and for a live child the
-                // tree owns, the injection only refers to it.
-                if linkDependencyContext(child, for: ObjectIdentifier(D.self)), cacheKey == nil, child.isDepContext {
-                    holdInjectedDependency(child, overrides: layerOverrides)
-                }
-                return
-            } else if dependencyContext(for: ObjectIdentifier(D.self)) == nil || reference.lifetime == .destructed {
-                if let cacheKey {
-                    if let context = rootParent.dependencyContext(for: ObjectIdentifier(D.self)) as? Context<D> {
-                        model.modelContext = _ModelContext(context: context)
-                        _ = linkDependencyContext(context, for: ObjectIdentifier(D.self))
-                    } else {
-                        // A default (`liveValue` etc.) in use in another hierarchy: a copy of
-                        // it is this hierarchy's default, set up as the first one was. As an
-                        // injected one (`cacheKey: nil`) it would wait to be settled when
-                        // the root activates, which has already happened, and never activate.
-                        model = model.initialDependencyCopy
-                        guard model.context == nil else { return }
-                        setupModelDependency(&model, cacheKey: cacheKey, postSetups: &postSetups)
-                    }
+        // Not in this tree yet: a new model, or one in use in another tree, such as a
+        // `static let testValue` while tests run at the same time. `Context.init` takes the
+        // model's Reference when it is free, and starts from a copy of its initial state when
+        // it isn't, so nothing here may depend on which it is.
+        if let cacheKey {
+            // Look for an existing dependency context: walk from self up through
+            // parents to find the nearest ancestor that has one. This ensures that
+            // a child-level withDependencies override takes precedence over the
+            // root-level override (e.g. grandchild sees childDep, not rootDep).
+            let depTypeID = ObjectIdentifier(D.self)
+            if let context = nearestDependencyContext(for: depTypeID) as? Context<D> {
+                model.modelContext = _ModelContext(context: context)
+            } else {
+                // A default dependency model sits at the root and is
+                // configured by it, whoever reads it first.
+                let host = rootParent
+                let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true)
+                child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
+                rootParent.setDependencyContext(child, for: depTypeID)
+                model.modelContext = _ModelContext(context: child)
+                rootParent.setCachedDependencyValue(model, for: cacheKey)
+                postSetups.append {
+                    _ = child.onActivate()
                 }
             }
+            if let child = model.modelContext.reference?.context {
+                // Readers only keep it in their dependency table.
+                _ = linkDependencyContext(child, for: depTypeID)
+            }
         } else {
-            // Fresh pre-anchor model from DependencyValues (was `.pending`/`.live` SourceKind),
-            // or an injected one in use in another tree.
-            // All pre-anchor copies of the model share the same Reference (class). After
-            // Context.init calls setContext, those copies (e.g. test code's `sharedDep`)
-            // automatically route writes to the context via ref._context.
-
-            if let cacheKey {
-                // Look for an existing dependency context: walk from self up through
-                // parents to find the nearest ancestor that has one. This ensures that
-                // a child-level withDependencies override takes precedence over the
-                // root-level override (e.g. grandchild sees childDep, not rootDep).
-                let depTypeID = ObjectIdentifier(D.self)
-                if let context = nearestDependencyContext(for: depTypeID) as? Context<D> {
-                    model.modelContext = _ModelContext(context: context)
-                } else {
-                    // Atomically claim this Reference or fork a genesis-state copy if another
-                    // Context is already using it (concurrent test sharing a static `let testValue`).
-                    // `reserveOrFork` pre-increments _liveContextCount under the Reference lock,
-                    // eliminating the TOCTOU race between checking model.context and setContext.
-                    model.modelContext.setReference(model.modelContext._source.reference.reserveOrFork())
-                    // If this is a live/internal copy (unlikely but defensive), fall back
-                    if model.context != nil {
-                        model = model.initialDependencyCopy
-                    }
-                    // Guard defensively — see equivalent comment at the other call site above.
-                    guard model.context == nil else { return }
-                    // A default dependency model sits at the root and is
-                    // configured by it, whoever reads it first.
-                    let host = rootParent
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true)
-                    child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
-                    // For a grafted (separately-anchored) self, `rootParent.lock !== self.lock`
-                    // — these writes are synchronized by rootParent's `dependenciesLock`, not
-                    // by the hierarchy lock we hold.
-                    rootParent.setDependencyContext(child, for: depTypeID)
-                    model.modelContext = _ModelContext(context: child)
-                    rootParent.setCachedDependencyValue(model, for: cacheKey)
-                    postSetups.append {
-                        _ = child.onActivate()
-                    }
-                }
-                if let child = model.modelContext.reference?.context {
-                    // Readers only keep it in their dependency table.
-                    _ = linkDependencyContext(child, for: depTypeID)
+            // Check if a dependency context for the same original model already exists
+            // (e.g. shared dependency anchored by a sibling child via withDependencies).
+            // All copies share the same Reference, so modelID is the same across copies. The key
+            // is the original's ID: the context's model has another when the original is in use
+            // in another tree.
+            let pendingKey = _PendingDepKey(typeID: ObjectIdentifier(D.self), modelID: model.modelID)
+            let depTypeID = ObjectIdentifier(D.self)
+            if let existing = rootParent.cachedDependencyValue(for: pendingKey) as? Context<D>, existing.lifetime < .destructed {
+                model.modelContext = _ModelContext(context: existing)
+                if linkDependencyContext(existing, for: depTypeID) {
+                    holdInjectedDependency(existing, overrides: layerOverrides)
                 }
             } else {
-                // Check if a dependency context for the same original model already exists
-                // (e.g. shared dependency anchored by a sibling child via withDependencies).
-                // All copies share the same Reference, so modelID is the same across copies. The key
-                // is the original's ID: the context's model has another when the original is in
-                // use in another tree.
-                let pendingKey = _PendingDepKey(typeID: ObjectIdentifier(D.self), modelID: model.modelID)
-                let depTypeID = ObjectIdentifier(D.self)
-                if let existing = rootParent.cachedDependencyValue(for: pendingKey) as? Context<D>, existing.lifetime < .destructed {
-                    model.modelContext = _ModelContext(context: existing)
-                    if linkDependencyContext(existing, for: depTypeID) {
-                        holdInjectedDependency(existing, overrides: layerOverrides)
-                    }
-                } else {
-                    // Another tree can take the model at any time, as above.
-                    model.modelContext.setReference(model.modelContext._source.reference.reserveOrFork())
-                    // An injected dependency model sits between this
-                    // model's parent and this model: configured by the layers up to and
-                    // including the one that injected it, kept alive by its injectors.
-                    let host = injectedDependencyHost
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: layer ?? capturedDependencies)
-                    child.lock { child.awaitsSettlement = true }
-                    holdInjectedDependency(child, overrides: layerOverrides)
-                    child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
-                    setDependencyContext(child, for: depTypeID)
-                    model.modelContext = _ModelContext(context: child)
-                    // No _linkedReference needed: all pre-anchor copies already hold child.reference
-                    // (the single shared Reference). After setContext, ref._context = child.
-                    rootParent.setCachedDependencyValue(child, for: pendingKey)
-                }
+                // An injected dependency model sits between this
+                // model's parent and this model: configured by the layers up to and
+                // including the one that injected it, kept alive by its injectors.
+                let host = injectedDependencyHost
+                let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: layer ?? capturedDependencies)
+                child.lock { child.awaitsSettlement = true }
+                holdInjectedDependency(child, overrides: layerOverrides)
+                child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
+                setDependencyContext(child, for: depTypeID)
+                model.modelContext = _ModelContext(context: child)
+                rootParent.setCachedDependencyValue(child, for: pendingKey)
             }
         }
     }

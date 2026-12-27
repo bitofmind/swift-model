@@ -53,8 +53,8 @@ enum LockOrder {
     }
 
     /// Whether taking `rank` while holding `held` goes against the order. Two tree locks at
-    /// once are allowed: a model grafted into another tree keeps its own lock, so walking
-    /// between the two holds both. That order isn't checked.
+    /// once are allowed: code run by one tree (`onActivate()`, an observer) can write to
+    /// another. That order isn't checked.
     static func isOutOfOrder(acquiring rank: LockRank, id: ObjectIdentifier, holding held: [Held]) -> Bool {
         !held.contains { $0.id == id } && held.contains { $0.rank.rawValue > rank.rawValue || ($0.rank == rank && rank != .tree) }
     }

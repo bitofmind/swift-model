@@ -50,7 +50,7 @@ public struct ModelDependencies: Sendable {
         guard models[key] == nil, let model = value as? any Model else { return value }
         func copy<M: Model>(_ model: M) -> M? {
             if let context = model.context, context.lock === treeLock { return nil }
-            return model.initialDependencyCopy
+            return model.unclaimedCopy(keepsRemovedIdentity: false)
         }
         if let existing = copies.withValueInPlace({ $0[key]?.model }) { return existing as? Value ?? value }
         guard let copy = copy(model), let typed = copy as? Value else { return value }

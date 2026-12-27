@@ -58,8 +58,8 @@ on: use it to survey a change. A wrong order is found on one thread, every run, 
 the race that turns it into a deadlock, but only on code paths a test runs. When it's off,
 the locks are plain `NSRecursiveLock`s.
 
-Not checked: the order between two trees' locks (a model grafted into another tree keeps
-its own lock), and the small leaf locks (`racyLock`, `parentsLock`, `LockedValue`, …).
+Not checked: the order between two trees' locks (code run by one
+tree can write to another), and the small leaf locks (`racyLock`, `parentsLock`, `LockedValue`, …).
 
 ## Global-job routing (`GlobalJobRouting.swift`)
 
