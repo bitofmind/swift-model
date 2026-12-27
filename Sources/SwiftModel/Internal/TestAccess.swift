@@ -117,7 +117,7 @@ private struct DependencyMetadataKey: Hashable, @unchecked Sendable {
 
 final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// The tree's own lock (`context.lock`), not a second one, so the two can't be taken in
-    /// the wrong order. `acquireWriteLock()` therefore re-enters the lock its caller takes next.
+    /// the wrong order.
     let lock: NSRecursiveLock
     let context: Context<Root>
 
@@ -142,9 +142,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// Guards `racyReadState`. A leaf lock: nothing else is locked while it is held, apart
     /// from the racy-read caches' own leaf locks. It must not be `lock`: the racy-read hooks
     /// run with the model tree's lock held (`modelTaskCreated` from an `onActivate` that a
-    /// dependency's setup runs under `AnyContext.dependency(for:)`'s lock), and writers take
-    /// `lock` before the tree's lock (`acquireWriteLock`), so taking `lock` there inverted
-    /// the order and deadlocked the test (1.10.0–1.10.3).
+    /// dependency's setup runs under `AnyContext.dependency(for:)`'s lock), and that tree may
+    /// be another one than this tester's.
     let racyLock = NSLock()
     var showSkippedAssertions: Bool {
         get { diagnostics.contains(.skippedAssertions) }
@@ -179,15 +178,14 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // used for dependency storage so we re-use the existing struct.
     //
     // Each didModify call captures `context.modificationCount` (already post-incremented
-    // before `Context.finishWrite` captures the callback) as `mySeqNum`. The post-lock closure then
-    // checks — under the TestAccess lock — whether a later modification (higher seqNum) has
-    // already written for this (context, path) pair. If so, the earlier closure's write is
+    // before `Context.finishWrite` calls it) as `mySeqNum`. Recording then
+    // checks — under `lock` — whether a later modification (higher seqNum) has
+    // already written for this (context, path) pair. If so, the earlier write is
     // discarded, preventing a stale value from permanently corrupting `lastState`.
     //
-    // This is the fix for the following race with 10 concurrent `count += 1` calls:
-    //   T1 modifies count to 1 (seqNum=1), releases lock, closure reads count=1 (before T10).
-    //   T10 modifies count to 10 (seqNum=10), closure writes lastState.count=10.
-    //   T1's closure acquires TestAccess lock after T10 → seqNum=1 < lastWritten=10 → rejected.
+    // A property write records under the writer's lock, so those arrive in order. Storage and
+    // preference writes, and writes in another tree, record after releasing it, so an earlier
+    // one can arrive last.
     //
     // The key is the context's address, which a later context can reuse once this one is
     // freed (a model rebuilt in place often lands on the same address). Its counter starts
@@ -393,7 +391,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         context = Context(model: model, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
         lock = context.lock
 
-        super.init(useWeakReference: true, ownsWriteLock: true)
+        super.init(useWeakReference: true)
 
         // Register on the root context so ModelNode+Undo can find this TestAccess
         // (via `as? TestAccess<…>`) and propagate `didModify` notifications when
@@ -470,18 +468,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     //
     // For dependency model context storage (no root-relative path exists), a dummy Access is
     // returned that carries a cleanup closure to clear dependencyMetadataUpdates.
-    /// See `ModelAccess.acquireWriteLock` doc-comment. Wraps the writer's
-    /// `Context._modify` / `Context.stateTransaction` in our `NSRecursiveLock` so
-    /// readers (predicate evaluators, also holding this lock) cannot observe a new
-    /// `reference.state` value before the corresponding `valueUpdates` entry has
-    /// been appended.
-    override func acquireWriteLock() {
-        lock.lock()
-    }
-
-    override func releaseWriteLock() {
-        lock.unlock()
-    }
 
     /// Called from the prelude of every `TaskCancellable`'s body (first CPU
     /// slot after `Task { … }` was scheduled). Fires `_noteActivity` so the
@@ -819,27 +805,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         }
     }
 
-    // Called when a @Model property is written (via Context._modify / invokeDidModify).
-    // Returns a closure that records the change into valueUpdates and updates lastState.
-    //
-    // The returned closure is run outside the model lock (post-lock callback). It
-    // stores a ValueUpdate for each root-relative path so the exhaustion check can
-    // later detect unasserted changes, and immediately applies the new value to lastState
-    // so the assert loop can compare settled values.
-    //
-    // Only WritableKeyPath properties participate — the same guard as willAccess.
-    //
-    // For dependency model context storage (no root-relative path exists), the update is stored
-    // in dependencyMetadataUpdates instead of valueUpdates.
-    //
-    // IMPORTANT: rootPath is computed inside the returned closure (i.e. post-lock), NOT here
-    // in the method body. Computing it here while the model's context lock is held causes a
-    // lock-ordering deadlock on Linux:
-    //   – rootPath walks up to the parent, acquiring parent.lock while child.lock is held
-    //     (child → parent order).
-    //   – onAnyModification's withModificationActiveCount holds parent.lock and then iterates
-    //     children, acquiring child.lock (parent → child order).
-    // Running the closure after lock.unlock() in Context._modify/transaction breaks the cycle.
     override func willAccessWithoutHandleAccess<M: Model, Value>(from context: Context<M>, at path: KeyPath<M._ModelState, Value>) {
         guard _racyReadsEnabled, let path = path as? WritableKeyPath<M._ModelState, Value> else { return }
         _noteRacyCandidateRead(context: context, path: path)
@@ -855,6 +820,20 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         _noteRacyModelWorkStarted()
     }
 
+    // Called when a @Model property is written (via `Context.finishWrite` / `invokeDidModify`).
+    // Records the change into valueUpdates and updates lastState: stores a ValueUpdate for each
+    // root-relative path so the exhaustion check can later detect unasserted changes, and applies
+    // the new value to lastState so the assert loop can compare settled values.
+    //
+    // This happens before the writer releases the tree's lock, which is also `lock`. A predicate
+    // on another thread therefore never sees a value whose ValueUpdate is missing; it would
+    // pass without clearing it, and the end-of-test check would report it. The returned closure,
+    // run after the release, only notes the activity.
+    //
+    // Only WritableKeyPath properties participate — the same guard as willAccess.
+    //
+    // For dependency model context storage (no root-relative path exists), the update is stored
+    // in dependencyMetadataUpdates instead of valueUpdates.
     override func didModify<M: Model, Value>(from context: Context<M>, at path: @autoclosure () -> (KeyPath<M._ModelState, Value> & Sendable)) -> (() -> Void)? {
         let path = path()
         guard let path = path as? WritableKeyPath<M._ModelState, Value> else { return nil }
@@ -869,7 +848,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         let storageName = threadLocals.storageName
         // Which storage key this is, and what it declares with `excluded:`.
         let storageExclusion = threadLocals.storageExclusion
-        // Capture the transaction ID so the post-lock closure can coalesce multiple writes
+        // Capture the transaction ID so recording can coalesce multiple writes
         // to the same path within a single transaction into one valueUpdates entry.
         // Zero means outside any transaction — never coalesce.
         let capturedTxID: UInt = threadLocals.postTransactions != nil ? threadLocals.currentTransactionID : 0
@@ -882,22 +861,17 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // Capture a monotonically-increasing sequence number for this modification.
         // AnyContext.didModify() (which increments _modificationCount) is called immediately
         // before `Context.finishWrite` captures this callback, so modificationCount already reflects this write.
-        // The post-lock closure uses mySeqNum — under the TestAccess lock — to reject stale
-        // writes: if a LATER modification (higher seqNum) has already written lastState for
-        // this (context, path) pair, this earlier closure's write is silently discarded.
+        // Recording uses mySeqNum to reject stale writes: if a LATER modification (higher
+        // seqNum) has already written lastState for this (context, path) pair, this one is
+        // silently discarded. See `lastWriteSeqNums`.
         //
-        // NOTE: rootPath CANNOT be captured here — see the deadlock comment above.
         // NOTE: context.modificationCount acquires context.lock (NSRecursiveLock); safe here
         //       because NSRecursiveLock supports re-entrant acquisition on the same thread.
         let mySeqNum = context.modificationCount
         let contextPathKey = DependencyMetadataKey(contextID: ObjectIdentifier(context), path: path)
 
-        return { [weak self] in
-            guard let self else { return }
-
-            // rootPath is computed here, OUTSIDE the model lock, to avoid the deadlock
-            // described above. The model hierarchy is stable at this point (no lock needed
-            // to safely read the parent-child structure for an active context).
+        // Whether the write counts as activity.
+        func record() -> Bool {
             let rootPath = context.rootPath as? WritableKeyPath<Root, M>
             let auditInfo = self.auditShadow?.describe(context)
 
@@ -949,7 +923,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                         self.dependencyMetadataUpdates[key] = update  // covers .local and .environment
                     }
                 }
-                return
+                return false
             }
 
             // Private properties are excluded from exhaustivity tracking: they cannot be
@@ -960,7 +934,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             //
             // fullPath is non-nil here, which means mStatePath is non-nil (empty-state
             // models always produce a nil fullPath and are handled by the early return above).
-            guard let mStatePath, let rootPath, let fullPath else { return }
+            guard let mStatePath, let rootPath, let fullPath else { return false }
             let isPrivate = self.isPrivatePath(mStatePath, in: context._modelSeed)
             // `@ModelExcluded(.exhaustivity)`, a storage key's `excluded:` or a test-side
             // `excluding:` (which an `including:` can undo): never reported, still audited.
@@ -1135,10 +1109,19 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                     self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                 }
             }
-            // Notify any active wait: this write counts as activity. Lives at the
-            // end of the post-lock closure so the wait observer sees the fully-
-            // committed lastState (matches what predicate re-evaluation will read).
-            self._noteActivity()
+            return true
+        }
+
+        // Notes the activity after the release, so a wait that wakes on it sees the recorded
+        // write (matches what predicate re-evaluation will read).
+        if context.lock === lock {
+            let isActivity = record()
+            return isActivity ? { self._noteActivity() } : nil
+        }
+        // A model in another tree, whose lock the writer holds. Taking this tree's lock inside
+        // it could deadlock against a predicate here that reads that tree.
+        return {
+            if record() { self._noteActivity() }
         }
     }
 
@@ -1661,9 +1644,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             return true
         }
         guard isNew else { return }
-        // Registered outside the TestAccess lock — context.onModify takes the
-        // context lock, and holding both here would invert the established
-        // context → TestAccess lock order used by the didModify post-closures.
+        // Outside the lock: `context` may be in another tree, and `onModify` takes its lock.
         _ = context.onModify(for: path) { [weak self] finished, _ in
             if finished { return nil }
             return { self?._noteActivity() }

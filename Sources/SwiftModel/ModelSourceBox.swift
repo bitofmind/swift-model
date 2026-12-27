@@ -831,7 +831,6 @@ extension _ModelSourceBox {
             // coroutine (and one heap frame) per write instead of yielding into a second
             // `_modify` on `Context`. See `Context.DirectWriteScope`.
             let scope = context.beginDirectWrite(accessBox: accessBox)
-            defer { context.closeDirectWrite(scope) }
             var value: T = get(context.reference.state)
             let oldValue = value
             yield &value
@@ -887,7 +886,6 @@ extension _ModelSourceBox {
             // Caller-owned yield, see the disfavoured generic overload. `==` is applied
             // directly: no closure crosses a coroutine boundary, so no heap-boxed thunk.
             let scope = context.beginDirectWrite(accessBox: accessBox)
-            defer { context.closeDirectWrite(scope) }
             var value: T = get(context.reference.state)
             let oldValue = value
             yield &value

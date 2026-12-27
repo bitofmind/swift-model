@@ -95,48 +95,6 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
 
     func didSend<M: Model, Event>(event: Event, from context: Context<M>) {}
 
-    /// Acquired by `Context._modify` / `Context.stateTransaction` BEFORE acquiring the
-    /// context lock, so that writers and readers use the same lock order
-    /// (`access.lock` → `context.lock`). Without this, the writer's
-    /// `release-context.lock → acquire-access.lock` sequence opened a race window where
-    /// the reader (which already holds `access.lock` from inside its predicate
-    /// evaluator) could acquire `context.lock`, read the updated `reference.state`, and
-    /// run its assertion-clearing pass — all before the writer's post-lock callback got
-    /// a chance to record the corresponding `valueUpdates` entry. The clearing pass
-    /// would then see no entry to clear, and the entry would survive to the end-of-test
-    /// exhaustion check.
-    ///
-    /// Default: no-op. `TestAccess` overrides to grab its `NSRecursiveLock`. Other
-    /// access kinds (ViewAccess, AccessCollector) don't queue any state behind the
-    /// reference write, so they don't need this serialization.
-    func acquireWriteLock() {}
-    func releaseWriteLock() {}
-
-    /// The access whose write lock a writer must take BEFORE the context lock, or `nil` if
-    /// this access owns no such lock and is *transparent* to that resolution.
-    ///
-    /// Default `nil`, matching the no-op `acquireWriteLock` above — and it has to be the
-    /// default rather than an opt-out, because most `ModelAccess` subclasses are not
-    /// writers at all but short-lived **probes** installed with `usingActiveAccess` to
-    /// observe reads: `AccessCollector` (run by every `Observed`, `memoize` and
-    /// `onChange`), `PathCollector`, the
-    /// debug and undo collectors. A probe left standing as `ModelAccess.active` used to
-    /// *terminate* the holder chain (`ModelAccess.active ?? … ?? ModelAccess.current`) at
-    /// itself, so the writer took no write lock and then took the context lock — while a
-    /// nested evaluation that ran with the probe cleared (`memoize`'s `observe` does
-    /// exactly that, so nested memoizes don't inherit it) resolved the chain down to the
-    /// real `TestAccess` and asked for the write lock with the context lock already held.
-    /// That B→A against every other writer's A→B deadlocked a downstream test process
-    /// (`MemoizeProbeLockInversionTests`). Resolving *through* probes keeps one order for
-    /// everybody, and keeps the outer and nested resolutions on the same instance — which
-    /// is what makes the recursive re-entry work (`NSRecursiveLock` re-enters on identity,
-    /// not on "any `TestAccess`" — see `Context.transaction(writeLockHolder:_:)`).
-    ///
-    /// Stored rather than overridden: this is read on every write, and the branch is
-    /// cheaper than a dynamic dispatch on the write path.
-    @inline(__always)
-    var writeLockOwner: ModelAccess? { ownsWriteLock ? self : nil }
-
     /// Called from the prelude of every `TaskCancellable`'s body — i.e. the
     /// FIRST time the task actually gets a CPU slot after being scheduled.
     /// Used by `TestAccess.settle()` to keep its quiet window open until
@@ -242,11 +200,7 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
 
     typealias Reference = ModelAccessReference
 
-    /// See `writeLockOwner`. Only `TestAccess` passes `true`.
-    let ownsWriteLock: Bool
-
-    init(useWeakReference: Bool, ownsWriteLock: Bool = false) {
-        self.ownsWriteLock = ownsWriteLock
+    init(useWeakReference: Bool) {
         if useWeakReference {
             let weak = Weak()
             _weak = weak

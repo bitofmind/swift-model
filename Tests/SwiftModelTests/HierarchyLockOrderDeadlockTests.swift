@@ -2,6 +2,9 @@ import Testing
 import Foundation
 @testable import SwiftModel
 
+// In 2.0 the test's lock is the tree's lock and `acquireWriteLock()` is gone, so this
+// inversion can't be written any more. The test stays as a stress of the same path.
+//
 // Regression test for an AB-BA deadlock between the shared hierarchy/context lock
 // (`AnyContext.lock` — a recursive lock shared by every context in a hierarchy) and
 // the `TestAccess` lock.
