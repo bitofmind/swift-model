@@ -13,7 +13,7 @@ import Testing
 /// - **Changed afterwards** (`.racyReads`, on by default): a read made while the model still
 ///   had work in flight (a job on the test executor, a pending background or main-queue
 ///   update), whose property that work then wrote before the test's next assertion. The
-///   test read a value that was about to change: a race.
+///   test read a value that was about to change: a race. This one fails the test.
 /// - **After settle** (`.readsAfterSettle`, opt-in): a read right after a `settle()` in the
 ///   test body, before anything else happened to the model. The model is quiet then, so the
 ///   value is stable; the read is a style issue: the check belongs in an `expect` predicate,
@@ -23,10 +23,11 @@ import Testing
 /// **Who read it.** A read on the test body's task is the test's own, whatever path it took:
 /// a stored property, a computed property, a model method, a closure. Two kinds of read on
 /// that task are the model's instead:
-/// - reads made by a synchronous call that also writes the model or starts a model task: an
-///   action, such as `model.tapped()`, deciding what to do. The read and the write (or the
-///   task's creation) share the call from the test: their call stacks split inside model
-///   code, a member of a model type;
+/// - reads made by an action, such as `model.tapped()`, deciding what to do. A model method
+///   that returns nothing is one: the test never gets the value it read. So is a synchronous
+///   call that also writes the model, starts a model task or sends an event: the read and
+///   the write share the call from the test, their call stacks split inside model code, a
+///   member of a model type;
 /// - reads by model code the framework or an awaited model method runs on the test's task
 ///   (`onActivate` during `withAnchor()`, the body of `await model.load()`).
 ///
@@ -40,6 +41,9 @@ enum _RacyReads {
     /// The function a `settle()` was called from (its `#function`), to tell a settle in a
     /// test helper from one in the test itself.
     @TaskLocal static var settleFunction: String?
+
+    /// Lets the framework's own tests see the failures, which are then not recorded.
+    @TaskLocal static var failureObserver: (@Sendable (String) -> Void)?
 
     #if canImport(Darwin)
     static let isSupported = true
@@ -171,12 +175,15 @@ extension TestAccess {
         }
     }
 
-    /// A model task was created. On the test body's task, reads made by the same call are an
+    /// A model task was created, or an event sent. On the test body's task, reads made by the same call are an
     /// action's (`model.tapped()` reading state, then starting work that changes it), not the
     /// test querying the model, even when the action writes nothing itself.
     func _noteRacyModelWorkStarted() {
         guard let exec = _racyExecutorState(), exec.isTestBody else { return }
-        let pending: [RacyReadKey: RacyReadState.Candidate] = racyLock { racyReadState.inFlightReads }
+        // Also the reads already changed: the work an event woke can write before this runs.
+        let pending: [RacyReadKey: RacyReadState.Candidate] = racyLock {
+            racyReadState.inFlightReads.merging(racyReadState.changed) { read, _ in read }
+        }
         let pendingAfterSettle = racyLock { racyReadState.afterSettle }
         guard !pending.isEmpty || !pendingAfterSettle.isEmpty else { return }
         let stack = _racyCallStack()
@@ -188,7 +195,10 @@ extension TestAccess {
         let actionReadsAfterSettle = pendingAfterSettle.filter { sameCall($0.value.candidate) }.map(\.key)
         guard !actionReads.isEmpty || !actionReadsAfterSettle.isEmpty else { return }
         racyLock {
-            for key in actionReads { racyReadState.inFlightReads.removeValue(forKey: key) }
+            for key in actionReads {
+                racyReadState.inFlightReads.removeValue(forKey: key)
+                racyReadState.changed.removeValue(forKey: key)
+            }
             for key in actionReadsAfterSettle { racyReadState.afterSettle.removeValue(forKey: key) }
         }
     }
@@ -212,12 +222,14 @@ extension TestAccess {
             guard racyLock({ racyReadState.reported.insert(dedupe).inserted }) else { continue }
             let caller = _RacyStackClassifier.readerName(candidate.stack, modelType: candidate.modelType)
             _reportRacyRead(
-                rule: "changed_afterwards", model: candidate.model, property: candidate.property, caller: caller,
+                fails: true, rule: "changed_afterwards", model: candidate.model, property: candidate.property, caller: caller,
                 message: """
                     \(candidate.model).\(candidate.property) was read outside expect (in \(caller)) \
                     while the model still had work running, and that work changed it before this point. \
                     The read raced the model: assert it with `await expect { … }`, or wait with \
-                    `await settle { … }` before reading.
+                    `await settle { … }` before reading. If the test reads while the model works \
+                    on purpose, turn the check off with \
+                    `.modelTesting(diagnostics: .removing(.racyReads))`.
                     """,
                 at: fileAndLine
             )
@@ -227,7 +239,7 @@ extension TestAccess {
             guard racyLock({ racyReadState.reported.insert(dedupe).inserted }) else { continue }
             let caller = _RacyStackClassifier.readerName(candidate.stack, modelType: candidate.modelType)
             _reportRacyRead(
-                rule: "after_settle", model: candidate.model, property: candidate.property, caller: caller,
+                fails: false, rule: "after_settle", model: candidate.model, property: candidate.property, caller: caller,
                 message: """
                     \(candidate.model).\(candidate.property) was read outside expect right after this \
                     settle() (in \(caller)). settle() is not a flush for a following read: assert it \
@@ -247,7 +259,7 @@ extension TestAccess {
         racyLock { racyReadState.settleSite = fileAndLine }
     }
 
-    private func _reportRacyRead(rule: String, model: String, property: String, caller: String, message: String, at fileAndLine: FileAndLine) {
+    private func _reportRacyRead(fails: Bool, rule: String, model: String, property: String, caller: String, message: String, at fileAndLine: FileAndLine) {
         if let path = _DiagnosticBits.logPath {
             ExhaustivityAudit.write([
                 "kind": "racy_read",
@@ -259,7 +271,9 @@ extension TestAccess {
                 "site": "\(fileAndLine.fileID):\(fileAndLine.line)",
             ], to: .init(logPath: path))
         }
-        _reportDiagnostic(message, at: fileAndLine)
+        guard fails else { return _reportDiagnostic(message, at: fileAndLine) }
+        if let observer = _RacyReads.failureObserver { return observer(message) }
+        fail(message, at: fileAndLine)
     }
 
     /// The per-test executor's view of the caller: whether it is the test body's task, and
@@ -336,8 +350,8 @@ private enum _RacyStackClassifier {
 
     /// The read model's type (`""` when the stack doesn't show it) if a read with this stack
     /// is the test's own; nil when model code running on the test's task made it: a model
-    /// method the test awaited (no test frame below it), or model code the framework called
-    /// back (`withAnchor()` running `onActivate`). Cached per stack.
+    /// method the test awaited (no test frame below it), one that returns nothing, or model
+    /// code the framework called back (`withAnchor()` running `onActivate`). Cached per stack.
     static func testReadModelType(_ stack: [UInt], testModule: String?) -> String? {
         guard !stack.isEmpty else { return nil }
         let key = Key(stack: stack, testModule: testModule)
@@ -370,7 +384,25 @@ private enum _RacyStackClassifier {
                 return true
             }
         }
-        return false
+        return isInVoidModelMethod(stack, modelType: modelType, testModule: testModule)
+    }
+
+    /// Whether the call the test made into model code is a method that returns nothing: what it
+    /// reads can't reach the test. An extension the test's module declares is the test's own
+    /// code (`func check() { #expect(value == 1) }`), unless the model is declared there too.
+    private static func isInVoidModelMethod(_ stack: [UInt], modelType: String?, testModule: String?) -> Bool {
+        var call: _RacyFrameCache.Frame?
+        for address in stack {
+            guard let frame = _RacyFrameCache.frame(at: address), frame.isUser else { continue }
+            if isModelCode(address, modelTypes: [modelType]) {
+                if call == nil { call = frame }
+            } else if testModule == nil || frame.module == testModule {
+                // The test's code, further in: a closure of the test that the model called.
+                call = nil
+            }
+        }
+        guard let call, call.returnsNothing else { return false }
+        return testModule.map { !call.function.contains("(extension in \($0))") } ?? true
     }
 
     /// The type of the model a read or write reached: the type whose property accessor is the
@@ -445,6 +477,11 @@ private enum _RacyFrameCache {
         var function: String
         /// For a property accessor, its type (`Module.Type`), demangled.
         var accessorType: String?
+
+        /// Whether this is a function, not a closure, that returns `Void`.
+        var returnsNothing: Bool {
+            function.hasSuffix(" -> ()") && !function.hasSuffix(" -> () -> ()") && !function.hasPrefix("closure #")
+        }
 
         /// Whether this is a member of `type`, or a closure in one.
         func isMember(of type: String) -> Bool {
