@@ -236,25 +236,6 @@ struct CancellationTests {
 
         model.cancelAll(for: CancelKey.one)
     }
-
-    /// The deprecated `cancelInFlight()` and `cancel(for:cancelInFlight:)` spellings still behave like `cancelPrevious`.
-    @available(*, deprecated)
-    @Test func testDeprecatedCancelInFlightSpellings() {
-        @Locked var count = 0
-
-        do {
-            let model = CounterModel(count: 0).withAnchor().testNode
-
-            for _ in 0..<2 {
-                model.onCancel { $count.wrappedValue += 1 }.cancelInFlight()
-            }
-            #expect(count == 1)
-
-            model.onCancel { $count.wrappedValue += 10 }.cancel(for: CancelKey.two, cancelInFlight: true)
-            model.onCancel { $count.wrappedValue += 100 }.cancel(for: CancelKey.two, cancelInFlight: true)
-            #expect(count == 11)
-        }
-    }
 }
 
 enum CancelKey {

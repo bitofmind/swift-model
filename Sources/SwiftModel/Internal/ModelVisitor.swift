@@ -242,6 +242,12 @@ struct ReduceValueVisitor<Root, Child, Reducer: ValueReducer>: _ModelVisitor {
     }
 }
 
+/// One registration that a checking traversal put off (`Context.checkingNewValue`).
+final class PendingRegistration<Visitor> {
+    let register: (inout Visitor) -> Void
+    init(_ register: @escaping (inout Visitor) -> Void) { self.register = register }
+}
+
 struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>: _ModelVisitor {
     var value: Value
     var didAttemptToReplaceWithAnchoredModel = false
@@ -268,13 +274,10 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
         let isSelf = path == \Value.self && containerPath == \M.self && elementPath == \Container.self
 
         // For child models, one combined check (`childFastPathLocked`):
-        //  • destructed/frozen: bail — they were removed, don't re-anchor them. (For the
-        //    top-level model being anchored, `isSelf`, this is allowed even if destructed —
-        //    the re-anchoring case, e.g. undo restoring a deleted item or a static testValue
-        //    across tests — so `isSelf` skips the whole check.)
-        //  • lazily pending (a creator but no context yet): skip. This prevents the second
-        //    withContextAdded traversal in returningAnchor (and updateContext re-traversals)
-        //    from prematurely triggering childContext() → materializeLazyContext(), which
+        //  • destructed/frozen: bail — a removed model stays removed. (The model being
+        //    anchored, `isSelf`, has its context already, so it skips the whole check.)
+        //  • lazily pending (a creator but no context yet): skip. This prevents updateContext
+        //    re-traversals from prematurely triggering childContext() → materializeLazyContext(), which
         //    would fire onActivate() before the parent's onActivate() runs.
         //  • registered here with a current context: done — no key-path construction. The
         //    common case for existing elements during `append`/`remove` on large arrays. A
@@ -286,10 +289,13 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             case .upToDate, .lazyPending:
                 return
             case .destructedOrFrozen:
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                threadLocals.unstorableModel = .removedOrFrozen
                 return
             case .needsRegistration:
-                break
+                if context.isCheckingNewValue {
+                    context.checkedNewModel(childModel, registration: pendingRegistration(at: path))
+                    return
+                }
             }
         }
 
@@ -304,7 +310,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
         //
         // Direct single-model children (e.g. `var child: Child`) are always eager regardless —
         // the MutableCollection check excludes them.
-        // Construct the full element key path. Only reached for new or re-anchoring elements,
+        // Construct the full element key path. Only reached for new elements,
         // so the O(path-composition) cost is paid at most once per added/changed item.
         let modelElementPath = elementPath.appending(path: path)
 
@@ -315,18 +321,27 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
 
         let childContext = isSelf ? (context as! Context<T>) : context.childContext(containerPath: containerPath, elementPath: modelElementPath, childModel: childModel)
 
-        // Also trigger re-anchoring when a non-self child is in .live mode (internal direct-access):
+        // Also register again when a non-self child is in .live mode (internal direct-access):
         // MakeInitialTransformer can leave children live even after Context.init sets the context,
         // causing subsequent user writes to bypass context routing (no lock, no observation, no undo).
         if childContext !== childModel.context || (!isSelf && childModel.modelContext._source._isLive) {
-            value[keyPath: path].withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
             // For non-self children: set .reference source so they can redirect through context.
             // For self (readModel in Context.init): leave .live source intact so key path access
-            // reads directly from Reference._state without going through the context subscript.
-            if !isSelf {
+            // reads directly from Reference._state without going through the context subscript,
+            // and register the model's own children. A child's are registered by its own context.
+            if isSelf {
+                value[keyPath: path].withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
+            } else {
                 value[keyPath: path].modelContext = _ModelContext(context: childContext)
             }
         }
+    }
+
+    /// Registers the model at `path` later, on a visitor for the same value. Nil when this
+    /// visitor is inside the value: its caller would have to write its part back.
+    private func pendingRegistration<T: Model>(at path: WritableKeyPath<Value, T>) -> AnyObject? {
+        guard Value.self == Container.self, elementPath == \Container.self else { return nil }
+        return PendingRegistration<Self> { $0.visit(path: path) }
     }
 
     mutating func visit<T: ModelContainer>(path: WritableKeyPath<Value, T>) {
@@ -348,7 +363,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
     /// `visit<T: Model>(path:)` records the diagnostic for the former and the latter must go
     /// through `childContext` so that onActivate() fires and they participate in the hierarchy.
     /// A .live (internal direct-access) element is not skipped either: it bypasses context
-    /// routing even when its context reference is correct and needs to be re-anchored so that
+    /// routing even when its context reference is correct and needs to be registered again so that
     /// user writes route through the context (observation, locking, undo).
     mutating func shouldSkipElement<T: Model>(element: T, id: AnyHashable) -> Bool {
         if case .upToDate = context.childFastPath(element, at: containerPath, hierarchyLockHeld: hierarchyLockHeld, liveIsStale: true) {
@@ -373,7 +388,7 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             .appending(path: path)
 
         // Lazily register an element-path maker for this collection property the first time it is
-        // visited. The maker is consulted by rootPathTree() only when rootPaths is queried
+        // visited. The maker is consulted by `rootPath` only when it is queried
         // (TestAccess / undo observation) — never in production. One closure per property.
         if context.collectionElementPathMakersStore?[collectionPath] == nil {
             context.lock {
@@ -444,7 +459,9 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
             case .upToDate, .lazyPending:
                 break
             case .destructedOrFrozen:
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+                threadLocals.unstorableModel = .removedOrFrozen
+            case .needsRegistration where context.isCheckingNewValue:
+                context.checkedNewModel(element, registration: nil)
             case .needsRegistration:
                 // Lazy context: during initial anchor setup, register lazily when option is set.
                 if context.options.contains(.lazyChildContexts) && context.reference.context == nil && element.modelContext.reference?.context == nil {
@@ -453,7 +470,6 @@ struct AnchorVisitor<M: Model, Container: ModelContainer, Value: ModelContainer>
                     let childContext = context.childContextForCollection(containerPath: collectionPath, childModel: element)
                     if childContext !== element.modelContext.context || element.modelContext._source._isLive {
                         var registered = element
-                        registered.withContextAdded(context: childContext, containerPath: \.self, elementPath: \.self, includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
                         registered.modelContext = _ModelContext(context: childContext)
                         collection[index] = registered
                         didChange = true
@@ -563,10 +579,13 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
         case .upToDate, .lazyPending:
             return
         case .destructedOrFrozen:
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = true
+            threadLocals.unstorableModel = .removedOrFrozen
             return
         case .needsRegistration:
-            break
+            if context.isCheckingNewValue {
+                context.checkedNewModel(childModel, registration: nil)
+                return
+            }
         }
 
         // Slow path: create or update child context. No cursor path required — uses \C.self sentinel.
@@ -576,9 +595,6 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
             childModel: childModel
         )
         if childCtx !== childModel.modelContext.context {
-            value[keyPath: path].withContextAdded(
-                context: childCtx, containerPath: \.self, elementPath: \.self,
-                includeSelf: false, hierarchyLockHeld: hierarchyLockHeld)
             value[keyPath: path].modelContext = _ModelContext(context: childCtx)
             didChange = true
         }
@@ -620,5 +636,89 @@ struct AnchorVisitorForContainerElement<M: Model, C: MutableCollection, T: Model
         let p: WritableKeyPath<C, T> = \C.[cursor: cursor]
         _cursorPath = p
         return p
+    }
+}
+
+/// Why a write is rejected: its new value holds a model that can't be stored there.
+enum UnstorableModel {
+    /// A removed model, or a frozen copy of one.
+    case removedOrFrozen
+    /// A model that holds the one written to, however far down.
+    case holdsItsHolder
+
+    /// `inside`: the type of the new model, for a property that holds a single one.
+    func message(place: String, inside: String? = nil) -> String {
+        switch (self, inside) {
+        case let (.removedOrFrozen, inside?):
+            "A removed model can't be stored in \(place), not inside a new \(inside) either: it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef."
+        case (.removedOrFrozen, nil):
+            "A removed model, or a frozen snapshot of one, can't be stored in \(place): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef."
+        case (.holdsItsHolder, _):
+            "A model can't be stored in \(place) when it already holds that model, directly or through others: it would hold itself. Point at it with @ModelRef instead."
+        }
+    }
+}
+
+/// Why `model`, about to be registered as a child of `holder`, can't be stored there, or nil.
+/// - A removed model somewhere inside it: a new model's own state is copied when it's
+///   anchored, which would bring the removed one back.
+/// - A model that already holds `holder`. The values would then contain themselves, and a walk
+///   over them (activation, a frozen copy, a diff) would never end. The root counts as holding
+///   every model of its tree, its dependency models too: as a child of one it would be its own
+///   ancestor.
+///
+/// Only looks into the values of models that aren't anchored: what an anchored one holds was
+/// checked when it was stored. Call with `holder`'s hierarchy lock held.
+func unstorableModel<M: Model>(in model: M, for holder: AnyContext) -> UnstorableModel? {
+    let source = model.modelContext._source
+    guard !source._isLive else { return nil }
+    if let context = source.reference.context {
+        return context === holder.rootParent || context.holdsLocked(holder) ? .holdsItsHolder : nil
+    }
+    guard !source.reference.hasLazyContextCreator else { return nil }
+    var finder = UnstorableModelFinder(value: model, holder: holder)
+    model.visit(with: &finder, includeSelf: false)
+    return finder.found
+}
+
+private struct UnstorableModelFinder<Value: ModelContainer>: _ModelVisitor {
+    typealias State = Value
+    let value: Value
+    let holder: AnyContext
+    private(set) var found: UnstorableModel?
+
+    init(value: Value, holder: AnyContext) {
+        self.value = value
+        self.holder = holder
+    }
+
+    private mutating func check<T: Model>(_ child: T) {
+        guard found == nil, !child.modelContext._source._isLive else { return }
+        found = child.lifetime == .destructed ? .removedOrFrozen : unstorableModel(in: child, for: holder)
+    }
+
+    private mutating func check<T: ModelContainer>(in container: T) {
+        guard found == nil else { return }
+        var finder = UnstorableModelFinder<T>(value: container, holder: holder)
+        container.visit(with: &finder, includeSelf: false)
+        found = finder.found
+    }
+
+    mutating func visit<T: Model>(path: WritableKeyPath<Value, T>) {
+        check(value[keyPath: path])
+    }
+
+    mutating func visit<T: ModelContainer>(path: WritableKeyPath<Value, T>) {
+        check(in: value[keyPath: path])
+    }
+
+    mutating func visitCollection<C: MutableCollection>(path: WritableKeyPath<Value, C>)
+        where C: Sendable, C.Element: Model & Identifiable & Sendable, C.Index: Sendable, C.Element.ID: Sendable {
+        for element in value[keyPath: path] { check(element) }
+    }
+
+    mutating func visitContainerCollection<C: MutableCollection>(path: WritableKeyPath<Value, C>)
+        where C.Element: ModelContainer & Identifiable & Sendable, C: Sendable, C.Index: Sendable, C.Element.ID: Sendable {
+        for element in value[keyPath: path] { check(in: element) }
     }
 }

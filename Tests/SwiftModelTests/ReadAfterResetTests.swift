@@ -44,7 +44,7 @@ struct ReadAfterResetTests {
 
     private func resetAfterTimeToLive(_ model: RarRow) {
         let reference = model.modelContext._source.reference
-        _ = reference.clear(ifGeneration: reference.generation, removedAt: LastSeenReleaseQueue.monotonicNanoseconds())
+        _ = reference.clear(removedAt: LastSeenReleaseQueue.monotonicNanoseconds())
     }
 }
 

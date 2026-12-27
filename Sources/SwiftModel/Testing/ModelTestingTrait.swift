@@ -446,8 +446,8 @@ private func _withExclusions(
 ///     this scope, as for `.modelTesting(excluding:)`.
 ///   - including: Properties and storage keys that are reported in this scope even though
 ///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
-///     test. Added to the enclosing scope's.
+///   - diagnostics: Extra reports to turn on, recorded as warnings that don't fail the
+///     test (`.racyReads`, on by default, does). Added to the enclosing scope's.
 ///   - body: The test body. Call `withAnchor()` inside to connect a model to the scope.
 ///
 /// Exclusions stack like the trait's: the innermost scope that names a property wins.
@@ -465,58 +465,6 @@ public func withModelTesting(
 ) async rethrows {
     try await _withModelTestingImpl(
         modifier: exhaustivity,
-        dependencies: dependencies,
-        excluding: excluding,
-        including: including,
-        diagnostics: diagnostics,
-        fileID: fileID, filePath: filePath, line: line, column: column,
-        body
-    )
-}
-
-/// Creates an inline model-testing scope with an exhaustivity modifier.
-///
-/// The modifier is applied on top of the enclosing scope's exhaustivity, so nested
-/// calls compose rather than reset:
-///
-/// ```swift
-/// @Suite(.modelTesting(exhaustivity: .removing(.events)))
-/// struct MyTests {
-///     @Test func example() async {
-///         await withModelTesting(exhaustivity: .removing(.tasks)) {
-///             // exhaustivity = .full − .events − .tasks
-///             let model = MyModel().withAnchor()
-///             await expect { model.state == .ready }
-///         }
-///     }
-/// }
-/// ```
-///
-/// - Parameters:
-///   − modifier: Applied on top of the enclosing scope's exhaustivity.
-///   - dependencies: A closure to override dependencies for all models anchored in this scope.
-///   - excluding: Properties and storage keys whose unasserted writes are not reported in
-///     this scope.
-///   - including: Properties and storage keys that are reported in this scope even though
-///     an enclosing scope or `@ModelExcluded` excludes them.
-///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
-///     test. Added to the enclosing scope's.
-///   - body: The test body. Call `withAnchor()` inside to connect a model.
-@available(*, deprecated, renamed: "withModelTesting(exhaustivity:dependencies:excluding:including:diagnostics:fileID:filePath:line:column:_:)", message: "Pass the exhaustivity with its label: withModelTesting(exhaustivity: .off) { … }")
-public func withModelTesting(
-    _ modifier: Exhaustivity,
-    dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
-    excluding: [AnyKeyPath & Sendable] = [],
-    including: [AnyKeyPath & Sendable] = [],
-    diagnostics: ModelTestingDiagnostics = [],
-    fileID: StaticString = #fileID,
-    filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column,
-    _ body: @Sendable () async throws -> Void
-) async rethrows {
-    try await _withModelTestingImpl(
-        modifier: modifier,
         dependencies: dependencies,
         excluding: excluding,
         including: including,
@@ -580,7 +528,10 @@ private func _withModelTestingImpl(
         diagnostics: diagnostics.apply(to: parentDiagnostics),
         exhaustionNote: exhaustionNote
     )
-    let execBox = _makeTestExecutorBox()
+    guard let execBox = _makeTestExecutorBox() else {
+        reportIssue(_testExecutorUnavailableMessage, fileID: fileID, filePath: filePath, line: line, column: column)
+        return
+    }
     defer { _retireTestExecutorBox(execBox) }
     var testQueue = BackgroundCallQueue()
     testQueue.testExecutorBox = execBox
@@ -605,6 +556,9 @@ private func _withModelTestingImpl(
 /// trait argument. Calling `withAnchor()` inside the test body automatically connects the
 /// model and enables the global `expect { }`, `require(_:)`, and `withExhaustivity(_:_:)`
 /// functions.
+///
+/// Model tests run on macOS 15, iOS 18, tvOS 18 and watchOS 11 or later, and on Linux.
+/// Elsewhere the trait reports an issue instead of running the test.
 ///
 /// You do not usually reference `ModelTestingTrait` by name — use the `.modelTesting`
 /// factory on `Trait` instead.
@@ -664,7 +618,10 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
         // the process's stacks sampled (see `_StallWatchdog`).
         let stallToken = _StallWatchdog.shared?.testStarted(name: ExhaustivityAudit.TestInfo(test).id)
         defer { if let stallToken { _StallWatchdog.shared?.testEnded(stallToken) } }
-        let execBox = _makeTestExecutorBox()
+        guard let execBox = _makeTestExecutorBox() else {
+            reportIssue(_testExecutorUnavailableMessage)
+            return
+        }
         defer { _retireTestExecutorBox(execBox) }
         let waitLog = _TestWaitLog()
         var testQueue = BackgroundCallQueue()
@@ -683,15 +640,13 @@ extension ModelTestingTrait: TestScoping, TestTrait, SuiteTrait {
             // violating predicate that doesn't react to model state. In all
             // three the test should fail explicitly rather than hang.
             //
-            // When the executor drive is active (`execBox != nil`, flag on,
-            // macOS 15+), the cap is an INACTIVITY WATCHDOG keyed on this test's
+            // The cap is an INACTIVITY WATCHDOG keyed on this test's
             // own executor activity rather than an absolute deadline: under
             // full-parallel a healthy test's jobs queue behind hundreds on the
             // shared drain queue, so wall-clock-to-drain legitimately exceeds an
             // absolute 30 s — but the test is still making progress. The
             // watchdog resets its window on every executor advance and only
-            // fires after a full window of NO activity (a genuine stall). Flag
-            // off ⇒ `activityProbe` is nil ⇒ the original absolute cap, unchanged.
+            // fires after a full window of NO activity (a genuine stall).
             // The probe is the union of every progress conduit this test's
             // work can flow through: the drain executor (enqueues/completions)
             // AND the scope's `progressNs` (model activity, main/background
@@ -756,7 +711,7 @@ extension ExhaustivityAudit.TestInfo {
 ///
 /// **Cancellation propagation**: when the timer fires, `cancelAll()` cancels
 /// the body task. The body's wait primitives (`TestAccess.awaitPredicate`,
-/// `TestAccess.awaitQuietWindow`, `callQueueWaitUntilIdle`,
+/// `callQueueWaitUntilIdle`,
 /// `callQueueWaitForCurrentItems`) all use `withTaskCancellationHandler` to
 /// resume their parked continuations on cancellation — so the body actually
 /// unwinds rather than hanging while we record an issue.
@@ -780,8 +735,7 @@ extension ExhaustivityAudit.TestInfo {
 ///   this test's most recent progress (executor enqueue/completion, or `now`
 ///   while busy). The timer fires `seconds` after the *last* observed activity,
 ///   so a slow-but-progressing test under load never trips; only `seconds` of
-///   genuine inactivity does. Nil ⇒ the original absolute deadline (flag-off /
-///   pre-macOS-15 path, unchanged).
+///   genuine inactivity does. Nil ⇒ an absolute deadline.
 @Sendable
 package func _withTestTimeout<R: Sendable>(
     seconds: Double,
@@ -900,11 +854,15 @@ package func _withTestTimeout<R: Sendable>(
         case .cancelled:
             throw CancellationError()   // unreachable: filtered above
         case .timeout(let kind):
+            // The limit that fired says little about when: a window starts over with every
+            // activity, so a test can run for minutes before it goes quiet for 30 s.
+            let elapsedSeconds = Double(monotonicNanoseconds() &- startNs) / 1_000_000_000
+            let elapsed = _wholeSeconds(elapsedSeconds)
             if reportIssueOnTimeout {
                 _StallWatchdog.shared?.requestReport(reason: "[TRAIT timeout] test=\"\(testTag)\"")
                 switch kind {
                 case .window:
-                    let what = activityProbe == nil ? "ran for more than \(seconds) s" : "did nothing for \(seconds) s"
+                    let what = activityProbe == nil ? "ran for more than \(seconds) s" : "did nothing for \(seconds) s, \(elapsed) after it started"
                     reportIssue(
                         "[TRAIT timeout] test=\"\(testTag)\" \(what). " +
                         "A correct test should complete in milliseconds even under heavy CI load. " +
@@ -915,7 +873,7 @@ package func _withTestTimeout<R: Sendable>(
                 case .absoluteCeiling:
                     let ceilingSeconds: Double = seconds * Double(_traitAbsoluteCeilingMultiple)
                     var message = "[TRAIT timeout — ABSOLUTE CEILING] test=\"\(testTag)\" ran "
-                    message += "\(ceilingSeconds)s without completing, and the inactivity watchdog "
+                    message += "\(ceilingSeconds) s of machine time (\(elapsed) on the clock) without completing, and the inactivity watchdog "
                     message += "never fired. That combination is diagnostic: the executor reported "
                     message += "itself busy the whole time. Usually a task never stopped running: a "
                     message += "busy loop, such as a timer loop sleeping on a clock that returns at "
@@ -928,14 +886,14 @@ package func _withTestTimeout<R: Sendable>(
                     )
                 case .allowance:
                     reportIssue(
-                        "[TRAIT timeout] test=\"\(testTag)\" was still running shortly before its " +
+                        "[TRAIT timeout] test=\"\(testTag)\" was still running after \(elapsed), shortly before its " +
                         "\(_wholeSeconds(allowanceSeconds ?? 0)) allowance (SWIFT_MODEL_TEST_ALLOWANCE), so it is failed " +
                         "here, while the failure can still say where it was.\(stuck)",
                         fileID: fileID, filePath: filePath, line: line, column: column
                     )
                 }
             }
-            throw _TestTimeoutError(testTag: testTag, seconds: seconds)
+            throw _TestTimeoutError(testTag: testTag, kind: kind, seconds: seconds, elapsedSeconds: elapsedSeconds)
         }
     }
 }
@@ -1017,9 +975,22 @@ final class _LastResortReport: @unchecked Sendable {
     }
 }
 
-package struct _TestTimeoutError: Error, Equatable {
+package struct _TestTimeoutError: Error, Equatable, CustomStringConvertible {
     package let testTag: String
+    package let kind: _TimeoutKind
+    /// The inactivity window (or, without one, the time limit).
     package let seconds: Double
+    /// How long the test had run when it timed out.
+    package let elapsedSeconds: Double
+
+    package var description: String {
+        let reason = switch kind {
+        case .window: "the limit is \(seconds) s without activity"
+        case .allowance: "it was close to its SWIFT_MODEL_TEST_ALLOWANCE"
+        case .absoluteCeiling: "it never stopped being busy"
+        }
+        return "Test \"\(testTag)\" timed out after \(_wholeSeconds(elapsedSeconds)): \(reason)"
+    }
 }
 
 #if canImport(Dispatch)
@@ -1203,52 +1174,6 @@ extension Trait where Self == ModelTestingTrait {
     /// }
     /// ```
     ///
-    /// Pass an `Exhaustivity` (from `Exhaustivity.adding(_:)` / `.removing(_:)`) as the
-    /// first argument to compose with the enclosing scope's exhaustivity:
-    ///
-    /// ```swift
-    /// @Suite(.modelTesting(exhaustivity: .removing(.events)))   // → .full − .events
-    /// struct MyTests {
-    ///     @Test(.modelTesting(exhaustivity: .removing(.tasks))) // → (.full − .events) − .tasks
-    ///     func example() async { }
-    /// }
-    /// ```
-    ///
-    /// - Parameters:
-    ///   - modifier: An `Exhaustivity` to apply relative to the enclosing scope.
-    ///   - dependencies: A closure to override dependencies for the model.
-    ///   - excluding: Properties whose writes exhaustivity must not report in this scope:
-    ///     `\SomeModel.property` (on every instance of that model type) or a storage key such as
-    ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
-    ///   - including: Properties whose writes exhaustivity must report in this scope, even
-    ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
-    ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
-    @available(*, deprecated, renamed: "modelTesting(exhaustivity:dependencies:excluding:including:diagnostics:)", message: "Pass the exhaustivity with its label: .modelTesting(exhaustivity: .off)")
-    public static func modelTesting(
-        _ modifier: Exhaustivity,
-        dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },
-        excluding: (AnyKeyPath & Sendable)...,
-        including: (AnyKeyPath & Sendable)...,
-        diagnostics: ModelTestingDiagnostics = []
-    ) -> Self {
-        Self(modifier: modifier, dependencies: dependencies, excluding: excluding, including: including, diagnostics: diagnostics)
-    }
-
-    /// Activates model testing infrastructure for the test function or suite.
-    ///
-    /// When applied to a `@Test` or `@Suite`, calling `withAnchor()` inside the test body
-    /// automatically connects the model to the testing infrastructure. Use the global
-    /// `expect { }` function for exhaustive assertions:
-    ///
-    /// ```swift
-    /// @Test(.modelTesting) func example() async {
-    ///     let model = CounterModel().withAnchor()
-    ///     model.incrementTapped()
-    ///     await expect { model.count == 1 }
-    /// }
-    /// ```
-    ///
     /// Apply to a base suite to share the setting across all tests:
     ///
     /// ```swift
@@ -1272,8 +1197,9 @@ extension Trait where Self == ModelTestingTrait {
     ///     `\EnvironmentKeys.widthPerTime`. Innermost scope wins; see the Testing guide.
     ///   - including: Properties whose writes exhaustivity must report in this scope, even
     ///     when `@ModelExcluded`, a storage key's `excluded:` or an enclosing `excluding:` says otherwise.
-    ///   - diagnostics: Extra reports to turn on, recorded as warnings that never fail the
-    ///     test, such as `.skippedAssertions` or `.settleDiscards`. Added to the enclosing scope's.
+    ///   - diagnostics: Extra reports to turn on, recorded as warnings that don't fail the
+    ///     test, such as `.skippedAssertions` or `.settleDiscards` (`.racyReads`, on by default,
+    ///     does). Added to the enclosing scope's.
     public static func modelTesting(
         exhaustivity: Exhaustivity = .inherited,
         dependencies: @escaping @Sendable (inout ModelDependencies) -> Void = { _ in },

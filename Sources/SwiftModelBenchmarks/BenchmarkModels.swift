@@ -104,7 +104,7 @@ extension BenchItem: BenchItemProtocol {}
 // MARK: - Source-location keys
 
 /// Memoize keys and keyed cancellables: a `@Memoized` property (keyed by its name), the
-/// same memoize keyed by call site as the deprecated key-less `memoize { }` did, and keyed
+/// same memoize keyed by call site, and keyed
 /// cancellables, where a `FileAndLine` is hashed and compared per use.
 @Model struct BenchSourceKeys {
     var value = 1

@@ -174,7 +174,7 @@ struct TransitionsFailureTests {
     /// because the FIFO front presents `true` and the predicate `!model.isLoading` fails.
     @Test("asserting final value before intermediate: expect times out")
     func assertFinalBeforeIntermediate() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .adding(.transitions)) {
                     let model = LoadingModel().withAnchor()

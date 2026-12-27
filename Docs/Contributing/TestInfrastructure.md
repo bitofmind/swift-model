@@ -44,13 +44,12 @@ The cap is an inactivity window (`_DrainTestExecutor.watchdogActivityNs`). A que
 
 A thread takes SwiftModel's locks in this order (`LockRank` in `LockOrder.swift`):
 
-1. `TestAccess.lock`, the test harness's record of the model. Tests only.
-2. `AnyContext.lock`, one per model tree.
-3. `Context.Reference.lock`, one per model.
+1. `AnyContext.lock`, one per model tree. `TestAccess.lock`, which guards the test harness's
+   record of the model, is the same lock.
+2. `Context.Reference.lock`, one per model.
 
-It may re-enter a lock it already holds. Code that takes the tree lock and might write a
-property, or run user code that does, calls `acquireWriteLock()` first, as
-`Context.transaction` does.
+It may re-enter a lock it already holds. The writers' `acquireWriteLock()` calls date from
+when the test harness had a lock of its own; now they only re-enter the tree lock.
 
 `SWIFT_MODEL_LOCK_ORDER=trap` checks this on every acquisition and stops at the first one
 out of order. `scripts/test` and CI's macOS jobs set it (Apple platforms only: elsewhere
@@ -59,8 +58,8 @@ on: use it to survey a change. A wrong order is found on one thread, every run, 
 the race that turns it into a deadlock, but only on code paths a test runs. When it's off,
 the locks are plain `NSRecursiveLock`s.
 
-Not checked: the order between two trees' locks (a model grafted into another tree keeps
-its own lock), and the small leaf locks (`racyLock`, `parentsLock`, `LockedValue`, …).
+Not checked: the order between two trees' locks (code run by one
+tree can write to another), and the small leaf locks (`racyLock`, `parentsLock`, `LockedValue`, …).
 
 ## Global-job routing (`GlobalJobRouting.swift`)
 
@@ -75,24 +74,25 @@ A routed job runs with the global executor as its task executor, not ours: run o
 
 The floor took away an ordering that `Task.megaYield` depends on. `TestClock.advance` and `ImmediateClock` yield through `.background` detached tasks between steps, so that a sleeper the clock just woke can run and sleep again before the clock looks for the next one. Throttled at background QoS, those yields always lost to the model's work. At default QoS they could win, and `advance(by: .seconds(6))` then delivered two of a 1 s timer's six ticks (the Standups example's `RecordMeetingTests`, about 1 run in 700). So a routed job below `.medium` priority is now held until the test's own executor work is idle (`releaseHeldLowPriority`), or until 512 of its jobs have finished since, so a busy loop delays it but can't starve it. The order is then decided by the executor, not by thread scheduling. `TestClockAdvanceTickTests` gives the timer's tick several hops, which fails about 14 runs in 20 without the hold.
 
+The floor also has to follow the task past its first `await`. A routed task that calls `Task.yield` is put back on the cooperative pool's queue for the task's own priority, and the enqueue hook runs only once that queue does, with no current task and on an unmarked thread, so the job can be neither routed nor counted. Awaiting a task raises its priority, so this showed only when a `megaYield` task yielded before the test body reached `.value`: its resume then sat on the background queue, which on a CI runner under TSan got no thread for up to 73 s, while served time (default priority) ran on and the trait failed the test for doing nothing. So a low-priority routed task is raised to default priority before it runs (`_raiseLowPriorityTask`). `GlobalJobRoutingTests.routedLowPriorityTaskStaysAtDefaultQoSAfterYield` forces that order.
+
 The background-call drain task is not routed (`_GlobalJobRouting.bypass`). The drive already waits on that queue (`isIdle`), and counting its jobs as executor work put them in `_globalOutstanding`, which kept `expect`'s global-quiescence fail gate busy: tests that fail at the fixpoint waited until the end of the run (iOS 26 simulator: suite 55 s → 321 s; macOS 15 CI hit the job limit). Only the calls it delivers run with the test's box set, so the tasks they wake are still attributed. Jobs enqueued from outside any test (timer threads for real `Task.sleep`, GCD callbacks, the main actor) go to the global executor as before. `SWIFT_MODEL_ROUTE_GLOBAL_JOBS=0` turns the routing off, to compare. A hook installed earlier is chained: jobs we don't route go to it.
 
 ## Signal-handler runs (`onSignal`, `onTeardown`)
 
 A handler's run is never hosted by its own model: the model may be removed mid-run, or already be gone for the final `.removed` call. Under `.modelTesting` runs are registered in `TestAccess.signalWork` (a `Cancellations` owned by the test, never sealed with the tree) and spawned on the executor captured when the handler was registered. So the drive and `settle()` see them (`hasPendingStartWork`), and `checkExhaustion(checkTasks:)` reports them. At scope exit, `beginHarnessTeardown()` makes `SignalHandler.onCancel` defer its removal call (`deferRemovalCall`). The deferred calls start after the exhaustion check and `onRemoval()`, get driven to quiescence, and then `cancelSignalWorkAndAwaitUnwind` cancels what's left and waits for it to unwind (bounded by the drive, not wall-clock).
 
-## `GlobalTickScheduler` (GTS) — settle's deadline source
+## `GlobalTickScheduler` (GTS) — the deadline source
 
-`Sources/SwiftModel/Internal/GlobalTickScheduler.swift` is the GCD-backed deadline scheduler that every wait primitive (`expect`, `settle`, `waitUntil`, the per-test trait cap) routes through. Key design points worth knowing before touching it:
+`Sources/SwiftModel/Internal/GlobalTickScheduler.swift` is the GCD-backed deadline scheduler behind the trait's limits, `waitUntil`'s polling and the drive's sleeps. It decides *when to look again*, never whether a wait passes or fails: that is the drive's verdict.
 
 - **One-shot timer source, not periodic.** The timer is armed for the soonest pending deadline; after each fire it re-arms to the next-soonest, or stops if no deadlines remain. Zero idle CPU; natural coalescing when many deadlines cluster within tens of ms.
-- **Timer fires at `.userInitiated` QoS** so deadlines surface promptly regardless of cooperative-pool load.
-- **Per-callback execution priority.** Each scheduled entry carries a `CallbackPriority`:
-  - `.responsive` (default) — callback runs inline on the timer's `.userInitiated` GCD queue. Used for the 30 s trait cap, polling (`waitUntil`), and `expect`'s 5 s budget callback. `expect` is purely reactive, so a wall-clock fast-fail at the budget is the correct signal — if the predicate hasn't been re-evaluated by then, the test is genuinely stuck.
-  - `.deferential` — callback hops to `DispatchQueue.global(qos: .background)` before executing. Used by **in-test** settle's quiet-window check. The failure signal should only fire once higher-priority cooperative-pool work has drained — otherwise we'd declare "stuck" based on wall-clock without consulting the scheduler signal we built the mechanism to listen for. Under parallel test execution, fast-fail on wall-clock provides no benefit (the test slot would have been busy with other tests' work regardless), so deferring to `.background` is strictly an improvement. Predicate evaluation itself stays inline on every `_noteActivity`, so the happy-path latency is unchanged.
-- **Cleanup settle uses `.responsive`** — by the time `checkExhaustion` runs, `cancelAllRecursively` has torn down active tasks and the 200 ms cleanup window absorbs cancel-handler writes naturally. Deferring here would stall every test's teardown behind the `.background` queue's drain cadence, producing visible test-bunching clusters.
-- **No load-aware scaling, no multipliers.** `GTS` doesn't track or apply a `load_factor`. Adaptation under load lives entirely in the OS scheduler's QoS prioritisation of `.background` work. This is deliberate — earlier iterations with scaling caused either feedback loops (2024 "congestion debt") or fragile one-spike-pins-a-deadline-for-seconds patterns.
-- **Diagnostic tracing**: set `SWIFT_MODEL_GTS_TRACE=1` to write per-event logs to `/tmp/swift-model-gts-trace.log` and `/tmp/swift-model-settle-trace.log`. Tags every `schedule`, `armTimer`, `fire`, `_quietDeadline` call with absolute monotonic-ns timestamps for correlating settle latency with GTS scheduling.
+- **Timer fires at `.userInitiated` QoS**, and callbacks run inline on its queue, so deadlines surface promptly regardless of cooperative-pool load.
+- **Diagnostic tracing**: set `SWIFT_MODEL_GTS_TRACE=1` to write per-event logs to `/tmp/swift-model-gts-trace.log`.
+
+## No test executor, no model testing
+
+`expect`, `require` and `settle` take their verdict from the per-test executor (`_DrainTestExecutor`), which needs macOS 15, iOS 18, tvOS 18 or watchOS 11, or Linux. Before 2.0, older systems and WASM fell back to guessing from the wall clock. Now `.modelTesting` and `withModelTesting` report an issue there and don't run the test (`_testExecutorUnavailableMessage`). The library, and tests that use it, must still *compile* for WASM and for older deployment targets.
 
 ## Known load-sensitive tests under extreme parallel stress
 
@@ -141,11 +141,11 @@ The remaining flake surface is tests where the assertion's success depends on a 
 
   • `MemoizeDirtyObservationTests.testDirtyPathWithOnModifyCallback` — `#expect(updateCount.value >= 1)` after a 5 s poll for a memoize-coalesced `performUpdate` to fire its `onModify` callback.
   • `MemoizeTests.testMemoizeWithNestedModelMutations` (`.accessCollector`) and `testMemoizeWithBranchingDependencies_WithAnchor` (`.observationRegistrar`) — both wait on `expect` that the memoize's recompute has settled to the expected final value after rapid-fire mutations. Under parallel-test load the coalesced `performUpdate` Task and the test's `expect` evaluator interleave in ways that can let the predicate see partial state; rate ~1–2/100 at x100 parallel.
-  • `StandupsTests.testRecordTranscript` / `testSpeechRecognitionFailure_Continue` (Examples/Standups) — `await clock.advance(by: .seconds(6))` releases 6 timer wake-ups at once; under x1000 saturation the 6 tick-processing steps don't all get CPU slots before the next `expect`'s budget expires.
+  • `StandupsTests.testRecordTranscript` / `testSpeechRecognitionFailure_Continue` (Examples/Standups) — `await clock.advance(by: .seconds(6))` releases 6 timer wake-ups at once; under x1000 saturation the 6 tick-processing steps don't all get CPU slots before the next `expect` fails.
   • `DualRegistrarTests.testObservedStreamWithModelAccessingObservable` — Observable interop, not officially supported. Listed for completeness; expected to flake.
   • `UpdateStreamTests.testRaceVariant` (and `testRace`) — two unstructured `Task {}` (one writes `count = 7`, one starts a `forEach(Observed)` collector) racing the Observed registration gap; asserts convergence (`counts.last == 7`). A lost update in the gap (rare, ~per-1000) fails it. Pre-existing on both flag states; not specific to the executor-drive.
 
-These are a small remnant of a much larger tail that the executor-drive removed: on the legacy wall-clock path (which now survives only as the automatic fallback for test hosts that can't run the drive — pre-macOS-15 / pre-iOS-18 / older Swift / WASM), the dev-machine `--parallel` flake population was ~5–10× larger. The drive is the unconditional default wherever it can run; there is no opt-out flag. See `Docs/Contributing/TestDeterminismHistory.md`.
+These are a small remnant of a much larger tail that the executor-drive removed: on the wall-clock path that 2.0 removed, the dev-machine `--parallel` flake population was ~5–10× larger. See `Docs/Contributing/TestDeterminismHistory.md`.
 
 When investigating new load flakes, check first whether the test matches this pattern (asserting a property whose truth requires N cooperative-pool slots to land within a fixed wall-clock budget, or relying on coalescing/observation timing that the cooperative scheduler doesn't guarantee) before chasing a library bug.
 

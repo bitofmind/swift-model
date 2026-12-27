@@ -80,8 +80,8 @@ final class SignalHandler: ModelCancellable, InternalCancellable, @unchecked Sen
     }
 
     @discardableResult
-    func cancel(for key: some Hashable & Sendable, cancelInFlight: Bool) -> Self {
-        cancellations?.cancel(self, for: key, cancelPrevious: cancelInFlight)
+    func cancel(for key: some Hashable & Sendable, cancelPrevious: Bool) -> Self {
+        cancellations?.cancel(self, for: key, cancelPrevious: cancelPrevious)
         return self
     }
 

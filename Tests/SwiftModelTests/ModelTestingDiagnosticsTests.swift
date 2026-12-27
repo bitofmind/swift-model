@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import SwiftModel
 
-/// Collects the diagnostics a scope records as known issues. Real failures still fail the test.
+/// Collects the diagnostics a scope records, `.racyReads` failures included, which then don't
+/// fail the test. Other failures still do.
 private final class DiagnosticsReporter: @unchecked Sendable {
     private let lock = NSLock()
     private var _known: [String] = []
@@ -75,6 +76,40 @@ private final class DiagnosticsReporter: @unchecked Sendable {
 }
 
 #if canImport(Dispatch)
+/// Its work runs from the start: the actions only wake it.
+@Model private struct WakingModel {
+    var value = 0
+    let gate: Gate
+    let wakes = AsyncStream<Void>.makeStream()
+
+    enum Event { case wake }
+
+    func onActivate() {
+        node.forEach(wakes.stream) { _ in
+            gate.wait()
+            value = 1
+        }
+        node.forEach(node.events(matching: .wake)) { _ in
+            gate.wait()
+            value = 1
+        }
+    }
+
+    /// Writes nothing and starts no task itself.
+    func wake() { if value == 0 { wakes.continuation.yield() } }
+
+    func sendWake() -> Bool {
+        guard value == 0 else { return false }
+        node.send(.wake)
+        return true
+    }
+
+    /// Reads `value` for the test.
+    func isWaiting() -> Bool { value == 0 }
+
+    func run(_ body: () -> Void) { body() }
+}
+
 /// Starts work in `onActivate`, then reads the property that work writes.
 @Model private struct ActivationReader {
     var value = 0
@@ -151,8 +186,10 @@ private func report(
 ) async -> DiagnosticsReporter {
     let reporter = DiagnosticsReporter()
     await _KnownIssueObserver.$current.withValue({ reporter.record($0) }) {
-        await withModelTesting(exhaustivity: exhaustivity, diagnostics: diagnostics) {
-            await body()
+        await _RacyReads.$failureObserver.withValue({ reporter.record($0) }) {
+            await withModelTesting(exhaustivity: exhaustivity, diagnostics: diagnostics) {
+                await body()
+            }
         }
     }
     return reporter
@@ -468,6 +505,108 @@ struct ModelTestingDiagnosticsTests {
             await expect { model.value == 1 && model.other == 1 }
         }
         #expect(reporter.known.isEmpty)
+    }
+
+    @Test func racyReadsIgnoresActionReadingBeforeWakingRunningWork() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let gate = Gate()
+            let model = WakingModel(gate: gate).withAnchor()
+            model.wakes.continuation.yield()
+            model.wake()
+            gate.open()
+            gate.open()
+            await expect { model.value == 1 }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func racyReadsIgnoresActionReadingBeforeSendingAnEvent() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let gate = Gate()
+            let model = WakingModel(gate: gate).withAnchor()
+            model.wakes.continuation.yield()
+            _ = model.sendWake()
+            gate.open()
+            gate.open()
+            await expect { model.value == 1 && model.didSend(.wake) }
+        }
+        #expect(reporter.known.isEmpty)
+    }
+
+    @Test func racyReadsFlagsQueriesOfRunningWork() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let gate = Gate()
+            let model = WakingModel(gate: gate).withAnchor()
+            model.wakes.continuation.yield()
+            _ = model.isWaiting()
+            gate.open()
+            await expect { model.value == 1 }
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("WakingModel.value was read outside expect") })
+    }
+
+    /// The method returns nothing, but the closure it calls is the test's.
+    @Test func racyReadsFlagsATestClosureCalledByTheModel() async {
+        let reporter = await report(diagnostics: .racyReads) {
+            let gate = Gate()
+            let model = WakingModel(gate: gate).withAnchor()
+            model.wakes.continuation.yield()
+            model.run { _ = model.value }
+            gate.open()
+            await expect { model.value == 1 }
+        }
+        guard racyReadsSupported else { return }
+        #expect(reporter.known.contains { $0.contains("WakingModel.value was read outside expect") })
+    }
+
+    /// A wait reads until its condition holds: the value it sees first can't mislead the test.
+    /// The condition opens the gate after its first read, so the work always changes the value
+    /// after that read.
+    @Test func racyReadsIgnoresWaits() async {
+        let polling = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            let isLoaded = { @Sendable in defer { gate.open() }; return model.value == 1 }
+            model.load(after: gate)
+            try? await waitUntil(isLoaded())
+            await expect { model.value == 1 }
+        }
+        #expect(polling.known.isEmpty)
+
+        let observing = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            try? await waitUntil { defer { gate.open() }; return model.value == 1 }
+            await expect { model.value == 1 }
+        }
+        #expect(observing.known.isEmpty)
+
+        let value = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            _ = try? await waitFor { defer { gate.open() }; return model.value == 1 ? model.value : nil }
+            await expect { model.value == 1 }
+        }
+        #expect(value.known.isEmpty)
+    }
+
+    @Test func racyReadsFailsTheTest() async {
+        guard racyReadsSupported else { return }
+        await withKnownIssue {
+            await withModelTesting(diagnostics: .racyReads) {
+                let model = RacyModel().withAnchor()
+                let gate = Gate()
+                model.load(after: gate)
+                _ = model.value
+                gate.open()
+                await expect { model.value == 1 }
+            }
+        } matching: { issue in
+            issue.severity == .error && issue.description.contains("RacyModel.value was read outside expect")
+        }
     }
 
     @Test func racyReadsIgnoresReadsInOnActivate() async {

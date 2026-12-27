@@ -567,7 +567,7 @@ struct UpdateStreamTests {
 /// Observes a child model returned directly (not via property read) from the Observed closure.
 @Model private struct ReturnModelModel {
     var child = ChildModel()
-    var childSnapshots: [ChildModel] = []
+    @ModelRef var childSnapshots: [ChildModel] = []
 
     func onActivate() {
         node.forEach(Observed(initial: true) { child }) { snap in
@@ -750,7 +750,7 @@ struct UpdateStreamTests {
 
 @Model private struct DescendantObserverModel {
     var child = DeepChildModel()
-    var snapshots: [DeepChildModel] = []
+    @ModelRef var snapshots: [DeepChildModel] = []
 
     func onActivate() {
         node.forEach(Observed(initial: true) { child }) { snap in

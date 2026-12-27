@@ -38,8 +38,12 @@ extension ModelContainer {
         transformModel(with: MakeInitialTransformer())
     }
 
-    var initialDependencyCopy: Self {
-        transformModel(with: MakeInitialDependencyCopyTransformer())
+    /// A copy whose models, at every level, have their initial state and a Reference that no
+    /// context has taken. A removed model anchored again keeps its identity. A copy of a
+    /// dependency model must not: one tree can hold several copies of a default, each with its
+    /// own overrides.
+    func unclaimedCopy(keepsRemovedIdentity: Bool) -> Self {
+        transformModel(with: UnclaimedCopyTransformer(keepsRemovedIdentity: keepsRemovedIdentity))
     }
 
     func reduceValue<Reducer: ValueReducer>(with reducer: Reducer.Type, initialValue: Reducer.Value) -> Reducer.Value {
@@ -75,8 +79,10 @@ private struct MakeInitialTransformer: ModelTransformer {
             // Snapshot or anchored model: copy state into a fresh Reference so the copy is
             // independent of the original — the original's state is zeroed after TTL,
             // which would otherwise corrupt any undo baseline that shares the same Reference.
-            guard !ref._stateCleared else { return }
-            let newRef = Context<M>.Reference(modelID: ref.modelID, state: ref.state)
+            // Read under the lock that guards the state, as `makeFrozen` does: undo copies live
+            // children while other threads write them.
+            guard let state = ref.withHierarchyLockIfLive({ ref._stateCleared ? nil : ref.state }) else { return }
+            let newRef = Context<M>.Reference(modelID: ref.modelID, state: state)
             var mc = model.modelContext
             mc._source = _ModelSourceBox(reference: newRef)
             model.modelContext = mc
@@ -91,59 +97,18 @@ private struct MakeInitialTransformer: ModelTransformer {
     }
 }
 
-private struct MakeInitialDependencyCopyTransformer: ModelTransformer {
+private struct UnclaimedCopyTransformer: ModelTransformer {
+    let keepsRemovedIdentity: Bool
+
     func transform<M: Model>(_ model: inout M) -> Void {
-        let src = model.modelContext._source
-        let originalRef = src.reference
-
-        // Prefer genesis state when available — matching reserveOrFork() — so that a fresh
-        // dependency copy always starts from the clean initial state, not from mutations
-        // made by a concurrently-running test that has the same static `testValue` anchored.
-        //
-        // Genesis is resolved BEFORE any `shallowCopy`, and that ordering is load-bearing
-        // for more than efficiency. `shallowCopy` freezes an anchored model by reading its
-        // state under **that model's** hierarchy lock (`makeFrozen` →
-        // `Reference.withHierarchyLockIfLive`). A shared `static let` dependency value is
-        // routinely anchored in a *different* tree, so that is a foreign lock — and this
-        // transformer runs inside `AnyContext.dependency(for:)`, which already holds its
-        // own tree's hierarchy lock. Two threads resolving two such dependencies in
-        // opposite order took the two locks A→B and B→A and deadlocked the process
-        // (diagnosed 2026-09-07 from a live `sample` of a hung CI run).
-        //
-        // Taking the genesis path first removes that edge entirely, because the frozen
-        // state was never used in the first place: `Reference.setContext` captures genesis
-        // on the very first anchor, so *every* Reference that has (or has ever had) a live
-        // context has genesis — exactly the case in which `shallowCopy` would take a
-        // foreign hierarchy lock. Conversely `!_hasGenesis` implies the Reference was never
-        // anchored, so it has no context and `withHierarchyLockIfLive` finds no lock to
-        // take. The fallback below is therefore foreign-lock-free by construction.
-        if originalRef._hasGenesis {
-            let sourceState = originalRef._genesisState
-            let newRef = Context<M>.Reference(modelID: .generate(), state: sourceState)
-            newRef._genesisState = sourceState
-            newRef._hasGenesis = true
-            // `shallowCopy` drops the access when it freezes an anchored model; preserve
-            // that here, under the same condition, now that we skip the copy.
-            if !src._isLive, originalRef.context != nil {
-                model.modelContext.access = nil
-            }
-            model.modelContext.setReference(newRef)
-            return
+        // Takes no tree's lock: this runs while a dependency is resolved, with this tree's lock
+        // held, and the model can be live in another tree doing the same with ours. The initial
+        // state is guarded by the Reference's own lock.
+        let reference = model.modelContext._source.reference
+        if reference.context != nil, model.modelSetup == nil {
+            model.modelContext.access = nil
         }
-
-        // No genesis — the Reference was never anchored (pre-anchor value, or a
-        // frozen snapshot). `shallowCopy` cannot reach a live context's hierarchy
-        // lock from here; it either returns `self` or freezes a snapshot Reference, whose
-        // `_context` is always nil.
-        model = model.shallowCopy
-        // Create a fresh Reference with a new identity and copy state from the frozen copy.
-        // Without state, Context.init's `hasState` assertion would fire when anchoring this copy.
-        let srcRef = model.modelContext._source.reference
-        // If state has been cleared post-TTL and no genesis was captured, bail out and leave
-        // model.context intact; setupModelDependency guards against this residual non-nil context.
-        guard !srcRef._stateCleared else { return }
-        let newRef = Context<M>.Reference(modelID: .generate(), state: srcRef.state)
-        model.modelContext.setReference(newRef)
+        model.modelContext.setReference(reference.unclaimedCopy(keepsRemovedIdentity: keepsRemovedIdentity))
     }
 }
 

@@ -221,7 +221,7 @@ public struct PreferenceKeys: Sendable {
 ///
 /// Reading a preference aggregates contributions from the current node **and all descendants**.
 /// Write this node's own contribution with `node.setPreference(_:_:)`; it is then included in
-/// any ancestor's read. (Assigning through `node.preference` is deprecated.)
+/// any ancestor's read.
 ///
 /// ```swift
 /// // Inside a model implementation:
@@ -230,40 +230,24 @@ public struct PreferenceKeys: Sendable {
 /// ```
 @dynamicMemberLookup
 public struct PreferenceValues: Sendable {
-    // Optional: nil when the node is unanchored. Reads return defaultValue, writes are no-ops.
+    // Nil when the node is unanchored; reads then return defaultValue.
     let context: AnyContext?
-    let access: ModelAccess?
-
-    init(context: AnyContext?, access: ModelAccess?) {
-        self.context = context
-        self.access = access
-    }
 
     /// Reads the aggregated preference value (self + all descendants).
     ///
-    /// Assigning writes this node's contribution, but is deprecated: use `node.setPreference(_:_:)`.
+    /// Read-only: write this node's contribution with `node.setPreference(_:_:)`.
     public subscript<V>(storage: PreferenceStorage<V>) -> V {
         get {
             guard let context else { return storage.defaultValue }
             return context.preferenceValue(for: storage)
         }
-        @available(*, deprecated, message: "Write a contribution with node.setPreference(\\.key, value). Reading node.preference returns the subtree's aggregate, so writing through it is easy to misread.")
-        nonmutating set {
-            guard let context else { return }
-            usingActiveAccess(access) { context[preference: storage] = newValue }
-        }
     }
 
     /// Reads the aggregated preference value for a key path on `PreferenceKeys`.
     ///
-    /// Assigning writes this node's contribution, but is deprecated: use `node.setPreference(_:_:)`.
+    /// Read-only: write this node's contribution with `node.setPreference(_:_:)`.
     public subscript<V>(dynamicMember path: KeyPath<PreferenceKeys, PreferenceStorage<V>>) -> V {
         get { self[PreferenceKeys()[keyPath: path]] }
-        @available(*, deprecated, message: "Write a contribution with node.setPreference(\\.key, value). Reading node.preference returns the subtree's aggregate, so writing through it is easy to misread.")
-        nonmutating set {
-            guard let context else { return }
-            usingActiveAccess(access) { context[preference: PreferenceKeys()[keyPath: path]] = newValue }
-        }
     }
 }
 
@@ -271,7 +255,7 @@ public struct PreferenceValues: Sendable {
 
 extension AnyContext {
     var preference: PreferenceValues {
-        PreferenceValues(context: self, access: nil)
+        PreferenceValues(context: self)
     }
 
     /// Read/write a single node's preference contribution.

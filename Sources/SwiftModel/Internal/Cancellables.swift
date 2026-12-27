@@ -4,7 +4,7 @@ import Dependencies
 struct EmptyCancellable: ModelCancellable {
     func cancel() {}
 
-    func cancel(for key: some Hashable & Sendable, cancelInFlight: Bool) -> EmptyCancellable { self }
+    func cancel(for key: some Hashable & Sendable, cancelPrevious: Bool) -> EmptyCancellable { self }
 }
 
 
@@ -29,8 +29,8 @@ final class AnyCancellable: ModelCancellable, InternalCancellable, @unchecked Se
     }
 
     @discardableResult
-    public func cancel(for key: some Hashable&Sendable, cancelInFlight: Bool) -> Self {
-        cancellations?.cancel(self, for: key, cancelPrevious: cancelInFlight)
+    public func cancel(for key: some Hashable&Sendable, cancelPrevious: Bool) -> Self {
+        cancellations?.cancel(self, for: key, cancelPrevious: cancelPrevious)
         return self
     }
 
@@ -139,8 +139,8 @@ final class TaskCancellable: ModelCancellable, InternalCancellable, @unchecked S
     }
 
     @discardableResult
-    public func cancel(for key: some Hashable&Sendable, cancelInFlight: Bool) -> Self {
-        cancellations?.cancel(self, for: key, cancelPrevious: cancelInFlight)
+    public func cancel(for key: some Hashable&Sendable, cancelPrevious: Bool) -> Self {
+        cancellations?.cancel(self, for: key, cancelPrevious: cancelPrevious)
         return self
     }
 }

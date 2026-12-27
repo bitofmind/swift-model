@@ -81,7 +81,7 @@ struct ModelRefTests {
         let item = editor.timeline.items[0]
         editor.hover.inspected = item
         editor.hover.selection = [item, editor.timeline.items[1]]
-        #expect(item.node.isUniquelyReferenced)
+        #expect(item.node.mapHierarchy(for: .parent) { $0 as? RefHover }.isEmpty)
         #expect(item.timelineTitle == "timeline")
     }
 

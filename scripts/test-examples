@@ -10,8 +10,8 @@
 #   scripts/test-examples              # every example
 #   scripts/test-examples Standups     # only the named ones
 #
-# SWIFT_MODEL_TIMEOUT_SCALE and SWIFT_MODEL_OWNERSHIP* are passed on to the
-# test runner when set (xcodebuild forwards TEST_RUNNER_-prefixed variables).
+# SWIFT_MODEL_TIMEOUT_SCALE is passed on to the test runner when set (xcodebuild
+# forwards TEST_RUNNER_-prefixed variables).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,11 +25,9 @@ else
     done
 fi
 
-for name in SWIFT_MODEL_TIMEOUT_SCALE SWIFT_MODEL_OWNERSHIP SWIFT_MODEL_OWNERSHIP_LOG; do
-    if [[ -n "${!name:-}" ]]; then
-        export "TEST_RUNNER_$name=${!name}"
-    fi
-done
+if [[ -n "${SWIFT_MODEL_TIMEOUT_SCALE:-}" ]]; then
+    export "TEST_RUNNER_SWIFT_MODEL_TIMEOUT_SCALE=$SWIFT_MODEL_TIMEOUT_SCALE"
+fi
 
 failed=()
 for example in "${examples[@]}"; do

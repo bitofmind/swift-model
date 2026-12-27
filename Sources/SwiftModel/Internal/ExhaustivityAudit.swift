@@ -2,8 +2,7 @@ import Foundation
 import CustomDump
 
 /// Exhaustivity audit: measures what exhaustive testing would report for a test suite
-/// without changing a single test outcome. It is the testing counterpart of
-/// `OwnershipAudit`.
+/// without changing a single test outcome.
 ///
 /// It is the `.exhaustivityAudit` diagnostic: turn it on for a whole process with
 /// `SWIFT_MODEL_DIAGNOSTICS=exhaustivityAudit`, or for a scope with
@@ -298,7 +297,7 @@ enum ExhaustivityAudit {
             while let c = current, names.count < 64 {
                 names.append(c.typeDescription)
                 lineage.append(ExhaustivityAudit.id(c))
-                current = c.parents.first
+                current = c.parent
             }
             return ContextInfo(chain: names.reversed().joined(separator: ">"), depth: names.count - 1, lineage: lineage)
         }

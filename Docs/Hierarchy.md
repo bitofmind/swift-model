@@ -120,7 +120,7 @@ let anyDirty = parentNode.preference.hasUnsavedChanges // aggregate over subtree
 node.removePreference(\.hasUnsavedChanges)
 ```
 
-A contribution is written with `setPreference` rather than by assigning to `node.preference`, because reading `node.preference` returns the subtree's aggregate, not what this node wrote. (`node.preference.x += 1` would add to the aggregate and store that as this node's share.) Assigning through `node.preference` still works but is deprecated.
+A contribution is written with `setPreference` rather than by assigning to `node.preference`, because reading `node.preference` returns the subtree's aggregate, not what this node wrote. (`node.preference.x += 1` would add to the aggregate and store that as this node's share.) `node.preference` is read-only.
 
 All three participate in observation: wrap a read in `Observed { … }` and the stream re-fires when any contributing node changes — or when nodes are added to or removed from the subtree.
 

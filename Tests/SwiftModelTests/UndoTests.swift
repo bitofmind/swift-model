@@ -558,20 +558,6 @@ private struct DoubleTrackUndoSelectiveModel {
     }
 }
 
-@Model
-private struct DoubleTrackUndoExcludingModel {
-    var value = 0
-    var other = 0
-
-    func onActivate() {
-        node._trackUndo(excluding: \.other)
-    }
-
-    func trackAgain() {
-        node._trackUndo(excluding: \.other) // second call — should be ignored with an issue
-    }
-}
-
 // MARK: - Double-registration guard tests
 
 @Suite(.modelTesting)
@@ -598,21 +584,6 @@ struct TrackUndoDoubleRegistrationTests {
     @Test func doubleTrackUndoSelectiveReportsIssue() async {
         let stack = ModelUndoStack()
         let model = DoubleTrackUndoSelectiveModel().withAnchor { $0.undoSystem.backend = stack }
-        withKnownIssue {
-            model.trackAgain()
-        }
-        model.value = 1
-        await expect(model.value == 1)
-        #expect(stack.canUndo)
-        stack.undo()
-        #expect(!stack.canUndo)
-        await expect(model.value == 0)
-    }
-
-    /// Calling trackUndo(excluding:) twice reports an issue and only installs one observer.
-    @Test func doubleTrackUndoExcludingReportsIssue() async {
-        let stack = ModelUndoStack()
-        let model = DoubleTrackUndoExcludingModel().withAnchor { $0.undoSystem.backend = stack }
         withKnownIssue {
             model.trackAgain()
         }

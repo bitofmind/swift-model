@@ -156,7 +156,7 @@ refHost.pointed = pointedRow
 refHost.many = refOwner.hooks.compactMap { $0 as? HookRow }
 refHost.slot = ModelRef(refOwner.hooks[1] as! HookRow)
 check("@ModelRef alive", refHost.$pointed.isAlive, true)
-check("@ModelRef not a parent", pointedRow?.node.isUniquelyReferenced, true)
+check("@ModelRef not a parent", pointedRow?.node.mapHierarchy(for: .parent) { $0 as? RefHost }.isEmpty, true)
 check("ModelRef identity", refHost.$pointed.alive.map { ModelRef($0 as! HookRow) } == pointedRow.map { ModelRef($0) }, true)
 refOwner.hooks.removeFirst()
 check("@ModelRef removed with its owner", refHost.$pointed.isAlive, false)

@@ -119,6 +119,28 @@ private final class Timing: Sendable {
         #expect(timing.seconds >= 1.5)
     }
 
+    /// A test that was active for a while and then went quiet says how long it ran, not only
+    /// how long it was quiet.
+    @Test func theTimeoutSaysHowLongTheTestRan() async throws {
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        do {
+            try await _withTestTimeout(
+                seconds: 0.2, testTag: "late", reportIssueOnTimeout: false,
+                activityProbe: { min(DispatchTime.now().uptimeNanoseconds, startNs + 1_000_000_000) }
+            ) {
+                try await Task.sleep(nanoseconds: 100_000_000_000)
+            }
+            Issue.record("expected a timeout")
+        } catch let error as _TestTimeoutError {
+            // Not which limit ended it: with a window this short, a machine 20 times too slow
+            // reaches the ceiling's limit in real time first (see `aDeadlockSaysWhereItIs`).
+            #expect(error.seconds == 0.2)
+            #expect(error.elapsedSeconds >= 1.1)
+        }
+        let error = _TestTimeoutError(testTag: "t", kind: .window, seconds: 30, elapsedSeconds: 412.3)
+        #expect("\(error)" == "Test \"t\" timed out after 412 s: the limit is 30.0 s without activity")
+    }
+
     /// The message for a process too stuck to record a failure: written at its deadline from
     /// the timer's thread, and not at all once the test has ended or failed normally.
     @Test func theLastResortReportIsWrittenUnlessDisarmed() async throws {

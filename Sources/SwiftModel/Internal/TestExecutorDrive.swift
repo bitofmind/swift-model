@@ -108,21 +108,12 @@ func _DrainTestExecutorGlobalSnapshot() -> (outstanding: Int, sinceActivityNs: U
     #endif
 }
 
-/// Build a fresh per-test executor box, or `nil` where custom task executors
-/// aren't available — those keep the wall-clock wait path.
+/// Build a fresh per-test executor box, or `nil` where custom task executors aren't available:
+/// before macOS 15 / iOS 18 / tvOS 18 / watchOS 11, and on WASM (no Dispatch).
 ///
-/// Under `.modelTesting`, the wait verbs (`settle`/`expect`/`waitUntil`) resolve
-/// on a non-starvable executor-drain fixpoint instead of a wall-clock budget.
-/// This is **unconditional** wherever it can run — macOS 15+ / iOS 18+ /
-/// Linux-Swift-6 (custom `TaskExecutor` needs the Swift 6 runtime). There is no
-/// opt-out: the drive is the validated default, not an experiment.
-///
-/// The wall-clock path is NOT a toggle — it survives only as the automatic
-/// fallback for test HOSTS that can't run the drive: pre-macOS-15 / pre-iOS-18
-/// (e.g. an older simulator), older Swift on Linux, and WASM (no `Dispatch` at
-/// all). The `#available` / `#if canImport(Dispatch)` checks select it; nothing
-/// else does. (To compare the two paths, check out the pre-removal history — the
-/// `SWIFT_MODEL_EXPERIMENTAL_DRAIN` env var and the `drain=0` CI rows lived there.)
+/// The wait verbs take their verdict from this executor, so there is no model testing without
+/// it: a scope that gets `nil` reports `_testExecutorUnavailableMessage` and doesn't run its
+/// test. The library still compiles there.
 func _makeTestExecutorBox() -> (any Sendable)? {
     #if canImport(Dispatch)
     if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) {
@@ -132,6 +123,12 @@ func _makeTestExecutorBox() -> (any Sendable)? {
     #endif
     return nil
 }
+
+/// What a test scope, or a wait outside one, reports where there is no test executor.
+let _testExecutorUnavailableMessage = """
+    SwiftModel's model testing needs a test executor, so it can only run on macOS 15, iOS 18, tvOS 18 \
+    or watchOS 11 and later, or on Linux. Run these tests on a newer system or simulator.
+    """
 
 /// Ends a test executor box made by `_makeTestExecutorBox`, once its test or scope has
 /// finished: see `_DrainTestExecutor.retire()`.
@@ -260,6 +257,42 @@ private func _dispatchQoS(for priority: JobPriority) -> DispatchQoS {
     priority.rawValue >= TaskPriority.userInitiated.rawValue ? .userInitiated : .default
 }
 
+#if canImport(Darwin)
+/// `size_t swift_task_escalate(AsyncTask *task, JobPriority newPriority)`.
+private typealias _EscalateTask = @convention(thin) (UnsafeMutableRawPointer, UInt) -> UInt
+private let _escalateTask: _EscalateTask? = {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "swift_task_escalate") else { return nil } // RTLD_DEFAULT
+    return unsafeBitCast(symbol, to: _EscalateTask.self)
+}()
+#endif
+
+/// Raises the task of a low-priority routed job to default priority, before the job runs.
+///
+/// `_dispatchQoS(for:)` only covers the job being dispatched. When its task then calls
+/// `Task.yield`, the runtime puts the resume on the cooperative pool's queue for the task's
+/// own priority, and the enqueue hook runs only once that queue does: too late to route it.
+/// For `.background` that queue can go without a thread for over a minute on a busy machine.
+/// Usually the test is already awaiting the task, which raises it. But if the task reaches
+/// its `yield` first, the resume is left there and the test waits on it: `TestClock.advance`
+/// stood still like that (its `Task.megaYield` awaits one such task after the other) until
+/// the trait failed the test for doing nothing.
+///
+/// Darwin only: elsewhere no queue is throttled for its priority.
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *)
+private func _raiseLowPriorityTask(of job: UnownedJob) {
+    #if canImport(Darwin)
+    guard job.priority.rawValue < TaskPriority.medium.rawValue, let escalate = _escalateTask else { return }
+    let address = unsafeBitCast(job, to: UnsafeMutableRawPointer.self)
+    // Actors enqueue jobs that aren't tasks, which must not be escalated. A job's flags follow
+    // its object header (two words) and two words for the scheduler: the kind is the lowest
+    // byte, 0 for a task, and the priority the next one, which tells that the layout is as
+    // expected.
+    let flags = address.load(fromByteOffset: 4 * MemoryLayout<UInt>.size, as: UInt32.self)
+    guard flags & 0xFF == 0, UInt8(truncatingIfNeeded: flags >> 8) == job.priority.rawValue else { return }
+    _ = escalate(address, UInt(TaskPriority.medium.rawValue))
+    #endif
+}
+
 private let _runningExecutorKey: pthread_key_t = {
     var key = pthread_key_t()
     pthread_key_create(&key, nil)
@@ -270,7 +303,9 @@ private let _runningExecutorKey: pthread_key_t = {
 /// the thread alive while it is read: the job is removed under the lock before it returns.
 private final class _RunningTestJob {
     let site: FileAndLine?
-    private let thread = pthread_self()
+    // The type is spelled out for musl (static Linux), where the call returns an implicitly
+    // unwrapped optional and an inferred type would be optional.
+    private let thread: pthread_t = pthread_self()
     private var lastCPUNs: UInt64 = 0
     private var _lastActiveNs = _drainMonotonicNs()
 
@@ -540,6 +575,7 @@ final class _DrainTestExecutor: TaskExecutor, @unchecked Sendable {
             let runningJob = _RunningTestJob(site: site)
             self.lock.withLock { self.running[ObjectIdentifier(runningJob)] = runningJob }
             if routed {
+                _raiseLowPriorityTask(of: unowned)
                 unowned.runSynchronously(on: globalConcurrentExecutor.asUnownedTaskExecutor())
             } else {
                 unowned.runSynchronously(on: runOn ?? self.asUnownedTaskExecutor())
@@ -709,7 +745,7 @@ final class _ModelTaskExecutor: TaskExecutor, @unchecked Sendable {
 #endif
 
 extension TestAccess {
-    /// True when a per-test harness executor is installed (flag on, macOS 15+).
+    /// True when a per-test harness executor is installed.
     var _isExecutorDriveActive: Bool {
         #if canImport(Dispatch)
         if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) {
@@ -1124,9 +1160,8 @@ extension TestAccess {
         return nil
     }
 
-    /// Resolve every pending `.predicate` (`expect`) wait as `.timeout` — the
-    /// model is quiescent with the predicate still unmet, so it will not become
-    /// true. Settle/quiet-window entries are left to their own resolution.
+    /// Resolve every pending `expect` wait as `.timeout` — the model is quiescent
+    /// with the predicate still unmet, so it will not become true.
     func _resolveUnmetPredicatesAtFixpoint() {
         var wakes: [CheckedContinuation<PredicateOutcome, Never>] = []
         lock {
@@ -1141,12 +1176,9 @@ extension TestAccess {
             // fail the next predicate as `.timeout`.
             guard !Task.isCancelled else { return }
             for i in (0..<_pendingExpects.count).reversed() {
-                let pending = _pendingExpects[i]
-                if case .predicate = pending.mode {
-                    pending.cancelAllHandles()
-                    wakes.append(pending.continuation)
-                    _pendingExpects.remove(at: i)
-                }
+                let pending = _pendingExpects.remove(at: i)
+                pending.cancelDeadline()
+                wakes.append(pending.continuation)
             }
         }
         for cont in wakes { cont.resume(returning: .timeout) }

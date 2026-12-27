@@ -171,7 +171,7 @@ public extension ModelNode {
     /// let total = parentNode.preference.totalCount  // 3 + contributions from other descendants
     /// ```
     var preference: PreferenceValues {
-        PreferenceValues(context: _context, access: _$modelContext.activeAccess)
+        PreferenceValues(context: _context)
     }
 
     /// Sets this node's contribution for a preference key.
@@ -366,22 +366,9 @@ public extension ModelNode {
         }
     }
 
-    /// Returns `true` if this model has at most one parent in the hierarchy (i.e. it is not shared).
-    ///
-    /// This property participates in SwiftModel's observation system, so it can be used anywhere
-    /// a regular model property can — including `Observed`, `onChange(of:)`, `memoize`, and SwiftUI views:
-    ///
-    /// ```swift
-    /// func onActivate() {
-    ///     node.onChange(of: node.isUniquelyReferenced) { _, isExclusive in
-    ///         isEditable = isExclusive
-    ///     }
-    /// }
-    /// ```
-    var isUniquelyReferenced: Bool {
-        _context.map { $0.observedParents.count <= 1 } ?? true
-    }
-
+    /// Every model has a single owner since 2.0, so this would always be `true`.
+    @available(*, unavailable, message: "Every model has a single owner since 2.0, so a model is never shared. Point at a model owned elsewhere with @ModelRef.")
+    var isUniquelyReferenced: Bool { true }
 
     /// Traverses the model hierarchy and accumulates a result by applying a transform to each visited model.
     ///

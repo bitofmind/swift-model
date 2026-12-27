@@ -6,14 +6,56 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+---
+
+## [1.15.1] — Fix a TestClock.advance stall, a dependency-loop crash and rejected-write leftovers
+
+### Fixed
+
+- **A `.modelTesting` test could stand still in `TestClock.advance` on a busy Mac.** `advance` awaits a series of background-priority tasks. When one of them yielded before the test had started to await it, it was left on a queue that a busy machine can leave without a thread for over a minute, and the test failed with `[TRAIT timeout] … did nothing for 30.0 s`. Such tasks now run at default priority in a test.
+- **Two dependency models that read each other no longer crash.** Reading each other linked them in a loop, and walking the tree then overflowed the stack: when the root went away, when a test ended, or with `observeModifications()`. Now the read that would close the loop works without a link.
+- **A rejected write no longer breaks the new models in it.** Storing a removed model in a collection or container property is reported and the property keeps its value, but the new models in the same write were already registered as children. The next write then removed them, or stored them without running `onActivate()`. Now the whole value is checked before any of its models is registered, so they can be stored again.
+- **A removed model no longer comes back to life inside a new one.** Storing a removed model is reported and rejected, but not when it was inside a new model, as in `items.append(Group(items: [removed]))`: it was accepted and became active again. That is now reported and rejected too. Store a new model instead, or point at the removed one with `@ModelRef`.
+
+---
+
+## [1.15.0] — waitUntil / waitFor, advance(by:) for every test clock, single-ownership leak fix
+
+### Added
+
+- **`advance(by:)` for every `SteppableTestClock`, not only `ModelTestClock`.** Your own test clock can now write `await clock.advance(by: 1)` instead of `await clock.advance(to: clock.now.addingTimeInterval(1))`. It takes a `TimeInterval` when the clock's time is a `Date`, and the time's `Duration` when it is an `InstantProtocol`. If your clock already has an `advance(by:)` of its own, that one is still called until you remove it.
+- **`waitUntil { }` and `waitFor { }` wait for model state.** `try await waitUntil { isReady }` waits for a condition, and `let url = try await waitFor { documentURL }` waits for a value that isn't `nil` and returns it. Both work inside and outside models, see every change to stored properties, and throw `CancellationError` when the task is cancelled, so the code after them never runs by mistake.
+
+### Changed
+
+- **`SteppableTestClock` requires `now`.** A conforming clock that has no `now` property must add one.
+
+### Fixed
+
+- **With `.singleOwnership`, a dependency model injected at the root is removed with the root.** A model set with `withAnchor { $0.service = Service() }` or `returningAnchor { … }` was never removed when the anchor went away, so a long-running `node.task` or `node.forEach` of it was never cancelled, and it kept the model and all of the tree's dependencies in memory. Now it is removed and its tasks are cancelled with the root, as without the option.
+- **The library compiles for static Linux (musl) again.** 1.14.0 failed there with `value of optional type 'pthread_t?' must be unwrapped`. CI now builds the library with the static Linux SDK too.
+
+---
+
+## [1.14.0] — A test clock that steps through every sleep, and test timeouts that say where
+
 ### Added
 
 - **`ModelTestClock`, a test clock that waits for the model, and the `SteppableTestClock` protocol behind it.** `await clock.advance(by: .seconds(3))` moves the time one sleep at a time and lets the model finish what each wake-up starts before the next one. A one-second timer ticks three times, with no `settle()` before or after. Main-actor tasks are waited for too. Unlike `settle()`, it doesn't clear changes the test hasn't asserted. If you have your own clock type, conform it to `SteppableTestClock` (three members) and it gets the same `advance(to:)`.
+- **`TestClockSleeper(taskHash:)`, so a clock can conform to `SteppableTestClock` without its module importing SwiftModel.** The clock stores `withUnsafeCurrentTask { $0?.hashValue }` with each sleep, and the conformance, in a test-support module, makes the sleeper from it.
+- **`SWIFT_MODEL_TEST_ALLOWANCE`, for tests with a time limit from outside.** xcodebuild can end a test that runs too long, and then nothing says where it was stuck. Set this to the same number of seconds and SwiftModel fails the test 10 seconds before the limit, with an explanation. See "Tests that hang" in the Testing guide.
+
+### Changed
+
+- **A deadlocked test fails after 30 seconds instead of 5 minutes, and a timeout says where the test was.** A task blocking its thread used to count as busy for as long as it hung. Now it only counts while it uses the CPU. Every `[TRAIT timeout]` names the `expect`, `require`, `settle` or `waitUntil` the test was waiting in, and any model task that is blocked. A task that deliberately blocks its thread for more than 30 seconds without using the CPU now fails the test.
+- **Test limits adapt to a busy machine by themselves.** "Nothing happened for 30 seconds", and the quiet time before an unmet `expect` fails, now count only while the machine gives the test its turns. An overloaded machine gets longer, and a test that is stuck still fails quickly on an idle one. `SWIFT_MODEL_TIMEOUT_SCALE` still works, but try without it.
 
 ### Fixed
 
 - **A test could deadlock when a dependency model wrote state in its `onActivate()`.** A dependency model is set up on first use, with the model tree's lock held. A write in its `onActivate()` then waited for the test's own lock, while a model task writing on another thread held that lock and waited for the tree's. The setup now takes the locks in the same order as every other write. Tests only: apps don't have the second lock.
 - **`settle()` waits for main-actor work when the main thread is busy.** SwiftModel can count a test model's background work, but not its main-actor jobs, so it waited for 30 ms of silence instead. On a loaded machine a `@MainActor` task, or a task that calls a main-actor function, could be held back for longer than that, and `settle()` returned before it had run. A failing `expect` had the same flaw, with a silence of 2 seconds. Both now go through the main queue before they decide. Tests need no change.
+- **`node.forEach` with both `cancelPrevious: true` and `isDetached: true` ignored `isDetached` for the task that reads the sequence.** That task inherited the caller's actor and task-local values, while the task running the closure was detached. Both are detached now, as in `onChange`.
+- **A test that opens many `withModelTesting` scopes one after the other could time out as doing nothing.** The work in the inner scopes now counts as progress of the test around them.
 
 ---
 

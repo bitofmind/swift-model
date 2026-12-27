@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, '2.0', 'release/**']
   pull_request:
-    branches: [main]
+    branches: [main, '2.0']
 
 # A new push to a pull request stops the run it replaces: macOS runners are few, and the old
 # run's result no longer matters. Runs on `main` and `release/**` always finish, since a
@@ -289,6 +289,31 @@ jobs:
           unset ANDROID_NDK_ROOT
           swift build \
             --swift-sdk aarch64-unknown-linux-android28 \
+            --target SwiftModel
+
+  static-linux:
+    name: Static Linux (musl)
+    # Compile-only: the library built with the static Linux SDK, as a fully static server
+    # binary builds it. musl's C declarations carry no nullability, so code that compiles
+    # with Glibc can fail here (`pthread_self()` broke 1.14.0).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: swift:6.4.2
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install the static Linux SDK
+        run: |
+          swift sdk install \
+            "https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz" \
+            --checksum 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
+
+      - name: Build SwiftModel for static Linux
+        run: |
+          swift build -c release \
+            --swift-sdk swift-6.4.2-RELEASE_static-linux-0.1.0 \
+            --triple x86_64-swift-linux-musl \
             --target SwiftModel
 
   wasm:

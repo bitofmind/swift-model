@@ -219,7 +219,7 @@ struct ObserveModificationTests {
         #expect(countBefore == countAfter, "predicate should filter out non-matching model type")
     }
 
-    // MARK: - excludeFromModifications
+    // MARK: - @ModelExcluded(.modifications)
 
     /// An excluded property does NOT trigger observeModifications() on an ancestor.
     @Test func testExcludedPropertyDoesNotTrigger() async throws {
@@ -383,10 +383,9 @@ struct ObserveAnyModificationLifetimeTests {
 /// A model that excludes a volatile property from observeModifications().
 @Model private struct ExclusionModel {
     var important: Int = 0
-    var volatile: Int = 0
+    @ModelExcluded(.modifications) var volatile: Int = 0
 
     func onActivate() {
-        node._excludeFromModifications(\.volatile)
         node.forEach(observeModifications()) { _ in
             node.testResult.add("exclude-hit")
         }

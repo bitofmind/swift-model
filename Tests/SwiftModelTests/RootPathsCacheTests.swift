@@ -1,7 +1,7 @@
 import Testing
 @testable import SwiftModel
 
-/// `AnyContext.rootPaths` is cached and invalidated by structure stamps. After each kind of
+/// `AnyContext.rootPath` is cached and invalidated by structure stamps. After each kind of
 /// structural change, the cached result must equal a fresh computation, or test reports
 /// would name the wrong property.
 struct RootPathsCacheTests {
@@ -18,9 +18,9 @@ struct RootPathsCacheTests {
             if let child = host.child { contexts.append(child.context!) }
             if let other = host.other { contexts.append(other.context!) }
             for context in contexts {
-                let cached = context.rootPaths
-                #expect(cached == context.rootPaths, comment, sourceLocation: sourceLocation)  // a cache hit
-                #expect(cached == context._uncachedRootPaths, comment, sourceLocation: sourceLocation)
+                let cached = context.rootPath
+                #expect(cached == context.rootPath, comment, sourceLocation: sourceLocation)  // a cache hit
+                #expect(cached == context._uncachedRootPath, comment, sourceLocation: sourceLocation)
             }
         }
 
@@ -36,9 +36,10 @@ struct RootPathsCacheTests {
 
         host.child = PathLeaf()
         check("child added")
-        let moved = host.child!
-        host.other = moved
-        host.child = nil
+        host.node.transaction {
+            host.other = host.child
+            host.child = nil
+        }
         check("child moved to another property")
         host.items[0].leaf = PathLeaf(value: 7)
         check("nested child replaced")
@@ -49,10 +50,10 @@ struct RootPathsCacheTests {
         defer { withExtendedLifetime(anchor) {} }
         let removed = host.items[0]
         let context = removed.context!
-        let before = context.rootPaths
+        let before = context.rootPath
         host.items.remove(at: 0)
-        #expect(context.rootPaths == context._uncachedRootPaths)
-        #expect(context.rootPaths != before)
+        #expect(context.rootPath == context._uncachedRootPath)
+        #expect(context.rootPath != before)
     }
 }
 

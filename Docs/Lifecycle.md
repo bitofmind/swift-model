@@ -91,6 +91,19 @@ The several-value form, `onChange(of: { (a, b) })`, passes only the new values. 
 
 `Observed` is also usable directly as an `AsyncSequence` (`for await x in Observed { model.x }`).
 
+#### Wait for a state
+
+To wait once, in the middle of an async function, use `waitUntil` for a condition or `waitFor` for a value that isn't `nil`:
+
+```swift
+try await waitUntil { catalog != nil || loadFailed }
+let url = try await waitFor { documentURL }   // unwrapped
+```
+
+Both return at once if the state is already there, and work inside and outside models. They see every change, so a condition that is true only briefly still ends the wait, and may be false again when your code continues. (A memoized property can skip a value that is replaced at once; read the stored properties if you need to catch those.)
+
+When the task is cancelled they throw `CancellationError`, so the code after them doesn't run. (`for await x in Observed { … } where x { break }` just ends, and the code after it runs as if the condition held.) They have no timeout of their own: cancel the task, or wrap the call in the timeout helper you already use. A wait in a `node.task` is cancelled with its model. A wait in any other task goes on after a model it reads is removed, unless the condition includes `!model.node.isAlive`.
+
 > Writing an `Equatable` property the value it already holds is a silent no-op — observers aren't notified. When a property *depends on* external state that changed invisibly (e.g. a mutated reference-typed backing store), call `node.touch(\.property)` to force its observers to re-evaluate.
 
 ### Memoized computed properties
@@ -127,8 +140,6 @@ var revision = 0
 
 func catalogChanged() { revision += 1 }
 ```
-
-`node.resetMemoization(for:)` is deprecated: it dropped the cache without telling observers, so a view showing the value kept the old one. The key-less `node.memoize { … }` is deprecated too. It keyed the cache by its call site, so a helper like `comment(for:)` above, called with different arguments, returned the first call's result every time.
 
 ### Cancellation
 
@@ -245,7 +256,7 @@ func onActivate() {
 
 `observeModifications()` is a method on the model, not on `node`, so a parent or a view can observe a child: `child.observeModifications()`. `node` is for a model's own implementation.
 
-The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; marking a volatile property `@ModelExcluded(.modifications)` (or a storage key `excluded: .modifications`) keeps it from triggering it (`node.excludeFromModifications` is deprecated in favour of the attribute). A single `node.transaction` produces a single emission.
+The stream can be narrowed by **scope** (`.self`, `.children`, `.descendants`), by **kind** (`.properties`, `.environment`, `.preferences`, `.parentRelationship`), or by a `where:` model-type predicate; marking a volatile property `@ModelExcluded(.modifications)` (or a storage key `excluded: .modifications`) keeps it from triggering it. A single `node.transaction` produces a single emission.
 
 ### Combine integration
 

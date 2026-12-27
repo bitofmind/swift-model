@@ -291,10 +291,10 @@ package final class _PendingModelTestScope: _AnyModelTestScope, @unchecked Senda
 // MARK: - Concrete type-erased scope
 
 /// Concrete type-erased wrapper around `ModelTester<M>`.
-package final class _ConcreteModelTestScope<M: Model>: _AnyModelTestScope, @unchecked Sendable {
-    package let tester: ModelTester<M>
+final class _ConcreteModelTestScope<M: Model>: _AnyModelTestScope, @unchecked Sendable {
+    let tester: ModelTester<M>
 
-    package init(tester: ModelTester<M>) {
+    init(tester: ModelTester<M>) {
         self.tester = tester
     }
 

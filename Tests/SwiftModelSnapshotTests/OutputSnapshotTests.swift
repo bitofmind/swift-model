@@ -251,7 +251,7 @@ struct TesterAssertOutputTests {
 
     @Test("failed predicate produces diff with expected/actual markers")
     func predicateFailureMessage() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let model = SimpleCounter().withAnchor()
@@ -284,7 +284,7 @@ struct TesterAssertOutputTests {
     // are deliberately not snapshotted here.
     @Test("builder optional == predicate failure shows lhs/rhs diff")
     func builderOptionalEqualityFailureMessage() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let model = OptionalCounter().withAnchor()
@@ -306,7 +306,7 @@ struct TesterAssertOutputTests {
 
     @Test("builder enum == implicit member failure shows lhs/rhs diff")
     func builderEnumEqualityFailureMessage() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let model = OutcomeHolder().withAnchor()
@@ -556,7 +556,7 @@ struct TimeoutProbeFailureTests {
 
     @Test("probe with no values reports 'No available probe values'")
     func probeNoValues() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let onLoad = TestProbe()
@@ -578,7 +578,7 @@ struct TimeoutProbeFailureTests {
 
     @Test("probe with one wrong value emits diff")
     func probeOneWrongValue() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let onLoad = TestProbe()
@@ -603,7 +603,7 @@ struct TimeoutProbeFailureTests {
 
     @Test("probe with multiple values lists all available probe values")
     func probeMultipleValues() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let onLoad = TestProbe()
@@ -629,7 +629,7 @@ struct TimeoutProbeFailureTests {
 
     @Test("named probe timeout message includes probe name with space-separated quote")
     func namedProbeTimeoutMessage() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let onLoad = TestProbe("myLoader")
@@ -658,7 +658,7 @@ struct UnwrapTimeoutTests {
 
     @Test("tester.unwrap timeout includes the type name")
     func unwrapTimeoutIncludesTypeName() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let _ = TraitLoader().withAnchor()
@@ -769,7 +769,7 @@ struct AssertionFailedFallbackTests {
 
     @Test("false literal predicate emits 'Assertion failed'")
     func falseLiteralPredicate() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
                 await withModelTesting(exhaustivity: .off) {
                     let _ = SimpleCounter().withAnchor()
@@ -809,41 +809,57 @@ private struct InfiniteChangesModel {
 struct TimeoutFailureTests {
 
     @available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)
-    @Test("settle timeout: model still has active tasks")
+    @Test("settle timeout: a task that never stops")
     func settleInfiniteChangesTimeout() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(50_000_000) {
-            let tester = ModelTester(InfiniteChangesModel(), exhaustivity: .off)
+        await TestAccessOverrides.$settleRunawayFireBound.withValue(200) {
             let reporter = CapturingIssueReporter()
             await withIssueReporters([reporter]) {
-                await tester.access.expect(
-                    timeoutNanoseconds: 1_000_000,
-                    settleResetting: .full,
-                    at: tester.access.fileAndLine,
-                    predicates: []
-                )
+                await withModelTesting(exhaustivity: .off) {
+                    _ = InfiniteChangesModel().withAnchor()
+                    await settle()
+                }
             }
-            _ = tester
             let normalized = reporter.messages.joined(separator: "\n")
                 .replacing(#/@\s+\S+:\d+/#, with: "@ <file>:<line>")
+                .replacing(#/resumed \d+×/#, with: "resumed <n>×")
             assertInlineSnapshot(of: normalized, as: .lines) {
                 """
-                settle() timed out: model still has active tasks.
-                  InfiniteChangesModel: "spinner" @ <file>:<line>
+                settle() timed out: model never reached a fixpoint.
+                  ⚠️ runaway task: InfiniteChangesModel: "spinner" started or resumed <n>× within one wait and was still running.
+                     A task that loops without ever waiting for anything never lets the model go quiet.
+                     The usual cause is a timer loop (`while … { try await clock.sleep(…); … }`) on a
+                     clock whose sleep returns at once, such as an `ImmediateClock`: anchor the model
+                     with a `TestClock` and advance it, or end the loop when there is nothing to do.
                 """
             }
         }
     }
 
+    /// A `ModelTester` used outside a test scope has no test executor, like every scope on a
+    /// system too old for one. The wait must say so and end, not hang or guess.
+    @Test("waiting without a test executor says so")
+    func waitWithoutTestExecutor() async {
+        let tester = ModelTester(SimpleCounter(), exhaustivity: .off)
+        let access = tester.access
+        await assertIssueSnapshot {
+            await access.expect(at: access.fileAndLine, predicates: [])
+        } matches: {
+            """
+            SwiftModel's model testing needs a test executor, so it can only run on macOS 15, iOS 18, tvOS 18 or watchOS 11 and later, or on Linux. Run these tests on a newer system or simulator.
+            """
+        }
+    }
+
     @Test("expect predicate timeout shows diff")
     func expectPredicateTimeout() async {
-        await TestAccessOverrides.$hardCapNanoseconds.withValue(10_000_000) {
-            let tester = ModelTester(SimpleCounter(), exhaustivity: .off)
-            let model = tester.model
-            let access = tester.access
-            model.count = 3
-            let pred: TestPredicate = model.count == 99
+        await TestAccessOverrides.$expectGraceNanoseconds.withValue(50_000_000) {
             await assertIssueSnapshot {
-                await access.expect(timeoutNanoseconds: 1_000_000, at: access.fileAndLine, predicates: AssertBuilder.buildExpression(pred))
+                await withModelTesting(exhaustivity: .off) {
+                    let model = SimpleCounter().withAnchor()
+                    model.count = 3
+                    let pred: TestPredicate = model.count == 99
+                    await expect(pred)
+                }
             } matches: {
                 """
                 Expectation not met: SimpleCounter.count: …

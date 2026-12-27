@@ -25,7 +25,7 @@ public extension Model {
     /// `withAnchor()` in the same scope reports an issue naming both models.
     ///
     /// - Parameters:
-    ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
+    ///   - options: Options for the anchored hierarchy.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
     func withAnchor(
         options: ModelOption = [],
@@ -85,28 +85,10 @@ public extension Model {
     ///     }
     ///
     /// - Parameters:
-    ///   - options: Options for the anchored hierarchy, such as `.singleOwnership`.
+    ///   - options: Options for the anchored hierarchy.
     ///   - dependencies: A closure for overriding dependencies that will be accessed by the model.
     func returningAnchor(options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
         _returningAnchor(function: "returningAnchor()", options: options, withDependencies: dependencies)
-    }
-
-    @available(*, deprecated, renamed: "withAnchor(options:withDependencies:fileID:filePath:line:column:)", message: "function: is no longer used; remove the argument.")
-    func withAnchor(
-        function: String,
-        options: ModelOption = [],
-        withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in },
-        fileID: StaticString = #fileID,
-        filePath: StaticString = #filePath,
-        line: UInt = #line,
-        column: UInt = #column
-    ) -> Self {
-        withAnchor(options: options, withDependencies: dependencies, fileID: fileID, filePath: filePath, line: line, column: column)
-    }
-
-    @available(*, deprecated, renamed: "returningAnchor(options:withDependencies:)", message: "function: is no longer used; remove the argument.")
-    func returningAnchor(function: String, options: ModelOption = [], withDependencies dependencies: @escaping (inout ModelDependencies) -> Void = { _ in }) -> (model: Self, anchor: ModelAnchor<Self>) {
-        returningAnchor(options: options, withDependencies: dependencies)
     }
 }
 
@@ -117,7 +99,6 @@ extension Model {
             Context(model: self, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
         }
         var model = self
-        model.withContextAdded(context: context)
         // Call onActivate() directly on the context rather than traversing via activate()
         // on context.model. Context.onActivate() uses allChildren directly and invokes
         // pendingActivation for the model's own onActivate() with correct let values.

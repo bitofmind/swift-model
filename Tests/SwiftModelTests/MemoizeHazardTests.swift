@@ -122,29 +122,7 @@ struct MemoizeHazardTests {
         #expect(model.doubled == 6)
     }
 
-    // MARK: - Reset and teardown racing an evaluation
-
-    /// `resetMemoization` cancels a memoize's tracking and removes its entry. A background
-    /// re-evaluation already inside `produce()` used to store its result as a new, clean
-    /// entry with no tracking behind it, so the memoize never saw another dependency change.
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    @Test func resetDuringABackgroundReevaluationLeavesNoStaleEntry() async throws {
-        let model = CountingModel().withAnchor()
-        #expect(model.doubled == 2)
-
-        model.gate.arm()
-        model.value = 2
-        try await waitUntil(model.gate.isHeld)
-
-        model.resetDoubled()
-        model.gate.release()
-        await idle()
-
-        model.value = 3
-        #expect(model.doubled == 6)
-        model.value = 4
-        #expect(model.doubled == 8)
-    }
+    // MARK: - Teardown racing an evaluation
 
     /// A model removed while its memoize's first evaluation runs (without the tree lock, on
     /// another thread). The evaluation finishes after the teardown has cleared the cache and
@@ -396,11 +374,6 @@ private final class Gate: @unchecked Sendable {
     var isDoubledDirty: Bool {
         let context = node._context!
         return context.lock { context._memoizeCache[AnyHashableSendable("doubled")]?.isDirty ?? false }
-    }
-
-    @available(*, deprecated)
-    func resetDoubled() {
-        node.resetMemoization(for: "doubled")
     }
 }
 

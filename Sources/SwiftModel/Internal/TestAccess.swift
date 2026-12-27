@@ -16,35 +16,6 @@ private func monotonicNanoseconds() -> UInt64 {
     #endif
 }
 
-// MARK: - Settle trace logging (set SWIFT_MODEL_GTS_TRACE=1 to enable)
-//
-// Temporary diagnostic. Pairs with `_gtsTrace` in GlobalTickScheduler so we
-// can correlate "settle armed deadline at T+50ms" with the actual GTS
-// `tick fired …lateMs=…` line. Validates that `.background` QoS does what
-// we think it does. Remove (or gate on a separate verbose flag) once the
-// design is stable.
-
-private let _settleTraceEnabled: Bool = {
-    ProcessInfo.processInfo.environment["SWIFT_MODEL_GTS_TRACE"] == "1"
-}()
-private let _settleTraceLock = NSLock()
-private let _settleTraceFile: FileHandle? = {
-    guard _settleTraceEnabled else { return nil }
-    let path = "/tmp/swift-model-settle-trace.log"
-    if !FileManager.default.fileExists(atPath: path) {
-        _ = FileManager.default.createFile(atPath: path, contents: nil)
-    }
-    return try? FileHandle(forWritingTo: URL(fileURLWithPath: path))
-}()
-@inline(__always)
-private func _settleTrace(_ msg: @autoclosure () -> String) {
-    guard _settleTraceEnabled, let fh = _settleTraceFile else { return }
-    let line = "[\(monotonicNanoseconds())] \(msg())\n"
-    _settleTraceLock.withLock {
-        try? fh.write(contentsOf: Data(line.utf8))
-    }
-}
-
 /// Suspends briefly and resumes on the next scheduler round.
 ///
 /// On Apple platforms, uses a GCD hop (`DispatchQueue.global().async`) which fires a
@@ -114,12 +85,8 @@ func yieldToScheduler() async {
 //   - expectedState: advances one assert at a time — updated only when an assert passes.
 //   - valueUpdates : pending un-asserted changes — entries are removed when asserted.
 
-/// Test-only overrides. Output-snapshot tests use `hardCapNanoseconds` to
-/// shrink the expect/require budget so failure-message snapshots render
-/// quickly. The name is preserved for API stability across the polling →
-/// reactive migration even though it's no longer a "hard cap" per se.
+/// Test-only overrides.
 enum TestAccessOverrides {
-    @TaskLocal static var hardCapNanoseconds: UInt64? = nil
     /// Meta-test override for the drive's runaway-fire bound (see
     /// `TestAccess._settleRunawayFireBound`), so runaway-detection tests can
     /// trigger on a few hundred fires instead of burning the real bound.
@@ -149,7 +116,9 @@ private struct DependencyMetadataKey: Hashable, @unchecked Sendable {
 }
 
 final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
-    let lock = LockOrder.makeLock(.testAccess)
+    /// The tree's own lock (`context.lock`), not a second one, so the two can't be taken in
+    /// the wrong order. `acquireWriteLock()` therefore re-enters the lock its caller takes next.
+    let lock: NSRecursiveLock
     let context: Context<Root>
 
     // The most recent fully-settled snapshot of the root model. Updated by didModify
@@ -297,131 +266,26 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // changing the API.
 
     final class PendingExpect: @unchecked Sendable {
-        /// Three modes share this entry type so `_noteActivity` can iterate
-        /// one list and dispatch on `mode`.
-        enum Mode {
-            /// Predicate mode (`awaitPredicate` — expect / require).
-            /// Evaluator runs on every `_noteActivity()` under
-            /// TestAccess.lock; the entry wakes when it returns true.
-            /// Contract: cheap, reentrant-safe, must not write the model.
-            case predicate(@Sendable () -> Bool)
-
-            /// Debounce mode (`awaitQuietWindow` — pure quiet-window
-            /// without bg-idle check). The entry does NOT wake on
-            /// activity; instead each activity re-arms the deadline to
-            /// `min(now + quietWindowNs, totalBudgetEndNs)`. Wakes when
-            /// the (mutable) deadline finally fires.
-            case debounce(quietWindowNs: UInt64)
-
-            /// Settled mode (`awaitSettled` — settle). Wakes when BOTH
-            /// of these are true simultaneously:
-            ///   • no `_noteActivity` for `quietWindowNs` (quiet window)
-            ///   • `bg` is idle (no pending pipeline work)
-            ///
-            /// Activity re-arms the GTS deadline forward like debounce.
-            /// When the deadline fires, the handler checks `bg.isIdle`:
-            ///   • idle → resume `.passed`
-            ///   • busy → register a `bg.onIdle` observer; when that
-            ///     observer fires, resume `.passed`. Activity between
-            ///     "deadline fired" and "bg idle fired" cancels the
-            ///     observer and re-arms the GTS deadline forward (back
-            ///     to waiting-on-quiet state).
-            ///
-            /// `bg` is captured here (not on the outer entry) because
-            /// each `.modelTesting` test has its own per-test
-            /// `BackgroundCallQueue`; the queue is resolved at
-            /// `awaitSettled` call-time, not when the entry runs.
-            case settled(quietWindowNs: UInt64, bg: BackgroundCallQueue)
-        }
-
         let id: UInt64
-        /// Mutable in `.debounce` and `.settled` modes (re-armed by
-        /// `_noteActivity`); fixed for `.predicate` mode entries.
-        var deadlineNs: UInt64
-        /// Absolute monotonic-ns hard cap. For `.predicate` mode, equal
-        /// to `deadlineNs`. For the debounced modes, the upper bound
-        /// that `deadlineNs` cannot grow past.
-        let totalBudgetEndNs: UInt64
-        let mode: Mode
-        /// GTS callback priority for this entry's deadlines (initial
-        /// arming and every re-arm). `.deferential` for in-test settle —
-        /// the callback hops to `.background` so suspended cooperative-
-        /// pool Tasks (which might still write to the model) get CPU
-        /// first, closing the toggleExpanded class of race. `.responsive`
-        /// for cleanup settle (cancelAll has already torn down the
-        /// active tasks, the 200 ms cleanup window absorbs cancel-handler
-        /// writes naturally, and deferring would just stall every test's
-        /// teardown behind the `.background` queue's drain cadence) and
-        /// for `.predicate` mode (failure-case budget — must fire close
-        /// to its requested time).
-        let priority: GlobalTickScheduler.CallbackPriority
+        /// Runs on every `_noteActivity()` under TestAccess.lock; the entry wakes when it
+        /// returns true. Contract: cheap, reentrant-safe, must not write the model.
+        let evaluate: @Sendable () -> Bool
         let continuation: CheckedContinuation<PredicateOutcome, Never>
-        /// Cancellation handle for the GlobalTickScheduler entry that
-        /// will fire if the deadline is reached. Replaced when the
-        /// debounced modes re-arm. `nil` for `.settled` entries that
-        /// have transitioned to waiting-on-bg-idle (GTS deadline already
-        /// fired); re-engaged if activity arrives in that state.
-        var deadlineCancel: (@Sendable () -> Void)?
-        /// `.settled` mode only: cancel handle for the in-flight
-        /// `bg.onIdle` observer, set after the GTS deadline fires and bg
-        /// was still busy. Cleared on re-arm by `_noteActivity` (activity
-        /// = not idle) or on resolution.
-        var bgIdleCancel: (@Sendable () -> Void)?
-        /// **Budget-cap backstop** (debounced `.deferential` entries only).
-        /// A SECOND GlobalTickScheduler entry, armed once at
-        /// `totalBudgetEndNs` with `.responsive` priority, that also calls
-        /// `_fireDeadline(pendingId:)`. Its sole purpose is to make the
-        /// total-budget cap enforceable when the primary `.deferential`
-        /// quiet-window deadline is starved.
-        ///
-        /// Why it's needed: the `.deferential` quiet-window callback hops
-        /// to `DispatchQueue.global(qos: .background)` in
-        /// `GlobalTickScheduler.fire()`. Under executor saturation (a
-        /// loaded CI host) the `.background` slot may never run, so
-        /// `_fireDeadline` — where the `pastBudget` cap lives — never runs
-        /// either, and settle only unblocks ~30 s later at the trait
-        /// wall-clock cap with a misleading "model still has active tasks"
-        /// message (the active-task list is actually empty). The
-        /// `.responsive` budget entry fires INLINE on the timer's
-        /// `.userInitiated` GCD queue — never starved by `.background` —
-        /// so the cap always trips on time regardless of pool load.
-        ///
-        /// The budget deadline is absolute and fixed, so unlike
-        /// `deadlineCancel` it is never re-armed by `_noteActivity` — only
-        /// cancelled when the entry resolves or is cancelled (via
-        /// `cancelAllHandles`).
-        var budgetCapCancel: (@Sendable () -> Void)?
-
-        /// Cancel every in-flight GlobalTickScheduler / bg-idle handle
-        /// attached to this entry. Called at every removal site so a
-        /// resolved entry leaves no live timer that would fire stale
-        /// later. (Stale fires are already safe — they hit the
-        /// "entry gone" guard and no-op — but cancelling avoids the
-        /// wasted inline timer, and is required so the `.responsive`
-        /// budget entry doesn't outlive a normal fast settle.)
-        func cancelAllHandles() {
-            deadlineCancel?()
-            deadlineCancel = nil
-            bgIdleCancel?()
-            bgIdleCancel = nil
-            budgetCapCancel?()
-            budgetCapCancel = nil
-        }
+        /// Cancels the GlobalTickScheduler entry that fires at the deadline. Called at every
+        /// removal site, so a resolved entry leaves no live timer. (A stale fire is safe: it
+        /// finds the entry gone.)
+        let cancelDeadline: @Sendable () -> Void
 
         init(
             id: UInt64,
-            deadlineNs: UInt64,
-            totalBudgetEndNs: UInt64,
-            mode: Mode,
-            priority: GlobalTickScheduler.CallbackPriority,
-            continuation: CheckedContinuation<PredicateOutcome, Never>
+            evaluate: @escaping @Sendable () -> Bool,
+            continuation: CheckedContinuation<PredicateOutcome, Never>,
+            cancelDeadline: @escaping @Sendable () -> Void
         ) {
             self.id = id
-            self.deadlineNs = deadlineNs
-            self.totalBudgetEndNs = totalBudgetEndNs
-            self.mode = mode
-            self.priority = priority
+            self.evaluate = evaluate
             self.continuation = continuation
+            self.cancelDeadline = cancelDeadline
         }
     }
 
@@ -439,8 +303,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// currently inside `_noteActivity` can ever observe `_isNotingActivity == true`.
     private var _isNotingActivity = false
     private var _noteActivityRerun = false
-    /// Set when a re-entrant `_noteActivity` that was skipped was real model activity.
-    private var _noteActivityRerunIsModelActivity = false
 
 
     // Captures a single state transition: how to apply it to a Root snapshot, and how to
@@ -518,15 +380,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         var auditOrigin: ExhaustivityAudit.Origin?
     }
 
-    /// The deadline scheduler backing every `expect` / `settle` wait.
-    /// Defaults to the process-global `GlobalTickScheduler.shared`;
-    /// injectable so validation tests can drive deadlines with a
-    /// `manualOnly` instance (controlled `now`, no real GCD timer, no
-    /// process-global `.background` queue) instead of racing — or
-    /// polluting — the shared one.
-    let tickScheduler: GlobalTickScheduler
 
-    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, tickScheduler: GlobalTickScheduler = .shared, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = []) {
+    init(model: Root, dependencies: @escaping (inout ModelDependencies) -> Void, fileAndLine: FileAndLine, exclusionLayers: [ExclusionLayer] = [], diagnostics: _DiagnosticBits = []) {
         self.exclusionLayers = exclusionLayers
         self.diagnostics = diagnostics
         _readsAfterSettleEnabled = _RacyReads.isSupported && diagnostics.contains(.readsAfterSettle)
@@ -535,8 +390,8 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         expectedState = model.frozenCopy
         lastState = model.mirrorCopy
         self.fileAndLine = fileAndLine
-        self.tickScheduler = tickScheduler
         context = Context(model: model, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
+        lock = context.lock
 
         super.init(useWeakReference: true, ownsWriteLock: true)
 
@@ -607,7 +462,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // Returns a closure that, when invoked, records an Access entry for the assert loop.
     //
     // The closure is called after the read is complete (so the value is stable). It
-    // builds the full root-relative keypath by composing the context's rootPaths with
+    // builds the full root-relative keypath by composing the context's rootPath with
     // the per-model path, and appends the Access to the active TesterAssertContext.
     //
     // Only WritableKeyPath properties participate — read-only keypaths (e.g. computed
@@ -785,10 +640,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // propertyName(from:path:) returns nil for synthetic subscript paths, so we prefer this.
         let capturedStorageName = threadLocals.storageName
 
-        // rootPaths resolves the chain of WritableKeyPaths from Root down to this context.
-        // Returns nil (empty after compactMap) only for dependency contexts not in the
+        // rootPath composes the WritableKeyPath from Root down to this context. nil only for dependency contexts not in the
         // main hierarchy — handled separately by the dependency storage branch below.
-        let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
+        let rootPath = context.rootPath as? WritableKeyPath<Root, M>
         let modelName = context.typeDescription
 
         guard let assertContext else {
@@ -806,17 +660,17 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // Guard: _EmptyModelState models (no tracked vars) have _modelStateKeyPath defaulting to
         // fatalError() — the macro only generates it when tracked vars exist. Calling it on an
         // empty-state model (e.g. one that uses context storage but has no var properties) would
-        // crash. Treat those models as if rootPaths is empty so storage/preference accesses fall
+        // crash. Treat those models as if rootPath is nil so storage/preference accesses fall
         // through to the dependency-storage early-return below.
         let mStatePath: WritableKeyPath<M, Value>?
-        let fullPaths: [WritableKeyPath<Root, Value>]
+        let fullPath: WritableKeyPath<Root, Value>?
         if M._ModelState.self == _EmptyModelState.self {
             mStatePath = nil
-            fullPaths = []
+            fullPath = nil
         } else {
             let ms = M._modelStateKeyPath.appending(path: path)
             mStatePath = ms
-            fullPaths = rootPaths.map { $0.appending(path: ms) }
+            fullPath = rootPath?.appending(path: ms)
         }
 
         // Build the display name for failure messages: "context.isDarkMode" / "preference.totalCount"
@@ -832,7 +686,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // Dependency model context/preference storage: no root-relative path exists (the context
         // lives in dependencyContexts, not children). Return a dummy Access whose additionalCleanup
         // clears the corresponding dependency updates entry when asserted.
-        if fullPaths.isEmpty, (capturedArea == .local || capturedArea == .environment || capturedArea == .preference) {
+        if fullPath == nil, (capturedArea == .local || capturedArea == .environment || capturedArea == .preference) {
             let key = DependencyMetadataKey(contextID: ObjectIdentifier(context), path: path)
             let area = capturedArea
             return { [weak self] in
@@ -905,10 +759,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // and chained access through frozen model instances (e.g. .dependency.value) would
         // hit unanchored model nodes. Leaf properties within containers get their own FIFO
         // entries and overrides.
-        if !isContextOrPreferenceStorage, !fullPaths.isEmpty, !isModelTypeValue, !isContainerTypeValue {
+        if !isContextOrPreferenceStorage, let fullPath, !isModelTypeValue, !isContainerTypeValue {
             let overrideValue: Value? = self.lock {
                 guard self.exhaustivity.contains(.transitions),
-                      let front = self.valueUpdates[fullPaths[0]]?.first,
+                      let front = self.valueUpdates[fullPath]?.first,
                       let typed = front.rawValue as? Value else {
                     return nil
                 }
@@ -949,7 +803,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                 value = frozenCopy(context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: path])
             }
             let resolvedPropertyName = resolvedStorageName ?? mStatePath.flatMap { propertyName(from: context._modelSeed, path: $0) }
-            for fullPath in fullPaths {
+            if let fullPath {
                 assertContext.accesses.append(.init(
                     path: fullPath,
                     modelName: modelName,
@@ -978,10 +832,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // For dependency model context storage (no root-relative path exists), the update is stored
     // in dependencyMetadataUpdates instead of valueUpdates.
     //
-    // IMPORTANT: rootPaths is computed inside the returned closure (i.e. post-lock), NOT here
+    // IMPORTANT: rootPath is computed inside the returned closure (i.e. post-lock), NOT here
     // in the method body. Computing it here while the model's context lock is held causes a
     // lock-ordering deadlock on Linux:
-    //   – rootPaths walks up to the parent, acquiring parent.lock while child.lock is held
+    //   – rootPath walks up to the parent, acquiring parent.lock while child.lock is held
     //     (child → parent order).
     //   – onAnyModification's withModificationActiveCount holds parent.lock and then iterates
     //     children, acquiring child.lock (parent → child order).
@@ -1032,7 +886,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // writes: if a LATER modification (higher seqNum) has already written lastState for
         // this (context, path) pair, this earlier closure's write is silently discarded.
         //
-        // NOTE: rootPaths CANNOT be captured here — see the deadlock comment above.
+        // NOTE: rootPath CANNOT be captured here — see the deadlock comment above.
         // NOTE: context.modificationCount acquires context.lock (NSRecursiveLock); safe here
         //       because NSRecursiveLock supports re-entrant acquisition on the same thread.
         let mySeqNum = context.modificationCount
@@ -1041,29 +895,29 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         return { [weak self] in
             guard let self else { return }
 
-            // rootPaths is computed here, OUTSIDE the model lock, to avoid the deadlock
+            // rootPath is computed here, OUTSIDE the model lock, to avoid the deadlock
             // described above. The model hierarchy is stable at this point (no lock needed
             // to safely read the parent-child structure for an active context).
-            let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
+            let rootPath = context.rootPath as? WritableKeyPath<Root, M>
             let auditInfo = self.auditShadow?.describe(context)
 
             // Compose Root→M path with M._modelState→Value path to get Root→Value path.
             // Guard: _EmptyModelState models have _modelStateKeyPath defaulting to fatalError();
-            // treat them as if rootPaths is empty (same storage early-return path as below).
+            // treat them as if rootPath is nil (same storage early-return path as below).
             let mStatePath: WritableKeyPath<M, Value>?
-            let fullPaths: [WritableKeyPath<Root, Value>]
+            let fullPath: WritableKeyPath<Root, Value>?
             if M._ModelState.self == _EmptyModelState.self {
                 mStatePath = nil
-                fullPaths = []
+                fullPath = nil
             } else {
                 let ms = M._modelStateKeyPath.appending(path: path)
                 mStatePath = ms
-                fullPaths = rootPaths.map { $0.appending(path: ms) }
+                fullPath = rootPath?.appending(path: ms)
             }
 
             // Dependency model context/preference storage: no root-relative path exists. Track the
             // update separately so checkExhaustion can report it if not asserted.
-            if fullPaths.isEmpty, (area == .local || area == .environment || area == .preference) {
+            if fullPath == nil, (area == .local || area == .environment || area == .preference) {
                 let key = DependencyMetadataKey(contextID: ObjectIdentifier(context), path: path)
                 let name = storageName ?? mStatePath.flatMap { propertyName(from: context._modelSeed, path: $0) }
                 let prefix = area == .preference ? "preference" : area == .environment ? "environment" : "local"
@@ -1104,9 +958,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // check (isEqualIncludingIds) works correctly when the test reads a private
             // property via @testable import.
             //
-            // fullPaths is non-empty here, which means mStatePath is non-nil (empty-state
-            // models always produce empty fullPaths and are handled by the early return above).
-            guard let mStatePath else { return }
+            // fullPath is non-nil here, which means mStatePath is non-nil (empty-state
+            // models always produce a nil fullPath and are handled by the early return above).
+            guard let mStatePath, let rootPath, let fullPath else { return }
             let isPrivate = self.isPrivatePath(mStatePath, in: context._modelSeed)
             // `@ModelExcluded(.exhaustivity)`, a storage key's `excluded:` or a test-side
             // `excluding:` (which an `including:` can undo): never reported, still audited.
@@ -1131,156 +985,154 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             }
             self.lock {
                 guard self.claimWrite(contextPathKey, seqNum: mySeqNum, context: context) else { return }
-                for (rootPath, fullPath) in zip(rootPaths, fullPaths) {
-                    // Private properties are not tracked for exhaustivity: tests cannot observe
-                    // them from outside the declaring type, so requiring assertions would produce
-                    // false failures. We still update lastState so the settlement check
-                    // (isEqualIncludingIds) works correctly when a test reads a private
-                    // property via @testable import.
-                    if let excludedBy, let audit = self.auditShadow, let auditInfo {
-                        // Never reported, but the audit still sees the write (flagged with what
-                        // excluded it) so the effect of an exclusion stays measurable.
-                        let isStoragePath = area == .local || area == .environment || area == .preference
-                        audit.recordWrite(
-                            path: fullPath, area: area, model: String(describing: M.self),
-                            property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
-                            info: auditInfo, excluded: excludedBy,
-                            original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
-                            value: value as Any, transactionID: capturedTxID
-                        )
-                    }
-                    if isPrivate || excludedBy != nil {
-                        // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
-                        // write ABI calls the getter first (synthesized _modify). Skip the write —
-                        // the value lives in contextStorage, not in the _ModelState snapshot.
-                        if area != .local && area != .environment && area != .preference {
-                            // Write directly to the frozen Reference's state, bypassing the composed
-                            // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
-                            self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
-                        }
-                        continue
-                    }
-
+                // Private properties are not tracked for exhaustivity: tests cannot observe
+                // them from outside the declaring type, so requiring assertions would produce
+                // false failures. We still update lastState so the settlement check
+                // (isEqualIncludingIds) works correctly when a test reads a private
+                // property via @testable import.
+                if let excludedBy, let audit = self.auditShadow, let auditInfo {
+                    // Never reported, but the audit still sees the write (flagged with what
+                    // excluded it) so the effect of an exclusion stays measurable.
                     let isStoragePath = area == .local || area == .environment || area == .preference
-                    if let audit = self.auditShadow, let auditInfo {
-                        audit.recordWrite(
-                            path: fullPath, area: area, model: String(describing: M.self),
-                            property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
-                            info: auditInfo,
-                            original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
-                            value: value as Any, transactionID: capturedTxID
-                        )
-                    }
-
-                    // Transaction coalescing: if the last entry for this path was written
-                    // during the same transaction, replace it rather than appending. This
-                    // ensures one transaction = one FIFO entry, matching Observed/memoize
-                    // behaviour where a transaction also produces a single update notification.
-                    let isTransactionReplacement = capturedTxID != 0
-                        && self.valueUpdates[fullPath]?.last?.transactionID == capturedTxID
-                    // When nothing reads this path's write history — its area isn't checked
-                    // for exhaustivity, transitions aren't matched, and skipped assertions
-                    // aren't shown — keep only the latest write instead of every one. A model
-                    // that writes in a loop (a timer loop on an `ImmediateClock`) otherwise
-                    // grows this queue without bound between assertions.
-                    let keepsLatestOnly = !self.exhaustivity.contains(area)
-                        && !self.exhaustivity.contains(.transitions)
-                        && !self.showSkippedAssertions
-                        && !(self.valueUpdates[fullPath]?.isEmpty ?? true)
-
-                    // The "from" description:
-                    //   • When replacing: keep the original first-write "from" so the transition
-                    //     arrow reads "original → final" rather than "intermediate → final".
-                    //   • When appending after an existing entry: chain from its "to".
-                    //   • First write to this path: capture current lastState.
-                    let capturedFrom: (() -> String)?
-                    var fromValue: Any?
-                    if isTransactionReplacement || keepsLatestOnly {
-                        capturedFrom = self.valueUpdates[fullPath]!.last!.fromDescription
-                        fromValue = self.valueUpdates[fullPath]!.last!.fromValue
-                    } else if let lastEntry = self.valueUpdates[fullPath]?.last,
-                              let lastTo = lastEntry.toDescription {
-                        // Subsequent write: "from" is the previous entry's "to"
-                        capturedFrom = lastTo
-                        fromValue = lastEntry.rawValue
-                    } else if area == .local || area == .environment || area == .preference {
-                        // Storage/preference paths: values live in AnyContext.contextStorage, not in
-                        // the _ModelState struct. The _metadata/_preference getter stubs call fatalError(),
-                        // so reading lastState[keyPath: fullPath] would crash. Skip the "from" capture —
-                        // the message will show "== newValue" instead of "oldValue → newValue".
-                        capturedFrom = nil
-                    } else {
-                        // First write to this path since last assert: capture lastState.
-                        // We use lastState rather than expectedState because deep paths through
-                        // container types (Optional<Child>, array elements) use keypaths whose
-                        // get closures force-unwrap — expectedState may have a nil/stale container
-                        // while lastState is always kept in sync with the live model structure.
-                        let capturedOriginal: Value = threadLocals.withValue(true, at: \.isApplyingSnapshot) {
-                            self.lastState[keyPath: fullPath]
-                        }
-                        capturedFrom = {
-                            threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
-                                String(customDumping: capturedOriginal)
-                            }
-                        }
-                        fromValue = capturedOriginal
-                    }
-
-                    // `.transitions` asserts the sequence of changes, so a write that left the
-                    // value as it was is not a transition: don't queue it (and drop a
-                    // transaction's entry whose net effect is nothing). Without `.transitions`
-                    // the net-effect check at report time covers this, off the write path.
-                    if !isStoragePath, self.exhaustivity.contains(.transitions), let fromValue,
-                       Self._valuesMatch(fromValue, value) {
-                        if isTransactionReplacement {
-                            self.valueUpdates[fullPath]!.removeLast()
-                            if self.valueUpdates[fullPath]!.isEmpty { self.valueUpdates[fullPath] = nil }
-                        }
-                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
-                        continue
-                    }
-
-                    let toDesc: () -> String = {
-                        threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
-                            String(customDumping: value)
-                        }
-                    }
-
-                    // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
-                    // write ABI calls the getter first. Use a no-op apply — the value lives in
-                    // contextStorage, not in the _ModelState snapshot used by isEqualIncludingIds.
-                    let entry = ValueUpdate(
-                        apply: isStoragePath ? { _ in } : { $0[keyPath: fullPath] = value },
-                        debugInfo: {
-                            let prop = prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN")
-                            let label = "\(String(describing: M.self)).\(prop)"
-                            if let from = capturedFrom {
-                                return "\(label): \(from()) → \(toDesc())"
-                            } else {
-                                return "\(label) == \(toDesc())"
-                            }
-                        },
-                        area: area,
-                        fromDescription: capturedFrom,
-                        toDescription: toDesc,
-                        rawValue: value as Any,
-                        transactionID: capturedTxID,
-                        fromValue: fromValue
+                    audit.recordWrite(
+                        path: fullPath, area: area, model: String(describing: M.self),
+                        property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
+                        info: auditInfo, excluded: excludedBy,
+                        original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                        value: value as Any, transactionID: capturedTxID
                     )
-                    if isTransactionReplacement || keepsLatestOnly {
-                        self.valueUpdates[fullPath]![self.valueUpdates[fullPath]!.count - 1] = entry
-                    } else {
-                        self.valueUpdates[fullPath, default: []].append(entry)
-                    }
-
+                }
+                if isPrivate || excludedBy != nil {
                     // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
                     // write ABI calls the getter first (synthesized _modify). Skip the write —
                     // the value lives in contextStorage, not in the _ModelState snapshot.
-                    if !isStoragePath {
+                    if area != .local && area != .environment && area != .preference {
                         // Write directly to the frozen Reference's state, bypassing the composed
                         // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
                         self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                     }
+                    return
+                }
+
+                let isStoragePath = area == .local || area == .environment || area == .preference
+                if let audit = self.auditShadow, let auditInfo {
+                    audit.recordWrite(
+                        path: fullPath, area: area, model: String(describing: M.self),
+                        property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
+                        info: auditInfo,
+                        original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                        value: value as Any, transactionID: capturedTxID
+                    )
+                }
+
+                // Transaction coalescing: if the last entry for this path was written
+                // during the same transaction, replace it rather than appending. This
+                // ensures one transaction = one FIFO entry, matching Observed/memoize
+                // behaviour where a transaction also produces a single update notification.
+                let isTransactionReplacement = capturedTxID != 0
+                    && self.valueUpdates[fullPath]?.last?.transactionID == capturedTxID
+                // When nothing reads this path's write history — its area isn't checked
+                // for exhaustivity, transitions aren't matched, and skipped assertions
+                // aren't shown — keep only the latest write instead of every one. A model
+                // that writes in a loop (a timer loop on an `ImmediateClock`) otherwise
+                // grows this queue without bound between assertions.
+                let keepsLatestOnly = !self.exhaustivity.contains(area)
+                    && !self.exhaustivity.contains(.transitions)
+                    && !self.showSkippedAssertions
+                    && !(self.valueUpdates[fullPath]?.isEmpty ?? true)
+
+                // The "from" description:
+                //   • When replacing: keep the original first-write "from" so the transition
+                //     arrow reads "original → final" rather than "intermediate → final".
+                //   • When appending after an existing entry: chain from its "to".
+                //   • First write to this path: capture current lastState.
+                let capturedFrom: (() -> String)?
+                var fromValue: Any?
+                if isTransactionReplacement || keepsLatestOnly {
+                    capturedFrom = self.valueUpdates[fullPath]!.last!.fromDescription
+                    fromValue = self.valueUpdates[fullPath]!.last!.fromValue
+                } else if let lastEntry = self.valueUpdates[fullPath]?.last,
+                          let lastTo = lastEntry.toDescription {
+                    // Subsequent write: "from" is the previous entry's "to"
+                    capturedFrom = lastTo
+                    fromValue = lastEntry.rawValue
+                } else if area == .local || area == .environment || area == .preference {
+                    // Storage/preference paths: values live in AnyContext.contextStorage, not in
+                    // the _ModelState struct. The _metadata/_preference getter stubs call fatalError(),
+                    // so reading lastState[keyPath: fullPath] would crash. Skip the "from" capture —
+                    // the message will show "== newValue" instead of "oldValue → newValue".
+                    capturedFrom = nil
+                } else {
+                    // First write to this path since last assert: capture lastState.
+                    // We use lastState rather than expectedState because deep paths through
+                    // container types (Optional<Child>, array elements) use keypaths whose
+                    // get closures force-unwrap — expectedState may have a nil/stale container
+                    // while lastState is always kept in sync with the live model structure.
+                    let capturedOriginal: Value = threadLocals.withValue(true, at: \.isApplyingSnapshot) {
+                        self.lastState[keyPath: fullPath]
+                    }
+                    capturedFrom = {
+                        threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
+                            String(customDumping: capturedOriginal)
+                        }
+                    }
+                    fromValue = capturedOriginal
+                }
+
+                // `.transitions` asserts the sequence of changes, so a write that left the
+                // value as it was is not a transition: don't queue it (and drop a
+                // transaction's entry whose net effect is nothing). Without `.transitions`
+                // the net-effect check at report time covers this, off the write path.
+                if !isStoragePath, self.exhaustivity.contains(.transitions), let fromValue,
+                   Self._valuesMatch(fromValue, value) {
+                    if isTransactionReplacement {
+                        self.valueUpdates[fullPath]!.removeLast()
+                        if self.valueUpdates[fullPath]!.isEmpty { self.valueUpdates[fullPath] = nil }
+                    }
+                    self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
+                    return
+                }
+
+                let toDesc: () -> String = {
+                    threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
+                        String(customDumping: value)
+                    }
+                }
+
+                // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
+                // write ABI calls the getter first. Use a no-op apply — the value lives in
+                // contextStorage, not in the _ModelState snapshot used by isEqualIncludingIds.
+                let entry = ValueUpdate(
+                    apply: isStoragePath ? { _ in } : { $0[keyPath: fullPath] = value },
+                    debugInfo: {
+                        let prop = prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN")
+                        let label = "\(String(describing: M.self)).\(prop)"
+                        if let from = capturedFrom {
+                            return "\(label): \(from()) → \(toDesc())"
+                        } else {
+                            return "\(label) == \(toDesc())"
+                        }
+                    },
+                    area: area,
+                    fromDescription: capturedFrom,
+                    toDescription: toDesc,
+                    rawValue: value as Any,
+                    transactionID: capturedTxID,
+                    fromValue: fromValue
+                )
+                if isTransactionReplacement || keepsLatestOnly {
+                    self.valueUpdates[fullPath]![self.valueUpdates[fullPath]!.count - 1] = entry
+                } else {
+                    self.valueUpdates[fullPath, default: []].append(entry)
+                }
+
+                // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
+                // write ABI calls the getter first (synthesized _modify). Skip the write —
+                // the value lives in contextStorage, not in the _ModelState snapshot.
+                if !isStoragePath {
+                    // Write directly to the frozen Reference's state, bypassing the composed
+                    // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
+                    self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                 }
             }
             // Notify any active wait: this write counts as activity. Lives at the
@@ -1291,6 +1143,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     override func didSend<M: Model, Event>(event: Event, from context: Context<M>) {
+        if _racyReadsEnabled { _noteRacyModelWorkStarted() }
         lock {
             events.append(.init(event: event, context: context, auditEpoch: auditShadow?.currentEpochValue(), auditOrigin: auditShadow == nil ? nil : ExhaustivityAudit.activationOrigin))
         }
@@ -1307,8 +1160,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// their continuations resumed (outside the lock).
     ///
     /// Thread-safety: callable from any thread. Wakes continuations OUTSIDE
-    /// the lock so resumed Tasks can call back into `awaitPredicate` /
-    /// `awaitQuietWindow` without re-entering.
+    /// the lock so resumed Tasks can call back into `awaitPredicate` without re-entering.
     /// Monotonic-ns of the most recent model activity (write / event / probe /
     /// task-body-start) seen by `_noteActivity`. The executor-drain grace window
     /// debounces against this (and the executor's last enqueue), so any activity
@@ -1347,8 +1199,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     /// For the executor drive's own polling (`_startExecutorDrive`): re-checking a
     /// predicate is not progress. Stamping it as activity made every polling pass look
     /// like the test was working, which kept the trait cap's inactivity watchdog (fed by
-    /// `_progressNs`) from ever firing on an `expect` that waited forever, and re-armed
-    /// pending quiet windows for no reason.
+    /// `_progressNs`) from ever firing on an `expect` that waited forever.
     func _reevaluatePendingPredicates() {
         _noteActivity(isModelActivity: false)
     }
@@ -1356,8 +1207,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     private func _noteActivity(isModelActivity: Bool) {
         var wakes: [CheckedContinuation<PredicateOutcome, Never>] = []
         lock {
-            let now = monotonicNanoseconds()
-            if isModelActivity { _lastActivityNs = now }
+            if isModelActivity { _lastActivityNs = monotonicNanoseconds() }
 
             // Same-thread re-entrancy guard. `evaluate()` below runs user predicates
             // under the (recursive) lock, and a predicate READ can synchronously fire
@@ -1375,20 +1225,14 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // evaluator contract on `awaitPredicate`).
             if _isNotingActivity {
                 _noteActivityRerun = true
-                if isModelActivity { _noteActivityRerunIsModelActivity = true }
                 return
             }
             _isNotingActivity = true
             defer { _isNotingActivity = false }
 
-            var predicatesOnly = !isModelActivity
             repeat {
                 _noteActivityRerun = false
-                _noteActivityRerunIsModelActivity = false
-                _noteActivityPass(now: now, predicatesOnly: predicatesOnly, wakes: &wakes)
-                // A re-entrant call that was real model activity upgrades the rerun to a
-                // full pass, so the quiet windows it should re-arm still are.
-                if _noteActivityRerunIsModelActivity { predicatesOnly = false }
+                _evaluatePendingPredicates(wakes: &wakes)
             } while _noteActivityRerun
         }
         // Resume outside the lock — resumed Tasks may synchronously call
@@ -1401,87 +1245,15 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
 
     /// One evaluation pass over `_pendingExpects`. Must be called under `lock`
     /// with `_isNotingActivity` set (only `_noteActivity` calls this).
-    /// With `predicatesOnly`, only `.predicate` entries are evaluated: the quiet-window
-    /// entries are left alone, since no model activity happened to re-arm them.
-    private func _noteActivityPass(now: UInt64, predicatesOnly: Bool, wakes: inout [CheckedContinuation<PredicateOutcome, Never>]) {
+    private func _evaluatePendingPredicates(wakes: inout [CheckedContinuation<PredicateOutcome, Never>]) {
         // Iterate in reverse so removals don't shift indices we haven't
         // visited yet.
         for i in (0..<_pendingExpects.count).reversed() {
             let pending = _pendingExpects[i]
-            if predicatesOnly {
-                guard case .predicate = pending.mode else { continue }
-            }
-            switch pending.mode {
-            case .predicate(let evaluate):
-                let passed = evaluate()
-                if passed {
-                    pending.cancelAllHandles()
-                    wakes.append(pending.continuation)
-                    _pendingExpects.remove(at: i)
-                }
-            case .debounce(let quietWindowNs):
-                // Re-arm deadline to `min(now + quietWindow, budgetCap)`.
-                // Skip the re-schedule when it wouldn't push the
-                // deadline further out (already at the cap).
-                //
-                // GlobalTickScheduler.schedule/cancel acquire a
-                // separate lock, so re-arming while holding
-                // TestAccess.lock is deadlock-free. The cancel handle
-                // is replaced atomically before the new one is
-                // scheduled; a stale fire of the OLD scheduler entry
-                // would call `_fireDeadline(pendingId:)`, but by then
-                // either the entry has been re-armed (cancel happened)
-                // or it has actually fired (no-op on the second
-                // attempt — `_pendingExpects` no longer contains it).
-                let newDeadline = Self._quietDeadline(nowNs: now, quietWindowNs: quietWindowNs, budgetEndNs: pending.totalBudgetEndNs)
-                if newDeadline > pending.deadlineNs {
-                    pending.deadlineCancel?()
-                    pending.deadlineNs = newDeadline
-                    let entryId = pending.id
-                    pending.deadlineCancel = tickScheduler.schedule(deadlineNs: newDeadline, priority: pending.priority) { [weak self] in
-                        self?._fireDeadline(pendingId: entryId)
-                    }
-                    _settleTrace("rearm:debounce id=\(pending.id) newDeadlineInMs=\((Int64(bitPattern: newDeadline) &- Int64(bitPattern: now)) / 1_000_000)")
-                }
-            case .settled(let quietWindowNs, _):
-                // Same re-arm rule as `.debounce`, plus: if we're in
-                // the "waiting on bg-idle" sub-state (deadline already
-                // fired, bgIdleCancel set), cancel the bg-idle
-                // observer (this activity proves bg is not idle right
-                // now) and re-schedule the GTS deadline to push the
-                // quiet window forward.
-                let newDeadline = Self._quietDeadline(nowNs: now, quietWindowNs: quietWindowNs, budgetEndNs: pending.totalBudgetEndNs)
-                _settleTrace("rearm:settled id=\(pending.id) newDeadlineInMs=\((Int64(bitPattern: newDeadline) &- Int64(bitPattern: now)) / 1_000_000) hadBgCancel=\(pending.bgIdleCancel != nil)")
-
-                // If a bg-idle observer is in flight, cancel it.
-                // Activity = not idle, so any pending idle-fire is
-                // semantically stale. The wrapper-with-fired-flag in
-                // `BackgroundCallQueue.onIdle` makes a racing fire
-                // observe the cancel and no-op.
-                if let bgCancel = pending.bgIdleCancel {
-                    bgCancel()
-                    pending.bgIdleCancel = nil
-                }
-
-                // Re-engage the GTS deadline. Two cases:
-                //   1. deadlineCancel != nil → still in waiting-on-GTS
-                //      state; cancel old entry and re-schedule forward.
-                //   2. deadlineCancel == nil → GTS deadline already
-                //      fired earlier; we were in waiting-on-bg-idle.
-                //      Activity returns us to waiting-on-GTS — schedule
-                //      a fresh GTS entry.
-                if pending.deadlineCancel != nil && newDeadline <= pending.deadlineNs {
-                    // No forward movement and still in GTS-waiting
-                    // state → nothing to do.
-                    continue
-                }
-                pending.deadlineCancel?()
-                pending.deadlineNs = newDeadline
-                let entryId = pending.id
-                pending.deadlineCancel = tickScheduler.schedule(deadlineNs: newDeadline, priority: pending.priority) { [weak self] in
-                    self?._fireDeadline(pendingId: entryId)
-                }
-            }
+            guard pending.evaluate() else { continue }
+            pending.cancelDeadline()
+            wakes.append(pending.continuation)
+            _pendingExpects.remove(at: i)
         }
     }
 
@@ -1533,153 +1305,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         deadlineNs: UInt64,
         evaluate: @escaping @Sendable () -> Bool
     ) async -> PredicateOutcome {
-        await _awaitPending(
-            initialDeadlineNs: deadlineNs,
-            totalBudgetEndNs: deadlineNs,
-            mode: .predicate(evaluate),
-            // `.responsive` — expect's budget timeout must fire close to
-            // its requested time to surface bugs. Predicate evaluation
-            // remains INLINE on every `_noteActivity`, so the happy-path
-            // latency is unchanged.
-            priority: .responsive
-        )
-    }
-
-    /// Compute the deadline for a settle quiet-window arming. Returns
-    /// `min(now + quietWindowNs, budgetEndNs)` — **literal**, no scaling.
-    ///
-    /// **Used by**: every site in this file that arms a `.debounce` or
-    /// `.settled` quiet window — `awaitQuietWindow`, `awaitSettled`, the
-    /// `_noteActivity` re-arm paths, and the pending-start retry paths
-    /// in `_fireDeadline` / `_fireBgIdle`.
-    ///
-    /// **No load-aware extension**. The natural load adaptation lives
-    /// one layer down: `GlobalTickScheduler` runs at `.background` QoS,
-    /// so its tick callback is itself deferred until higher-priority
-    /// work has drained. A 50 ms nominal deadline armed during heavy
-    /// contention naturally fires at ~50 ms + scheduling latency, which
-    /// is exactly the "wait until the system has settled" semantic we
-    /// want. Multiplying the window on top of that was double-counting
-    /// — and worse, fragile: a single late tick observation could pin
-    /// a 200 ms window to 2 s with no mechanism to recover when the
-    /// load passed.
-    static func _quietDeadline(nowNs now: UInt64, quietWindowNs: UInt64, budgetEndNs: UInt64) -> UInt64 {
-        let candidate = now &+ quietWindowNs
-        let deadline = candidate < budgetEndNs ? candidate : budgetEndNs
-        // Signed wrap-safe trace: `deadline` may be ≤ `now` when
-        // `budgetEndNs` has already elapsed.
-        let traceDeltaMs = (Int64(bitPattern: deadline) &- Int64(bitPattern: now)) / 1_000_000
-        _settleTrace("_quietDeadline quietMs=\(quietWindowNs / 1_000_000) deadlineInMs=\(traceDeltaMs)")
-        return deadline
-    }
-
-    /// Park the calling Task until the model has been silent (no
-    /// `_noteActivity`) for `quietWindowNs`, or until `totalBudgetNs`
-    /// elapses overall, or the Task is cancelled.
-    ///
-    /// **Single-await debounce**: unlike a loop of "wake on activity,
-    /// recompute, re-park", this primitive uses **one** `withCheckedContinuation`.
-    /// On every activity, `_noteActivity` (under TestAccess.lock) re-arms
-    /// the entry's GlobalTickScheduler deadline to `min(now +
-    /// quietWindowNs, totalBudgetEndNs)`. The continuation only wakes
-    /// when the (mutable) deadline finally fires — exactly once per
-    /// `awaitQuietWindow` call.
-    ///
-    /// On wake, the caller compares `monotonicNanoseconds()` to the
-    /// budget end to distinguish "quiet window elapsed (settled)" from
-    /// "budget exhausted." Returns `.passed` in both cases — the
-    /// distinction is the caller's; see `waitUntilSettled`.
-    func awaitQuietWindow(
-        quietWindowNs: UInt64,
-        totalBudgetNs: UInt64
-    ) async -> PredicateOutcome {
-        let now = monotonicNanoseconds()
-        let budgetEnd = now &+ totalBudgetNs
-        // Initial deadline is `min(now + quiet, budgetEnd)` — if no
-        // activity ever arrives we wake when the quiet window first
-        // elapses.
-        let initialDeadline = Self._quietDeadline(nowNs: now, quietWindowNs: quietWindowNs, budgetEndNs: budgetEnd)
-        _settleTrace("awaitQuietWindow:arm quietMs=\(quietWindowNs / 1_000_000) budgetMs=\(totalBudgetNs / 1_000_000)")
-        let outcome = await _awaitPending(
-            initialDeadlineNs: initialDeadline,
-            totalBudgetEndNs: budgetEnd,
-            mode: .debounce(quietWindowNs: quietWindowNs),
-            // Same rationale as in-test `awaitSettled`: this is a
-            // race-protection wait, defer the quiet check so suspended
-            // Tasks land first.
-            priority: .deferential
-        )
-        let elapsedMs = (monotonicNanoseconds() &- now) / 1_000_000
-        _settleTrace("awaitQuietWindow:resume outcome=\(outcome) elapsedMs=\(elapsedMs)")
-        return outcome
-    }
-
-    /// Park the calling Task until BOTH:
-    ///   • no `_noteActivity` (model write / event send / probe call)
-    ///     has arrived for `quietWindowNs`, AND
-    ///   • `bg` is idle (no in-flight pipeline work)
-    ///
-    /// are simultaneously true — or `totalBudgetNs` elapses overall, or
-    /// the Task is cancelled.
-    ///
-    /// **Single-await design**: this primitive replaces the previous
-    /// "loop: `awaitQuietWindow` + `bg.waitForCurrentItems` + check
-    /// `modificationCount`" structure in `waitUntilSettled`. The state
-    /// machine — re-arm on activity, transition to waiting-on-bg-idle
-    /// when the quiet window expires while bg is busy, transition back
-    /// to waiting-on-quiet on new activity — runs inside
-    /// `_noteActivity`, `_fireDeadline`, and `_fireBgIdle` under the
-    /// same `TestAccess.lock`. The continuation suspends exactly once;
-    /// the resume happens from whichever path resolves it.
-    ///
-    /// **Why this matters for silent memoize recomputes**: when a
-    /// memoize `performUpdate` re-evaluates and its produced value
-    /// matches the cached one, `update(with:)` skips the `onUpdate`
-    /// callback (`isSame` returns true). No `didModify` fires, so no
-    /// `_noteActivity` wake. `awaitQuietWindow` alone cannot observe
-    /// that bg work; `awaitSettled` does, via the `bg.onIdle`
-    /// observer that fires when the drain completes.
-    ///
-    /// Returns `.passed` whenever the entry resolves (caller compares
-    /// `now` to the budget end to distinguish "fully settled" from
-    /// "budget exhausted") or `.cancelled` on Task cancellation.
-    /// - Parameter priority: GTS callback priority for the deadline.
-    ///   `.deferential` (default) defers the quiet-check callback to
-    ///   `.background` QoS so suspended cooperative-pool Tasks land
-    ///   their writes first — needed by in-test settle to close the
-    ///   toggleExpanded race. Cleanup settle passes `.responsive`
-    ///   because by then `cancelAllRecursively` has torn down tasks,
-    ///   the 200 ms cleanup window absorbs cancel-handler writes
-    ///   naturally, and deferring would stall every test's teardown
-    ///   behind the `.background` queue's drain cadence (the
-    ///   "all-tests-finish-at-the-same-instant clusters" pattern).
-    func awaitSettled(
-        quietWindowNs: UInt64,
-        totalBudgetNs: UInt64,
-        bg: BackgroundCallQueue,
-        priority: GlobalTickScheduler.CallbackPriority = .deferential
-    ) async -> PredicateOutcome {
-        let now = monotonicNanoseconds()
-        let budgetEnd = now &+ totalBudgetNs
-        let initialDeadline = Self._quietDeadline(nowNs: now, quietWindowNs: quietWindowNs, budgetEndNs: budgetEnd)
-        _settleTrace("awaitSettled:arm quietMs=\(quietWindowNs / 1_000_000) budgetMs=\(totalBudgetNs / 1_000_000) priority=\(priority)")
-        let outcome = await _awaitPending(
-            initialDeadlineNs: initialDeadline,
-            totalBudgetEndNs: budgetEnd,
-            mode: .settled(quietWindowNs: quietWindowNs, bg: bg),
-            priority: priority
-        )
-        let elapsedMs = (monotonicNanoseconds() &- now) / 1_000_000
-        _settleTrace("awaitSettled:resume outcome=\(outcome) elapsedMs=\(elapsedMs)")
-        return outcome
-    }
-
-    private func _awaitPending(
-        initialDeadlineNs: UInt64,
-        totalBudgetEndNs: UInt64,
-        mode: PendingExpect.Mode,
-        priority: GlobalTickScheduler.CallbackPriority
-    ) async -> PredicateOutcome {
         let id: UInt64 = lock {
             _nextPendingExpectId &+= 1
             return _nextPendingExpectId
@@ -1688,47 +1313,12 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             await withCheckedContinuation { (cont: CheckedContinuation<PredicateOutcome, Never>) in
                 let immediate: PredicateOutcome? = lock {
                     if Task.isCancelled { return .cancelled }
-
                     // Initial eval inside the same lock that activity uses.
-                    // For debounce mode we never short-circuit — settle
-                    // wants to wait for the quiet window to elapse.
-                    if case .predicate(let evaluate) = mode, evaluate() {
-                        return .passed
+                    if evaluate() { return .passed }
+                    let cancelDeadline = GlobalTickScheduler.shared.schedule(deadlineNs: deadlineNs) { [weak self] in
+                        self?._takePendingExpect(id)?.resume(returning: .timeout)
                     }
-
-                    // Register for future activity / deadline. The
-                    // priority chosen by the caller (and stored on the
-                    // entry) is reused by every subsequent re-arm in
-                    // `_noteActivity` / `_fireDeadline` / `_fireBgIdle`.
-                    let pending = PendingExpect(
-                        id: id,
-                        deadlineNs: initialDeadlineNs,
-                        totalBudgetEndNs: totalBudgetEndNs,
-                        mode: mode,
-                        priority: priority,
-                        continuation: cont
-                    )
-                    pending.deadlineCancel = tickScheduler.schedule(deadlineNs: initialDeadlineNs, priority: priority) { [weak self] in
-                        self?._fireDeadline(pendingId: id)
-                    }
-                    // Budget-cap backstop: for debounced `.deferential`
-                    // entries the primary deadline above hops to the
-                    // `.background` queue and can be starved indefinitely
-                    // on a loaded host — so the `pastBudget` cap inside
-                    // `_fireDeadline` would never run. Arm a SECOND,
-                    // `.responsive` (inline, never-starved) entry at the
-                    // fixed total-budget deadline that calls the SAME
-                    // handler. Whichever fires first resolves the entry;
-                    // the other becomes a stale fire (entry gone → no-op),
-                    // and is cancelled on resolution via `cancelAllHandles`.
-                    // `.predicate` and cleanup-settle entries are already
-                    // `.responsive`, so they need no backstop.
-                    if priority == .deferential, initialDeadlineNs < totalBudgetEndNs {
-                        pending.budgetCapCancel = tickScheduler.schedule(deadlineNs: totalBudgetEndNs, priority: .responsive) { [weak self] in
-                            self?._fireDeadline(pendingId: id)
-                        }
-                    }
-                    _pendingExpects.append(pending)
+                    _pendingExpects.append(PendingExpect(id: id, evaluate: evaluate, continuation: cont, cancelDeadline: cancelDeadline))
                     return nil
                 }
                 if let immediate {
@@ -1736,165 +1326,19 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                 }
             }
         } onCancel: {
-            // Task cancellation arrived while we may be parked. Remove
-            // our pending entry (if still present) and resume.
-            let toWake: CheckedContinuation<PredicateOutcome, Never>? = lock {
-                guard let idx = _pendingExpects.firstIndex(where: { $0.id == id }) else { return nil }
-                let pending = _pendingExpects.remove(at: idx)
-                pending.cancelAllHandles()
-                return pending.continuation
-            }
-            toWake?.resume(returning: .cancelled)
+            _takePendingExpect(id)?.resume(returning: .cancelled)
         }
     }
 
-    /// Called by GlobalTickScheduler when a pending expect's deadline
-    /// is reached.
-    ///
-    /// Behaviour by mode:
-    ///   • `.predicate` — resume `.timeout`, remove entry.
-    ///   • `.debounce`  — resume `.timeout` (callers of
-    ///     `awaitQuietWindow` treat that as "quiet window expired"),
-    ///     remove entry.
-    ///   • `.settled`   — check `bg.isIdle`. If idle OR the deadline is
-    ///     at/past the total-budget cap (no point waiting further),
-    ///     resume `.timeout` and remove entry. Otherwise register a
-    ///     `bg.onIdle` observer that will fire when bg drains;
-    ///     `bgIdleCancel` is stored on the entry so a racing
-    ///     `_noteActivity` can cancel the in-flight observer and
-    ///     re-arm the GTS deadline forward. The entry stays in
-    ///     `_pendingExpects` while we wait.
-    private func _fireDeadline(pendingId: UInt64) {
-        // Returns the continuation to resume (with .timeout), or nil if
-        // this fire didn't result in a resolution (entry already gone,
-        // or transitioned to waiting-on-bg-idle for `.settled` mode).
-        let toWake: CheckedContinuation<PredicateOutcome, Never>? = lock {
-            guard let idx = _pendingExpects.firstIndex(where: { $0.id == pendingId }) else {
-                _settleTrace("fireDeadline:gone id=\(pendingId)")
-                return nil
-            }
-            let pending = _pendingExpects[idx]
-            // A GTS entry just fired. This handler is shared by BOTH the
-            // primary quiet-window deadline AND the `.responsive`
-            // budget-cap backstop, so we can no longer assume the primary
-            // deadline is the one that fired. Cancel (don't merely nil)
-            // the primary handle: if the budget backstop fired, the
-            // primary is still armed on the starved `.background` queue
-            // and must be torn down; if the primary fired, the cancel is a
-            // harmless no-op on an already-fired handle. Clearing it also
-            // lets the re-engagement path in `_noteActivity` treat this
-            // entry as having no in-flight GTS deadline.
-            pending.deadlineCancel?()
-            pending.deadlineCancel = nil
-
-            switch pending.mode {
-            case .predicate, .debounce:
-                _settleTrace("fireDeadline:resolve id=\(pendingId) mode=\(pending.mode)")
-                pending.cancelAllHandles()
-                _pendingExpects.remove(at: idx)
-                return pending.continuation
-            case .settled(let quietWindowNs, let bg):
-                let now = monotonicNanoseconds()
-                let pastBudget = now >= pending.totalBudgetEndNs
-
-                // Pending-start gate: if any registered TaskCancellable's
-                // body hasn't begun executing yet, do NOT declare quiet —
-                // an `onActivate` task still queued in the cooperative pool
-                // would write a property after settle returned, surviving
-                // to the exhaustivity check as an unasserted modification
-                // (see `ModelAccess.taskBodyStarted` for the full rationale).
-                //
-                // We can't observe "task body started" as a discrete event
-                // here, but `taskBodyStarted` on the same TestAccess fires
-                // `_noteActivity`, which re-arms the GTS deadline — so when
-                // the body finally runs we'll re-fire this deadline and
-                // re-check. As a belt-and-suspenders, if no
-                // `_noteActivity` arrives, we still re-arm with one quiet
-                // window so we keep polling rather than hang forever on a
-                // task that never schedules (the total budget catches that
-                // case as a normal settle timeout).
-                if !pastBudget && hasPendingStartWork {
-                    let newDeadline = Self._quietDeadline(nowNs: now, quietWindowNs: quietWindowNs, budgetEndNs: pending.totalBudgetEndNs)
-                    pending.deadlineNs = newDeadline
-                    let entryId = pending.id
-                    pending.deadlineCancel = tickScheduler.schedule(deadlineNs: newDeadline, priority: pending.priority) { [weak self] in
-                        self?._fireDeadline(pendingId: entryId)
-                    }
-                    _settleTrace("fireDeadline:retryPendingStart id=\(pendingId)")
-                    return nil
-                }
-
-                if pastBudget || bg.isIdle {
-                    _settleTrace("fireDeadline:resolve id=\(pendingId) mode=settled pastBudget=\(pastBudget) bgIdle=\(bg.isIdle)")
-                    pending.cancelAllHandles()
-                    _pendingExpects.remove(at: idx)
-                    return pending.continuation
-                }
-                // bg is busy — register an idle observer. The wrapper-
-                // with-fired-flag inside `onIdle` guarantees at-most-once
-                // delivery, so a race with `_noteActivity` cancelling us
-                // is safe.
-                let entryId = pending.id
-                pending.bgIdleCancel = bg.onIdle { [weak self] in
-                    self?._fireBgIdle(pendingId: entryId)
-                }
-                _settleTrace("fireDeadline:waitBgIdle id=\(pendingId)")
-                return nil
-            }
-        }
-        toWake?.resume(returning: .timeout)
-    }
-
-    /// Called by `BackgroundCallQueue.onIdle` when bg drains while a
-    /// `.settled` entry is waiting on it (the GTS deadline already
-    /// fired, bg was busy at the time, we registered a one-shot idle
-    /// observer). Resumes `.timeout` so the caller can compare its
-    /// `now` to `budgetEndNs` and treat it as either "settled" or
-    /// "budget exhausted" — same convention as the deadline path.
-    ///
-    /// **Stale-fire race**: between the bg-idle wrapper firing (on the
-    /// GCD pool) and this method acquiring `TestAccess.lock`, an activity
-    /// can arrive on a writer thread and call `_noteActivity`, which
-    /// will cancel `bgIdleCancel` (no-op now — wrapper already fired)
-    /// AND re-arm the GTS deadline. In that case we observe
-    /// `pending.deadlineCancel != nil` and abandon this fire — the
-    /// activity took precedence and we must continue waiting for the
-    /// re-armed quiet window.
-    private func _fireBgIdle(pendingId: UInt64) {
-        let toWake: CheckedContinuation<PredicateOutcome, Never>? = lock {
-            guard let idx = _pendingExpects.firstIndex(where: { $0.id == pendingId }) else {
-                _settleTrace("fireBgIdle:gone id=\(pendingId)")
-                return nil
-            }
-            let pending = _pendingExpects[idx]
-            // Activity re-armed the GTS deadline after the bg-idle
-            // wrapper fired — this fire is stale; keep waiting.
-            if pending.deadlineCancel != nil {
-                _settleTrace("fireBgIdle:stale id=\(pendingId) (activity re-armed)")
-                return nil
-            }
-            // Pending-start gate (same rationale as `_fireDeadline`'s
-            // `.settled` branch): even with bg idle, if a registered
-            // `TaskCancellable` body hasn't executed once yet, we must
-            // keep waiting. Re-arm GTS and abandon this fire.
-            if case .settled(let quietWindowNs, _) = pending.mode, hasPendingStartWork {
-                let now = monotonicNanoseconds()
-                let newDeadline = Self._quietDeadline(nowNs: now, quietWindowNs: quietWindowNs, budgetEndNs: pending.totalBudgetEndNs)
-                pending.deadlineNs = newDeadline
-                let entryId = pending.id
-                pending.deadlineCancel = tickScheduler.schedule(deadlineNs: newDeadline, priority: pending.priority) { [weak self] in
-                    self?._fireDeadline(pendingId: entryId)
-                }
-                pending.bgIdleCancel = nil
-                _settleTrace("fireBgIdle:retryPendingStart id=\(pendingId)")
-                return nil
-            }
-            _settleTrace("fireBgIdle:resolve id=\(pendingId)")
-            pending.cancelAllHandles()
-            _pendingExpects.remove(at: idx)
+    /// Removes the pending wait `id`, and returns its continuation for the caller to resume
+    /// outside the lock. Nil when the wait has already been resolved.
+    private func _takePendingExpect(_ id: UInt64) -> CheckedContinuation<PredicateOutcome, Never>? {
+        lock {
+            guard let idx = _pendingExpects.firstIndex(where: { $0.id == id }) else { return nil }
+            let pending = _pendingExpects.remove(at: idx)
+            pending.cancelDeadline()
             return pending.continuation
         }
-        toWake?.resume(returning: .timeout)
     }
 
     func fail(_ message: String, at fileAndLine: FileAndLine) {
@@ -1944,7 +1388,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         }
     }
 
-    /// Records a soft (known-issue) failure: shown, not failing.
     /// Records a diagnostic's report: a warning under Swift Testing, which never fails the
     /// test but is shown on its own; elsewhere (XCTest) a known issue.
     func _reportDiagnostic(_ message: String, at fileAndLine: FileAndLine) {

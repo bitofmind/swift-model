@@ -26,8 +26,8 @@ extension Model {
 
 extension Model {
     func assertInitialState(function: String = #function) {
-        // Pre-anchor models (not live, no context, no snapshot) may be .destructed after a
-        // previous test run (re-anchorable static dep models). Accept both .initial and .destructed.
+        // A model with no context can be .destructed: a static dependency default from an
+        // earlier test. It is anchored again as a new model, so accept both.
         let src = modelContext._source
         let isPreAnchor = !src._isLive && src.reference.context == nil && !src.reference.isSnapshot
         let ok = isPreAnchor ? (lifetime == .initial || lifetime == .destructed) : (lifetime == .initial)

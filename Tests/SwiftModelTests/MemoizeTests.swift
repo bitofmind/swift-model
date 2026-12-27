@@ -174,28 +174,6 @@ struct MemoizeTests {
         #expect(model.accessCount == 2)
     }
 
-    // MARK: - Reset Memoization
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    @Test func testResetMemoizationClearsCache() async throws {
-        let model = ResetModel().withAnchor()
-
-        #expect(model.computed == 0)
-        let firstAccess = model.accessCount
-
-        // Access again - should be cached
-        #expect(model.computed == 0)
-        #expect(model.accessCount == firstAccess + 1)
-
-        // Reset without changing value
-        model.resetComputed()
-
-        // Should recompute on next access
-        #expect(model.computed == 0)
-        let afterReset = model.accessCount
-        #expect(afterReset == firstAccess + 2)
-    }
-
     @Test(arguments: [UpdatePath.observationRegistrar])
     func testMemoizeWithChangingDependencies(updatePath: UpdatePath) async throws {
         // Only test withObservationTracking - AccessCollector + coalescing has known issues with dynamic dependencies
@@ -584,51 +562,6 @@ struct MemoizeTests {
         #expect(model.computeCount == 3, "Unanchored: produce() called every time")
     }
 
-    // MARK: - Reset Memoization Then Immediate Re-access
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    @Test(arguments: UpdatePath.allCases)
-    func testResetMemoizationThenImmediateReaccess(updatePath: UpdatePath) async throws {
-        let model = updatePath.withOptions { ResetImmediateModel().withAnchor() }
-
-        // 1. First read: caches value, computeCount == 1
-        await expect(model.computed == 0)
-        #expect(model.computeCount.value == 1, "Should compute once on first access")
-
-        // 2. Reset cache (no dependency change)
-        model.resetComputed()
-        await expect(model.resetDone)
-
-        // 3. Immediate re-access after reset: must recompute
-        await expect(model.computed == 0)
-        #expect(model.computeCount.value == 2, "Should recompute after reset")
-
-        // 4. Third access without any mutation: cache should be valid again
-        await expect(model.computed == 0)
-        #expect(model.computeCount.value == 2, "Third access must use cache (no recompute)")
-    }
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    @Test(arguments: UpdatePath.allCases)
-    func testResetMemoizationThenImmediateReaccess_WithAnchor(updatePath: UpdatePath) async throws {
-        let model = updatePath.withOptions { ResetImmediateModel().withAnchor() }
-
-        // 1. First read: caches value
-        #expect(model.computed == 0)
-        #expect(model.computeCount.value == 1, "Should compute once on first access")
-
-        // 2. Reset cache
-        model.resetComputed()
-
-        // 3. Immediate re-access: must recompute because cache was cleared
-        #expect(model.computed == 0)
-        #expect(model.computeCount.value == 2, "Should recompute after reset")
-
-        // 4. Third access: cache should be valid again
-        #expect(model.computed == 0)
-        #expect(model.computeCount.value == 2, "Third access must use cache")
-    }
-
     // MARK: - Equatable Tuple Memoize
 
     @Test
@@ -697,52 +630,6 @@ struct MemoizeTests {
         #expect(model.doubledCount.value == doubledCountAfterA, "doubled must NOT recompute (a unchanged)")
         #expect(model.quadrupledCount.value == 1, "quadrupled must NOT recompute (c unchanged)")
     }
-
-    // MARK: - Concurrent Reset and Access
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    @Test
-    func testConcurrentResetAndAccess() async throws {
-        let model = ConcurrentResetModel().withAnchor()
-
-        // Warm up the cache
-        _ = model.computed
-
-        await withTaskGroup(of: Void.self) { group in
-            // Reader task: continuously reads the memoized value.
-            group.addTask {
-                for _ in 0..<200 {
-                    let value = model.computed
-                    // Value must always be a valid result (value * 2 is non-negative for non-negative value)
-                    #expect(value >= 0, "Memoized value must always be valid (non-negative)")
-                    await Task.yield()
-                }
-            }
-
-            // Reset task: continuously invalidates the cache
-            group.addTask {
-                for _ in 0..<200 {
-                    model.resetComputed()
-                    await Task.yield()
-                }
-            }
-
-            // Writer task: mutates the underlying dependency
-            group.addTask {
-                for i in 0..<50 {
-                    model.value = i
-                    await Task.yield()
-                }
-            }
-
-            await group.waitForAll()
-        }
-
-        // Final access must return a consistent value and not crash.
-        // Use await expect to wait for any in-flight backgroundCallQueue
-        // performUpdate items to drain before checking consistency.
-        await expect(model.computed == model.value * 2)
-    }
 }
 
 // MARK: - Test Models
@@ -803,25 +690,6 @@ struct MemoizeTests {
     }
 }
 
-@Model private struct ResetImmediateModel {
-    var value = 0
-    var resetDone = false
-    let computeCount = LockIsolated(0)
-
-    var computed: Int {
-        node.memoize(for: "computed") {
-            computeCount.withValue { $0 += 1 }
-            return value * 2
-        }
-    }
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    func resetComputed() {
-        node.resetMemoization(for: "computed")
-        resetDone = true
-    }
-}
-
 @Model private struct TupleMemoizeModel {
     var value = 0
     let computeCount = LockIsolated(0)
@@ -862,21 +730,6 @@ struct MemoizeTests {
             quadrupledCount.withValue { $0 += 1 }
             return c * 4
         }
-    }
-}
-
-@Model private struct ConcurrentResetModel {
-    var value = 0
-
-    var computed: Int {
-        node.memoize(for: "computed") {
-            value * 2
-        }
-    }
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    func resetComputed() {
-        node.resetMemoization(for: "computed")
     }
 }
 
@@ -974,23 +827,6 @@ struct MemoizeTests {
             computeCount.withValue { $0 += 1 }
             return value * 2
         }
-    }
-}
-
-@Model private struct ResetModel {
-    var value = 0
-    var accessCount = 0
-
-    var computed: Int {
-        accessCount += 1
-        return node.memoize(for: "computed") {
-            value * 2
-        }
-    }
-
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    func resetComputed() {
-        node.resetMemoization(for: "computed")
     }
 }
 

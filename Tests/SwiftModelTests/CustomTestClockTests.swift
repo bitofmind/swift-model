@@ -94,6 +94,16 @@ struct CustomTestClockTests {
         await expect(model.ticks == [1, 2, 3, 4, 5])
     }
 
+    @Test func aDateClockAdvancesByAnInterval() async {
+        let clock = DateClock()
+        let model = DateTickModel(clock: clock, onMainActor: false).withAnchor()
+        await clock.advance(by: 2)
+        await expect(model.ticks == [1, 2])
+        await clock.advance(by: 1.5)
+        await expect(model.ticks == [1, 2, 3])
+        #expect(clock.now == Date(timeIntervalSinceReferenceDate: 3.5))
+    }
+
     /// `advance` compares sleepers, so both ways of making one must agree within a task.
     @Test func bothWaysToMakeASleeperAgree() async {
         #expect(TestClockSleeper(taskHash: withUnsafeCurrentTask { $0?.hashValue }) == .current)

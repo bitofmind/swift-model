@@ -1543,7 +1543,7 @@ struct ModelDependencyOverrideTests {
     //      Without the fix: _PendingDepKey(EnvDep, refA.modelID) → CACHE HIT → root reuses
     //      child's dep context (state "childDefault") → root's onActivate sees "childDefault" ✗
     //
-    //   The fix: clone dependencyModels entries (via initialDependencyCopy) before withContextAdded.
+    //   The fix: clone dependencyModels entries (a deep copy) before withContextAdded.
     //   Root's dep loop then uses refB (independent Reference, state "editor" at clone time).
     //   Child mutates refA — refB is unaffected. Root sees "editor" ✓
     // =========================================================================

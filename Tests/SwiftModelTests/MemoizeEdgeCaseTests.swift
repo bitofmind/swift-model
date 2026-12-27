@@ -302,34 +302,6 @@ struct MemoizeEdgeCaseTests {
 
     // MARK: - Memory/State Edge Cases
 
-    /// Test resetMemoization during dirty state
-    @available(*, deprecated, message: "Tests the deprecated resetMemoization(for:)")
-    @Test
-    @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
-    func testResetDuringDirty() async throws {
-        let model = ResetTestModel().withAnchor()
-
-        _ = model.computed  // Initial computation, count=1
-
-        // Mutate (marks dirty, queues async performUpdate via backgroundCall)
-        model.value = 5
-
-        // Reset before accessing dirty value.
-        // The async performUpdate may or may not have already run by this point:
-        // - If it ran BEFORE this cancel: count=2 (produce() for retracking)
-        // - If it runs AFTER this cancel: hasBeenCancelled=true → it exits early
-        model.node.resetMemoization(for: "computed")
-
-        // Access should trigger fresh computation
-        let value = model.computed
-        #expect(value == 10, "Should compute fresh value")
-        // Count is 2 (reset before performUpdate) or 3 (performUpdate ran before cancel)
-        #expect(model.computeCount.value >= 2, "Fresh access after reset must have recomputed")
-        #expect(model.computeCount.value <= 3, "Should not have more than one extra compute from async retracking")
-
-        print("Reset during dirty: value=\(value), computeCount=\(model.computeCount.value)")
-    }
-
     /// Test accessing memoized value from within its own compute function
     @Test
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
@@ -512,19 +484,6 @@ private struct SelfRefModel {
 
             // Try to access self (should use cached value or prevent recursion)
             return 1
-        }
-    }
-}
-
-@Model
-private struct ResetTestModel {
-    var value = 0
-    let computeCount = LockIsolated(0)
-
-    var computed: Int {
-        node.memoize(for: "computed") {
-            computeCount.withValue { $0 += 1 }
-            return value * 2
         }
     }
 }

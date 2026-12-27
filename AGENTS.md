@@ -10,7 +10,7 @@ their area.
 
 SwiftModel is a Swift library for composing models that drive SwiftUI views. It uses `@Model` macros, observation tracking, lifetime management (anchors), exhaustive testing tooling (`ModelTester`), dependency injection (via `swift-dependencies`), and async task management.
 
-The library targets Apple platforms (macOS 11+, iOS 14+, tvOS 14+, watchOS 6+) and Linux. It also compiles for Android and WASM (CI builds both, and runs a WASM smoke executable under wasmtime).
+The library targets Apple platforms (macOS 11+, iOS 14+, tvOS 14+, watchOS 6+) and Linux. It also compiles for static Linux (musl), Android and WASM (CI builds all three, and runs a WASM smoke executable under wasmtime).
 
 ## Repository layout
 
@@ -77,7 +77,7 @@ destination they show as *disabled*, which is expected and not a failure.
 - **`Context`**: Internal reference type that backs each live model instance. Holds the lock, dependency overrides, child contexts, and task lifetime.
 - **`ModelAccess`**: Base class for all observation/access strategies (SwiftUI's `@Observable`, test access, etc.).
 - **`ModelTester`**: Test harness. Wraps a model with `TestAccess` and exhaustively tracks state changes, events, tasks, and probe calls. Created via `ModelTester(model, ...)` (requires `@testable import`) or anchored via `withAnchor()` inside `@Test(.modelTesting)` (public API).
-- **`ModelOption`**: `OptionSet` passed to `withAnchor(options:)`. Its only public member is `.singleOwnership`; the rest (`disableObservationRegistrar`, `disableMemoizeCoalescing`, …) are internal and used only in tests via `@testable import`.
+- **`ModelOption`**: `OptionSet` passed to `withAnchor(options:)`. It has no public members left but the deprecated `.singleOwnership`; the rest (`disableObservationRegistrar`, `disableMemoizeCoalescing`, …) are internal and used only in tests via `@testable import`.
 
 Tracked property reads are the hot path (~0.5–1 μs each, even in Release).
 Before changing accessors, `Context` read/write paths or observation
@@ -144,7 +144,8 @@ struct MyTests {
 - **`waitUntil(condition)`** (`Tests/SwiftModelTests/Utilities.swift`) polls
   explicitly. It is only for framework-internal tests whose predicates read
   off-model state (`TestResult`, `LockIsolated`). Never pass a `timeout:`
-  shorter than the 5 s default.
+  shorter than the 5 s default. (The public `waitUntil { … }`, with a closure, is something else:
+  it waits for model state without polling or a timeout.)
 - `@Suite(.modelTesting(exhaustivity: .off))` for suites that use `#expect`
   directly; opt individual tests back in with `@Test(.modelTesting(exhaustivity: .preference))`.
 - Tests covering both observation mechanisms use `options: [.disableObservationRegistrar]` in `withAnchor(options:)`.

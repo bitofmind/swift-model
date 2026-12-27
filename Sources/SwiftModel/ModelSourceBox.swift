@@ -302,8 +302,7 @@ extension _ModelStateType {
 ///   observation or go through the context lock. (Formerly `_isLive == true`.)
 /// - `.regular` with `reference.context != nil`: anchored — reads/writes route through
 ///   Context for observation tracking and lock-protected state updates.
-/// - `.regular` with `reference.context == nil && !reference.isSnapshot && !reference.isRemoved`: pre-anchor
-///   or re-anchorable destructed model — direct reads/writes, no lock needed.
+/// - `.regular` with `reference.context == nil && !reference.isSnapshot && !reference.isRemoved`: pre-anchor — direct reads/writes, no lock needed.
 /// - `.regular` with `reference.isSnapshot`: frozen snapshot — reads are direct;
 ///   writes are no-ops (with `reportIssue`) unless `isApplyingSnapshot` is set.
 ///
@@ -339,7 +338,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
         get {
             // Read under the live hierarchy lock, exactly as `_modelState` does — the raw
             // version of this read is a MEMORY-SAFETY bug, not just a staleness one.
-            // `Reference.clear(ifGeneration:)` swaps `state` for `_genesisState` under the
+            // `Reference.clear(removedAt:)` swaps `state` for `_genesisState` under the
             // hierarchy lock; a key-path projection loads the slot and only THEN retains what
             // it loaded, so a clear that drops the old state's last reference in between hands
             // this retain an already-freed object. Same failure shape as the write-path bug
@@ -353,7 +352,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
             //
             // `withHierarchyLockIfLive` takes the hierarchy lock when a context is
             // discoverable, and this Reference's own lock when it is not: a removed model's
-            // deferred `clear(ifGeneration:)` can run after its Context deinitialised (see
+            // deferred `clear(removedAt:)` can run after its Context deinitialised (see
             // its doc comment). The issue report stays OUTSIDE the lock (`reportIssue` can
             // re-enter model reads).
             //
@@ -815,7 +814,7 @@ extension _ModelSourceBox {
                     // one place the pre-anchor path evaluates it. Trade-off: a compound
                     // pre-anchor write whose RHS reads `self` could trip Swift's
                     // exclusivity check, but RMW during init is rare. Track pre-anchor
-                    // mutations so `Context.init` can detect dep model pollution.
+                    // mutations so a `withDependencies` closure is seen to change a model.
                     if reference._hasMaterializedState {
                         yield &reference.state[keyPath: path()]
                     } else {
@@ -1022,6 +1021,10 @@ extension _ModelSourceBox {
                 reportModelUseIssue("It is not allowed to add a frozen \(modelTypeName(T.self)) model to \(modelTypeName(M.self))\(propertyLabel(path())), instead create a new instance or add an already anchored model.", .write)
                 return
             }
+            if let unstorable = context.lock({ unstorableModel(in: newValue, for: context) }) {
+                reportModelUseIssue(unstorable.message(place: "\(modelTypeName(M.self))\(propertyLabel(path()))", inside: "\(modelTypeName(T.self))"), .write)
+                return
+            }
 
             let statePath = path()
             let modelPath = M._modelStateKeyPath.appending(path: statePath)
@@ -1118,14 +1121,14 @@ extension _ModelSourceBox {
         // `Any`) twice more.
         context.stateTransaction(index: index, isSame: { _, _ in !structuralChange }, accessBox: accessBox, get: get, set: set, path: statePath, modify: { collection in
             var newCollection = newValue
-            let prevDidReplace = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+            let prevUnstorable = threadLocals.unstorableModel
+            threadLocals.unstorableModel = nil
             let reconciled = context.updateContextForCollection(for: &newCollection, old: collection, at: modelPath, changed: &changedElements)
-            let didReplaceModelWithDestructedOrFrozenCopy = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
+            let unstorable = threadLocals.unstorableModel
+            threadLocals.unstorableModel = prevUnstorable
 
-            if didReplaceModelWithDestructedOrFrozenCopy {
-                reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
+            if let unstorable {
+                reportModelUseIssue(unstorable.message(place: "\(modelTypeName(M.self))\(propertyLabel(path()))"), .write)
                 return
             }
 
@@ -1215,14 +1218,14 @@ extension _ModelSourceBox {
         // `_performCollectionSet` note above.
         context.stateTransaction(index: index, isSame: { _, _ in !structuralChange }, accessBox: accessBox, get: get, set: set, path: statePath, modify: { collection in
             var newCollection = newValue
-            let prevDidReplace = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+            let prevUnstorable = threadLocals.unstorableModel
+            threadLocals.unstorableModel = nil
             let reconciled = context.updateContextForContainerCollection(for: &newCollection, old: collection, at: modelPath, changed: &changedElements)
-            let didReplaceModelWithDestructedOrFrozenCopy = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-            threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
+            let unstorable = threadLocals.unstorableModel
+            threadLocals.unstorableModel = prevUnstorable
 
-            if didReplaceModelWithDestructedOrFrozenCopy {
-                reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
+            if let unstorable {
+                reportModelUseIssue(unstorable.message(place: "\(modelTypeName(M.self))\(propertyLabel(path()))"), .write)
                 return
             }
 
@@ -1279,14 +1282,14 @@ extension _ModelSourceBox {
                 // churn); for a same-`.id` replacement it reuses the live child's context so the
                 // stored value stays anchored (continuity — matching the collection write path).
                 var newContainer = newValue
-                let prevDidReplace = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+                let prevUnstorable = threadLocals.unstorableModel
+                threadLocals.unstorableModel = nil
                 let oldContexts = context.updateContext(for: &newContainer, at: modelPath)
-                let didReplaceModelWithDestructedOrFrozenCopy = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
+                let unstorable = threadLocals.unstorableModel
+                threadLocals.unstorableModel = prevUnstorable
 
-                if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
+                if let unstorable {
+                    reportModelUseIssue(unstorable.message(place: "\(modelTypeName(M.self))\(propertyLabel(path()))"), .write)
                     return
                 }
 
@@ -1380,18 +1383,18 @@ extension _ModelSourceBox {
                 existentialChildIsSame($0, $1)
             }, accessBox: accessBox, get: get, set: set, path: statePath, modify: { value in
                 var newChild = _ExistentialChild(value: newValue)
-                let prevDidReplace = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = false
+                let prevUnstorable = threadLocals.unstorableModel
+                threadLocals.unstorableModel = nil
                 let prevCollector = context.registeredChildrenCollector
                 context.registeredChildrenCollector = []
                 let oldContexts = context.updateContext(for: &newChild, at: childPath)
                 registered = context.registeredChildrenCollector ?? []
                 context.registeredChildrenCollector = prevCollector
-                let didReplaceModelWithDestructedOrFrozenCopy = threadLocals.didReplaceModelWithDestructedOrFrozenCopy
-                threadLocals.didReplaceModelWithDestructedOrFrozenCopy = prevDidReplace
+                let unstorable = threadLocals.unstorableModel
+                threadLocals.unstorableModel = prevUnstorable
 
-                if didReplaceModelWithDestructedOrFrozenCopy {
-                    reportModelUseIssue("A removed model, or a frozen snapshot of one, can't be stored in \(modelTypeName(M.self))\(propertyLabel(path())): it can't come alive again. Store a new model instead, or point at the removed one with @ModelRef.", .write)
+                if let unstorable {
+                    reportModelUseIssue(unstorable.message(place: "\(modelTypeName(M.self))\(propertyLabel(path()))"), .write)
                     return
                 }
 
