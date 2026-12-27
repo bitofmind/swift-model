@@ -352,9 +352,10 @@ also appends every finding to a file as a JSON line.
 
 A plain `#expect(model.value == 1)` reads the value once, right then. If the model still has
 work running that changes `value` afterwards, the test passes or fails by timing.
-`.racyReads` (on by default) fails the test for such a read: it watches reads the test makes outside an
-`expect`, `require` or `settle` predicate while model work is in flight, and reports the
-ones whose property that work then writes before the test's next assertion.
+`.racyReads` (on by default) fails the test for such a read: it watches reads the test makes
+outside an `expect`, `require` or `settle` predicate (or a `waitUntil` or `waitFor`) while
+model work is in flight, and reports the ones whose property that work then writes before the
+test's next assertion.
 
 ```swift
 model.tapped()

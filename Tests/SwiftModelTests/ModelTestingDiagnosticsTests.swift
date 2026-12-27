@@ -560,6 +560,39 @@ struct ModelTestingDiagnosticsTests {
         #expect(reporter.known.contains { $0.contains("WakingModel.value was read outside expect") })
     }
 
+    /// A wait reads until its condition holds: the value it sees first can't mislead the test.
+    /// The condition opens the gate after its first read, so the work always changes the value
+    /// after that read.
+    @Test func racyReadsIgnoresWaits() async {
+        let polling = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            let isLoaded = { @Sendable in defer { gate.open() }; return model.value == 1 }
+            model.load(after: gate)
+            try? await waitUntil(isLoaded())
+            await expect { model.value == 1 }
+        }
+        #expect(polling.known.isEmpty)
+
+        let observing = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            try? await waitUntil { defer { gate.open() }; return model.value == 1 }
+            await expect { model.value == 1 }
+        }
+        #expect(observing.known.isEmpty)
+
+        let value = await report(diagnostics: .racyReads) {
+            let model = RacyModel().withAnchor()
+            let gate = Gate()
+            model.load(after: gate)
+            _ = try? await waitFor { defer { gate.open() }; return model.value == 1 ? model.value : nil }
+            await expect { model.value == 1 }
+        }
+        #expect(value.known.isEmpty)
+    }
+
     @Test func racyReadsFailsTheTest() async {
         guard racyReadsSupported else { return }
         await withKnownIssue {

@@ -34,8 +34,9 @@ import Testing
 /// Needs the per-test executor (macOS 15+) and symbol lookup (Darwin); elsewhere nothing is
 /// reported.
 enum _RacyReads {
-    /// Reads that are part of an assertion but run outside a predicate context (`require`
-    /// re-evaluating its expression to return the value) are not the test's own reads.
+    /// Reads that are part of an assertion or a wait but run outside a predicate context
+    /// (`require` re-evaluating its expression to return the value, the polling `waitUntil`) are
+    /// not the test's own reads.
     @TaskLocal static var inAssertion = false
 
     /// The function a `settle()` was called from (its `#function`), to tell a settle in a

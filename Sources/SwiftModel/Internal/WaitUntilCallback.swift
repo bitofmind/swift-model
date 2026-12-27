@@ -60,7 +60,8 @@ package func waitUntil(
     file: StaticString = #file,
     line: UInt = #line
 ) async throws {
-    if condition() { return }
+    // Not a racy read: it is read again until it holds.
+    if _RacyReads.$inAssertion.withValue(true, operation: condition) { return }
     let endWait = _TestWaitLog.begin("waitUntil", at: "\(file):\(line)")
     defer { endWait() }
     // With the per-test harness executor active, the wall-clock budget is not
