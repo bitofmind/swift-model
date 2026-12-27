@@ -6,59 +6,57 @@ import Dependencies
 // `static let testValue` while tests run, or a store a test injects in two trees. Each tree gets
 // the model as it was made, with children of its own.
 struct ModelInSeveralTreesTests {
-    static let modes: [ModelOption] = [[], .singleOwnership]
-
-    @Test(arguments: modes) func aRootAnchoredAgainHasLiveChildren(options: ModelOption) {
+    @Test func aRootAnchoredAgainHasLiveChildren() {
         let model = StRoot(child: StChild(value: 1), items: [StItem(id: 1), StItem(id: 2)])
         for _ in 1...3 {
-            let (live, anchor) = model.returningAnchor(options: options)
+            let (live, anchor) = model.returningAnchor()
             #expect(live.child.value == 1 && live.items.map(\.value) == [0, 0])
             live.child.value += 1
             live.items[0].value = 5
             live.items.removeLast()
-            #expect(live.child.value == 2 && live.child.context?.parents.first === live.context)
-            #expect(live.items.map(\.value) == [5] && live.items[0].context?.parents.first === live.context)
+            #expect(live.child.value == 2 && live.child.context?.parent === live.context)
+            #expect(live.items.map(\.value) == [5] && live.items[0].context?.parent === live.context)
             withExtendedLifetime(anchor) {}
         }
     }
 
-    @Test(arguments: modes) func aDefaultDependencyHasLiveChildrenInEachTree(options: ModelOption) {
+    @Test func aDefaultDependencyHasLiveChildrenInEachTree() {
         for _ in 1...3 {
-            let (reader, anchor) = StReader().returningAnchor(options: options)
+            let (reader, anchor) = StReader().returningAnchor()
             #expect(reader.store.child.value == 1 && reader.store.items.map(\.value) == [0])
             reader.store.child.value += 1
             reader.store.items[0].value = 5
             #expect(reader.store.child.value == 2 && reader.store.items.map(\.value) == [5])
-            #expect(reader.store.child.context?.parents.first === reader.store.context)
+            #expect(reader.store.child.context?.parent === reader.store.context)
             withExtendedLifetime(anchor) {}
         }
     }
 
-    @Test(arguments: modes) func anInjectedDependencyHasLiveChildrenInEachTree(options: ModelOption) {
+    @Test func anInjectedDependencyHasLiveChildrenInEachTree() {
         let store = StStore()
         for _ in 1...3 {
-            let (reader, anchor) = StReader().returningAnchor(options: options) { $0[StStore.self] = store }
+            let (reader, anchor) = StReader().returningAnchor { $0[StStore.self] = store }
             #expect(reader.store.child.value == 1)
             reader.store.child.value += 1
             #expect(reader.store.child.value == 2)
-            #expect(reader.store.child.context?.parents.first === reader.store.context)
+            #expect(reader.store.child.context?.parent === reader.store.context)
             withExtendedLifetime(anchor) {}
         }
     }
 
-    @Test(arguments: modes) func treesUsingOneModelAtOnceEachGetTheirOwn(options: ModelOption) async {
+    @Test func treesUsingOneModelAtOnceEachGetTheirOwn() async {
         for _ in 0..<20 {
             let store = StStore()
             await withTaskGroup(of: Void.self) { group in
                 for index in 0..<8 {
                     group.addTask {
-                        let (reader, anchor) = StReader().returningAnchor(options: options) { $0[StStore.self] = store }
+                        let (reader, anchor) = StReader().returningAnchor { $0[StStore.self] = store }
                         #expect(reader.store.child.value == 1 && reader.store.items.map(\.value) == [0])
                         reader.store.child.value = index
                         reader.store.items[0].value = index
                         await Task.yield()
                         #expect(reader.store.child.value == index && reader.store.items.map(\.value) == [index])
-                        #expect(reader.store.child.context?.parents.first === reader.store.context)
+                        #expect(reader.store.child.context?.parent === reader.store.context)
                         withExtendedLifetime(anchor) {}
                     }
                 }
@@ -66,7 +64,7 @@ struct ModelInSeveralTreesTests {
         }
     }
 
-    @Test(arguments: modes, [false, true]) func aChildKeepsItsOverridesInEachTree(options: ModelOption, atOnce: Bool) {
+    @Test(arguments: [false, true]) func aChildKeepsItsOverridesInEachTree(atOnce: Bool) {
         let store = StStore()
         store.value = 3
         let overriding = StParent(
@@ -76,7 +74,7 @@ struct ModelInSeveralTreesTests {
         let configured = StConfigured(parent: overriding)
         var anchors: [Any] = []
         for _ in 1...3 {
-            let (reader, anchor) = StOuter().returningAnchor(options: options) { $0[StConfigured.self] = configured }
+            let (reader, anchor) = StOuter().returningAnchor { $0[StConfigured.self] = configured }
             #expect(reader.configured.parent.first.store.value == 0)
             #expect(reader.configured.parent.second.store.value == 3)
             if atOnce { anchors.append(anchor) }
@@ -85,13 +83,13 @@ struct ModelInSeveralTreesTests {
         withExtendedLifetime(anchors) {}
     }
 
-    @Test(arguments: modes, [false, true]) func twoInjectorsShareTheModel(options: ModelOption, inUseElsewhere: Bool) {
+    @Test(arguments: [false, true]) func twoInjectorsShareTheModel(inUseElsewhere: Bool) {
         let store = StStore()
-        let other = inUseElsewhere ? StReader().withAnchor(options: options) { $0[StStore.self] = store } : nil
+        let other = inUseElsewhere ? StReader().withAnchor { $0[StStore.self] = store } : nil
         let parent = StParent(
             first: StReader().withDependencies { $0[StStore.self] = store },
             second: StReader().withDependencies { $0[StStore.self] = store }
-        ).withAnchor(options: options)
+        ).withAnchor()
         parent.first.store.child.value = 7
         #expect(parent.second.store.child.value == 7)
         #expect(parent.first.store.context === parent.second.store.context)

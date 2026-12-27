@@ -52,6 +52,11 @@ import ConcurrencyExtras
     }
 }
 
+@Model private struct IndexedRoot {
+    var first: IndexedParent
+    var second: IndexedParent
+}
+
 @Model private struct IndexedParent {
     var children: [IndexedChild] = []
 }
@@ -72,9 +77,12 @@ import ConcurrencyExtras
     }
 }
 
-/// A permanent container that keeps `AncestorSearchLeaf` alive as a structural child.
-/// Used by the "disappears" test so the leaf retains at least one parent after being
-/// removed from `AncestorContainer`, preventing `onRemoval` from cancelling subscriptions.
+@Model private struct AncestorSearchRoot {
+    var container = AncestorContainer()
+    var plain = AncestorSearchLeafContainer()
+}
+
+/// Holds a leaf without being the ancestor it looks for.
 @Model private struct AncestorSearchLeafContainer {
     var leaves: [AncestorSearchLeaf] = []
 }
@@ -354,15 +362,15 @@ struct ReduceHierarchyTests {
 
     @Test(arguments: [ObservationPath.accessCollector, .observationRegistrar])
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
-    func testParentAdditionIsObserved(path: ObservationPath) async throws {
-        // Start with the child unattached (no parent yet), then add it to a parent.
-        let parent = path.withOptions { IndexedParent().withAnchor() }
-        let orphan = path.withOptions { IndexedChild(tag: 99).withAnchor() }
+    func testMoveToAnotherParentIsObserved(path: ObservationPath) async throws {
+        let root = path.withOptions {
+            IndexedRoot(first: IndexedParent(children: [IndexedChild(tag: 99)]), second: IndexedParent(children: [IndexedChild(tag: 1)])).withAnchor()
+        }
+        let child = root.first.children[0]
 
         // Observe the child's parent relationship via reduceHierarchy.
-        // Initially there is no parent, so mapHierarchy returns [].
         let observed = Observed(coalesceUpdates: path == .observationRegistrar) {
-            orphan.node.mapHierarchy(for: .parent) { $0 as? IndexedParent }.first?.children.count ?? -1
+            child.node.mapHierarchy(for: .parent) { $0 as? IndexedParent }.first?.children.count ?? -1
         }
 
         let values = LockIsolated<[Int]>([])
@@ -374,14 +382,16 @@ struct ReduceHierarchyTests {
         defer { task.cancel() }
 
         try await waitUntil(values.value.count >= 1)
-        #expect(values.value.first == -1, "No parent yet, should return -1")
+        #expect(values.value.first == 1)
 
-        // Adding the child to the parent changes the parents relationship.
-        parent.children.append(orphan)
+        root.node.transaction {
+            root.second.children.append(child)
+            root.first.children.removeAll()
+        }
 
-        try await waitUntil(values.value.contains { $0 >= 0 })
-        #expect(values.value.contains { $0 >= 0 },
-                "[\(path)] Adding child to parent should trigger re-evaluation via parents observation, got \(values.value)")
+        try await waitUntil(values.value.last == 2)
+        #expect(values.value.last == 2,
+                "[\(path)] Moving the child should trigger re-evaluation via parents observation, got \(values.value)")
     }
 
     @Test(arguments: [ObservationPath.accessCollector, .observationRegistrar])
@@ -516,8 +526,8 @@ struct ReduceHierarchyTests {
     @Test(arguments: [ObservationPath.accessCollector, .observationRegistrar])
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
     func testMemoizedAncestorTypeSearchReEvaluatesWhenAncestorAppears(path: ObservationPath) async throws {
-        let target = path.withOptions { AncestorContainer().withAnchor() }
-        let leaf = path.withOptions { AncestorSearchLeaf().withAnchor() }
+        let root = path.withOptions { AncestorSearchRoot(plain: AncestorSearchLeafContainer(leaves: [AncestorSearchLeaf()])).withAnchor() }
+        let leaf = root.plain.leaves[0]
 
         let observed = Observed(coalesceUpdates: path == .observationRegistrar) {
             leaf.memoizedNearestContainer != nil
@@ -534,8 +544,11 @@ struct ReduceHierarchyTests {
         try await waitUntil(values.value.count >= 1)
         #expect(values.value.first == false, "No ancestor yet, memoized result should be nil")
 
-        // Adding the leaf to target gives it an AncestorContainer ancestor.
-        target.leaves.append(leaf)
+        // Moving the leaf into the container gives it an AncestorContainer ancestor.
+        root.node.transaction {
+            root.container.leaves.append(leaf)
+            root.plain.leaves.removeAll()
+        }
 
         try await waitUntil(values.value.contains(true))
         #expect(values.value.contains(true),
@@ -545,15 +558,8 @@ struct ReduceHierarchyTests {
     @Test(arguments: [ObservationPath.accessCollector, .observationRegistrar])
     @available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *)
     func testMemoizedAncestorTypeSearchReEvaluatesWhenAncestorDisappears(path: ObservationPath) async throws {
-        // `leafContainer` acts as a permanent structural parent for the leaf.
-        // When the leaf is later removed from `target`, leafContainer remains its parent,
-        // so `parents.isEmpty` stays false → `onRemoval` is NOT triggered → memoize
-        // subscriptions survive → the async `performUpdate` can deliver the new nil value.
-        let leafContainer = path.withOptions { AncestorSearchLeafContainer().withAnchor() }
-        let target = path.withOptions { AncestorContainer().withAnchor() }
-        leafContainer.leaves.append(AncestorSearchLeaf())
-        let leaf = leafContainer.leaves[0]  // live reference; leafContainer is its structural parent
-        target.leaves.append(leaf)          // leaf now has two parents: leafContainer + target
+        let root = path.withOptions { AncestorSearchRoot(container: AncestorContainer(leaves: [AncestorSearchLeaf()])).withAnchor() }
+        let leaf = root.container.leaves[0]
 
         let observed = Observed(coalesceUpdates: path == .observationRegistrar) {
             leaf.memoizedNearestContainer != nil
@@ -570,8 +576,11 @@ struct ReduceHierarchyTests {
         try await waitUntil(values.value.count >= 1)
         #expect(values.value.first == true, "Ancestor present, memoized result should be non-nil")
 
-        // Remove the leaf from the container — it no longer has AncestorContainer as an ancestor.
-        target.leaves.removeFirst()
+        // Moved out of the container, it no longer has an AncestorContainer ancestor.
+        root.node.transaction {
+            root.plain.leaves.append(leaf)
+            root.container.leaves.removeAll()
+        }
 
         try await waitUntil(values.value.contains(false))
         #expect(values.value.contains(false),

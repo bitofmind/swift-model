@@ -4,6 +4,8 @@ import Testing
 import ConcurrencyExtras
 import Observation
 
+/// A model stored in a second property keeps its owner: its lifecycle and events are those of a
+/// model held once. `SingleOwnershipTests` covers what is reported.
 struct SharedModelTests {
     @Test func testBasicSharing() async {
         let testResult = TestResult()
@@ -12,7 +14,7 @@ struct SharedModelTests {
                 $0.testResult = testResult
             }
 
-            parent.children.append(parent.child)
+            withKnownIssue { parent.children.append(parent.child) }
 
             return parent
         }
@@ -30,7 +32,7 @@ struct SharedModelTests {
             let child = Child(id: 2)
             parent.children.append(child)
             #expect(testResult.value == "PC0C2")
-            parent.child = parent.children[0]
+            withKnownIssue { parent.child = parent.children[0] }
             #expect(testResult.value == "PC0C2c0")
 
             return parent
@@ -63,31 +65,35 @@ struct SharedModelTests {
                 $0.testResult = testResult
             }
 
-            parent.children.append(parent.child)
+            withKnownIssue { parent.children.append(parent.child) }
             parent.child = Child(id: 2)
-            #expect(testResult.value == "PC0C2")
+            // Its owner let go of it: child 0 is removed, though `children` still points at it.
+            #expect(testResult.value == "PC0c0C2")
 
             parent.children.removeAll()
-            #expect(testResult.value == "PC0C2c0")
+            #expect(testResult.value == "PC0c0C2")
 
             return parent
         }
 
-        #expect(testResult.value == "PC0C2c0pc2")
+        #expect(testResult.value == "PC0c0C2pc2")
     }
 
     @Test func testMultipleInit() async {
         let testResult = TestResult()
         await waitUntilRemoved {
             let leaf = Leaf()
-            let _ = Parent(child: Child(id: 1, leaf: leaf), children: [Child(id: 2, leaf: leaf)]).withAnchor {
-                $0.testResult = testResult
+            withKnownIssue {
+                let _ = Parent(child: Child(id: 1, leaf: leaf), children: [Child(id: 2, leaf: leaf)]).withAnchor {
+                    $0.testResult = testResult
+                }
             }
 
             return leaf
         }
 
-        #expect(testResult.value == "PC1LC2pc1c2l")
+        // The first child that holds the leaf owns it, so the leaf goes with that child.
+        #expect(testResult.value == "PC1LC2pc1lc2")
     }
 
     @Test(.modelTesting) func testEvents() async throws {
@@ -97,7 +103,7 @@ struct SharedModelTests {
             $0.testResult = testResult
         }
 
-        parent.children.append(parent.child)
+        withKnownIssue { parent.children.append(parent.child) }
         parent.sendEvent("p")
         parent.child.sendEvent("c")
 
@@ -134,9 +140,6 @@ private struct Child: Equatable {
             node.testResult.add("c\(id)")
         }
 
-        node.onChange(of: node.isUniquelyReferenced) { _, isUnique in
-            print("isUniquelyReferenced", id, isUnique)
-        }
     }
 }
 

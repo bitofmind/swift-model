@@ -15,7 +15,7 @@ extension Model {
     // typed KeyPath<M, [ModelID]> that can be passed to willAccess / willSet / didSet.
     subscript(_parentsObservationKey _: _ParentsObservationKey) -> [ModelID] {
         context!.lock {
-            context!.parents.map { $0.anyModelID }
+            (context!.parent?.anyModelID).map { [$0] } ?? []
         }
     }
 }

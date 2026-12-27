@@ -6,12 +6,11 @@ import Dependencies
 
 /// Pins the lifetime Dependencies.md documents for a dependency model: a default one lives
 /// at the root until the root goes, an injected one goes with the model it was injected into.
-/// The same in both ownership modes.
 @Suite(.modelTesting(exhaustivity: .off), .serialized)
 struct DependencyModelLifetimeTests {
-    @Test(arguments: [false, true]) func defaultDependencyOutlivesItsLastReader(singleOwnership: Bool) async throws {
+    @Test func defaultDependencyOutlivesItsLastReader() async throws {
         lifetimeEvents.setValue([])
-        let model = LifetimeRoot().withAnchor(options: singleOwnership ? [.singleOwnership] : [])
+        let model = LifetimeRoot().withAnchor()
         try await waitUntil(lifetimeEvents.value == ["activate"])
 
         model.reader = nil
@@ -19,9 +18,9 @@ struct DependencyModelLifetimeTests {
         #expect(lifetimeEvents.value == ["activate"])
     }
 
-    @Test(arguments: [false, true]) func injectedDependencyGoesWithItsHost(singleOwnership: Bool) async throws {
+    @Test func injectedDependencyGoesWithItsHost() async throws {
         lifetimeEvents.setValue([])
-        let model = LifetimeRoot(reader: nil).withAnchor(options: singleOwnership ? [.singleOwnership] : [])
+        let model = LifetimeRoot(reader: nil).withAnchor()
         model.reader = LifetimeReader().withDependencies { $0.lifetimeService = LifetimeService() }
         try await waitUntil(lifetimeEvents.value == ["activate"])
 
@@ -30,13 +29,13 @@ struct DependencyModelLifetimeTests {
     }
 
     /// A running task of an injected dependency model holds the tree's dependencies, so they
-    /// are freed only if the model is removed, and its task cancelled, with the root. Under
-    /// single ownership the root is both the host and the holder of what it injects.
-    @Test(arguments: [false, true]) func droppingTheRootFreesItsDependencies(singleOwnership: Bool) async throws {
+    /// are freed only if the model is removed, and its task cancelled, with the root. The
+    /// root is both the host and the holder of what it injects.
+    @Test func droppingTheRootFreesItsDependencies() async throws {
         let isFreed = LockIsolated(false)
         do {
             let resource = LifetimeResource(isFreed: isFreed)
-            let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor(options: singleOwnership ? [.singleOwnership] : []) {
+            let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor() {
                 $0.lifetimeResource = resource
                 $0.lifetimeListener = LifetimeListener()
             }
@@ -48,10 +47,10 @@ struct DependencyModelLifetimeTests {
     /// Two models injected at the root, each reading the other: whichever is removed first,
     /// the other's teardown reaches it again. Recorded as links both ways, the reads would
     /// close a loop that walks up and down the tree never leave.
-    @Test(arguments: [false, true]) func rootDependenciesReadingEachOtherGoWithTheRoot(singleOwnership: Bool) {
+    @Test func rootDependenciesReadingEachOtherGoWithTheRoot() {
         let removals = LockIsolated<[String]>([])
         do {
-            let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor(options: singleOwnership ? [.singleOwnership] : []) {
+            let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor() {
                 $0.lifetimePeerA = LifetimePeerA(removals: removals)
                 $0.lifetimePeerB = LifetimePeerB(removals: removals)
             }
@@ -64,8 +63,8 @@ struct DependencyModelLifetimeTests {
 
     /// The walks down the tree end when two dependency models read each other, and both
     /// still see each other's changes.
-    @Test(arguments: [false, true]) func walksEndWhenDependenciesReadEachOther(singleOwnership: Bool) throws {
-        let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor(options: singleOwnership ? [.singleOwnership] : [])
+    @Test func walksEndWhenDependenciesReadEachOther() throws {
+        let (root, anchor) = LifetimeRoot(reader: nil).returningAnchor()
         defer { withExtendedLifetime(anchor) {} }
         let (a, b) = (root.node.lifetimePeerA, root.node.lifetimePeerB)
         a.readPeer()

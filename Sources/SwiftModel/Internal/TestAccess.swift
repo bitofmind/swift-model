@@ -462,7 +462,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // Returns a closure that, when invoked, records an Access entry for the assert loop.
     //
     // The closure is called after the read is complete (so the value is stable). It
-    // builds the full root-relative keypath by composing the context's rootPaths with
+    // builds the full root-relative keypath by composing the context's rootPath with
     // the per-model path, and appends the Access to the active TesterAssertContext.
     //
     // Only WritableKeyPath properties participate — read-only keypaths (e.g. computed
@@ -640,10 +640,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // propertyName(from:path:) returns nil for synthetic subscript paths, so we prefer this.
         let capturedStorageName = threadLocals.storageName
 
-        // rootPaths resolves the chain of WritableKeyPaths from Root down to this context.
-        // Returns nil (empty after compactMap) only for dependency contexts not in the
+        // rootPath composes the WritableKeyPath from Root down to this context. nil only for dependency contexts not in the
         // main hierarchy — handled separately by the dependency storage branch below.
-        let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
+        let rootPath = context.rootPath as? WritableKeyPath<Root, M>
         let modelName = context.typeDescription
 
         guard let assertContext else {
@@ -661,17 +660,17 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // Guard: _EmptyModelState models (no tracked vars) have _modelStateKeyPath defaulting to
         // fatalError() — the macro only generates it when tracked vars exist. Calling it on an
         // empty-state model (e.g. one that uses context storage but has no var properties) would
-        // crash. Treat those models as if rootPaths is empty so storage/preference accesses fall
+        // crash. Treat those models as if rootPath is nil so storage/preference accesses fall
         // through to the dependency-storage early-return below.
         let mStatePath: WritableKeyPath<M, Value>?
-        let fullPaths: [WritableKeyPath<Root, Value>]
+        let fullPath: WritableKeyPath<Root, Value>?
         if M._ModelState.self == _EmptyModelState.self {
             mStatePath = nil
-            fullPaths = []
+            fullPath = nil
         } else {
             let ms = M._modelStateKeyPath.appending(path: path)
             mStatePath = ms
-            fullPaths = rootPaths.map { $0.appending(path: ms) }
+            fullPath = rootPath?.appending(path: ms)
         }
 
         // Build the display name for failure messages: "context.isDarkMode" / "preference.totalCount"
@@ -687,7 +686,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // Dependency model context/preference storage: no root-relative path exists (the context
         // lives in dependencyContexts, not children). Return a dummy Access whose additionalCleanup
         // clears the corresponding dependency updates entry when asserted.
-        if fullPaths.isEmpty, (capturedArea == .local || capturedArea == .environment || capturedArea == .preference) {
+        if fullPath == nil, (capturedArea == .local || capturedArea == .environment || capturedArea == .preference) {
             let key = DependencyMetadataKey(contextID: ObjectIdentifier(context), path: path)
             let area = capturedArea
             return { [weak self] in
@@ -760,10 +759,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // and chained access through frozen model instances (e.g. .dependency.value) would
         // hit unanchored model nodes. Leaf properties within containers get their own FIFO
         // entries and overrides.
-        if !isContextOrPreferenceStorage, !fullPaths.isEmpty, !isModelTypeValue, !isContainerTypeValue {
+        if !isContextOrPreferenceStorage, let fullPath, !isModelTypeValue, !isContainerTypeValue {
             let overrideValue: Value? = self.lock {
                 guard self.exhaustivity.contains(.transitions),
-                      let front = self.valueUpdates[fullPaths[0]]?.first,
+                      let front = self.valueUpdates[fullPath]?.first,
                       let typed = front.rawValue as? Value else {
                     return nil
                 }
@@ -804,7 +803,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
                 value = frozenCopy(context._modelSeed[keyPath: M._modelStateKeyPath][keyPath: path])
             }
             let resolvedPropertyName = resolvedStorageName ?? mStatePath.flatMap { propertyName(from: context._modelSeed, path: $0) }
-            for fullPath in fullPaths {
+            if let fullPath {
                 assertContext.accesses.append(.init(
                     path: fullPath,
                     modelName: modelName,
@@ -833,10 +832,10 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     // For dependency model context storage (no root-relative path exists), the update is stored
     // in dependencyMetadataUpdates instead of valueUpdates.
     //
-    // IMPORTANT: rootPaths is computed inside the returned closure (i.e. post-lock), NOT here
+    // IMPORTANT: rootPath is computed inside the returned closure (i.e. post-lock), NOT here
     // in the method body. Computing it here while the model's context lock is held causes a
     // lock-ordering deadlock on Linux:
-    //   – rootPaths walks up to the parent, acquiring parent.lock while child.lock is held
+    //   – rootPath walks up to the parent, acquiring parent.lock while child.lock is held
     //     (child → parent order).
     //   – onAnyModification's withModificationActiveCount holds parent.lock and then iterates
     //     children, acquiring child.lock (parent → child order).
@@ -887,7 +886,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         // writes: if a LATER modification (higher seqNum) has already written lastState for
         // this (context, path) pair, this earlier closure's write is silently discarded.
         //
-        // NOTE: rootPaths CANNOT be captured here — see the deadlock comment above.
+        // NOTE: rootPath CANNOT be captured here — see the deadlock comment above.
         // NOTE: context.modificationCount acquires context.lock (NSRecursiveLock); safe here
         //       because NSRecursiveLock supports re-entrant acquisition on the same thread.
         let mySeqNum = context.modificationCount
@@ -896,29 +895,29 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         return { [weak self] in
             guard let self else { return }
 
-            // rootPaths is computed here, OUTSIDE the model lock, to avoid the deadlock
+            // rootPath is computed here, OUTSIDE the model lock, to avoid the deadlock
             // described above. The model hierarchy is stable at this point (no lock needed
             // to safely read the parent-child structure for an active context).
-            let rootPaths = context.rootPaths.compactMap { $0 as? WritableKeyPath<Root, M> }
+            let rootPath = context.rootPath as? WritableKeyPath<Root, M>
             let auditInfo = self.auditShadow?.describe(context)
 
             // Compose Root→M path with M._modelState→Value path to get Root→Value path.
             // Guard: _EmptyModelState models have _modelStateKeyPath defaulting to fatalError();
-            // treat them as if rootPaths is empty (same storage early-return path as below).
+            // treat them as if rootPath is nil (same storage early-return path as below).
             let mStatePath: WritableKeyPath<M, Value>?
-            let fullPaths: [WritableKeyPath<Root, Value>]
+            let fullPath: WritableKeyPath<Root, Value>?
             if M._ModelState.self == _EmptyModelState.self {
                 mStatePath = nil
-                fullPaths = []
+                fullPath = nil
             } else {
                 let ms = M._modelStateKeyPath.appending(path: path)
                 mStatePath = ms
-                fullPaths = rootPaths.map { $0.appending(path: ms) }
+                fullPath = rootPath?.appending(path: ms)
             }
 
             // Dependency model context/preference storage: no root-relative path exists. Track the
             // update separately so checkExhaustion can report it if not asserted.
-            if fullPaths.isEmpty, (area == .local || area == .environment || area == .preference) {
+            if fullPath == nil, (area == .local || area == .environment || area == .preference) {
                 let key = DependencyMetadataKey(contextID: ObjectIdentifier(context), path: path)
                 let name = storageName ?? mStatePath.flatMap { propertyName(from: context._modelSeed, path: $0) }
                 let prefix = area == .preference ? "preference" : area == .environment ? "environment" : "local"
@@ -959,9 +958,9 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             // check (isEqualIncludingIds) works correctly when the test reads a private
             // property via @testable import.
             //
-            // fullPaths is non-empty here, which means mStatePath is non-nil (empty-state
-            // models always produce empty fullPaths and are handled by the early return above).
-            guard let mStatePath else { return }
+            // fullPath is non-nil here, which means mStatePath is non-nil (empty-state
+            // models always produce a nil fullPath and are handled by the early return above).
+            guard let mStatePath, let rootPath, let fullPath else { return }
             let isPrivate = self.isPrivatePath(mStatePath, in: context._modelSeed)
             // `@ModelExcluded(.exhaustivity)`, a storage key's `excluded:` or a test-side
             // `excluding:` (which an `including:` can undo): never reported, still audited.
@@ -986,156 +985,154 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
             }
             self.lock {
                 guard self.claimWrite(contextPathKey, seqNum: mySeqNum, context: context) else { return }
-                for (rootPath, fullPath) in zip(rootPaths, fullPaths) {
-                    // Private properties are not tracked for exhaustivity: tests cannot observe
-                    // them from outside the declaring type, so requiring assertions would produce
-                    // false failures. We still update lastState so the settlement check
-                    // (isEqualIncludingIds) works correctly when a test reads a private
-                    // property via @testable import.
-                    if let excludedBy, let audit = self.auditShadow, let auditInfo {
-                        // Never reported, but the audit still sees the write (flagged with what
-                        // excluded it) so the effect of an exclusion stays measurable.
-                        let isStoragePath = area == .local || area == .environment || area == .preference
-                        audit.recordWrite(
-                            path: fullPath, area: area, model: String(describing: M.self),
-                            property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
-                            info: auditInfo, excluded: excludedBy,
-                            original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
-                            value: value as Any, transactionID: capturedTxID
-                        )
-                    }
-                    if isPrivate || excludedBy != nil {
-                        // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
-                        // write ABI calls the getter first (synthesized _modify). Skip the write —
-                        // the value lives in contextStorage, not in the _ModelState snapshot.
-                        if area != .local && area != .environment && area != .preference {
-                            // Write directly to the frozen Reference's state, bypassing the composed
-                            // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
-                            self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
-                        }
-                        continue
-                    }
-
+                // Private properties are not tracked for exhaustivity: tests cannot observe
+                // them from outside the declaring type, so requiring assertions would produce
+                // false failures. We still update lastState so the settlement check
+                // (isEqualIncludingIds) works correctly when a test reads a private
+                // property via @testable import.
+                if let excludedBy, let audit = self.auditShadow, let auditInfo {
+                    // Never reported, but the audit still sees the write (flagged with what
+                    // excluded it) so the effect of an exclusion stays measurable.
                     let isStoragePath = area == .local || area == .environment || area == .preference
-                    if let audit = self.auditShadow, let auditInfo {
-                        audit.recordWrite(
-                            path: fullPath, area: area, model: String(describing: M.self),
-                            property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
-                            info: auditInfo,
-                            original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
-                            value: value as Any, transactionID: capturedTxID
-                        )
-                    }
-
-                    // Transaction coalescing: if the last entry for this path was written
-                    // during the same transaction, replace it rather than appending. This
-                    // ensures one transaction = one FIFO entry, matching Observed/memoize
-                    // behaviour where a transaction also produces a single update notification.
-                    let isTransactionReplacement = capturedTxID != 0
-                        && self.valueUpdates[fullPath]?.last?.transactionID == capturedTxID
-                    // When nothing reads this path's write history — its area isn't checked
-                    // for exhaustivity, transitions aren't matched, and skipped assertions
-                    // aren't shown — keep only the latest write instead of every one. A model
-                    // that writes in a loop (a timer loop on an `ImmediateClock`) otherwise
-                    // grows this queue without bound between assertions.
-                    let keepsLatestOnly = !self.exhaustivity.contains(area)
-                        && !self.exhaustivity.contains(.transitions)
-                        && !self.showSkippedAssertions
-                        && !(self.valueUpdates[fullPath]?.isEmpty ?? true)
-
-                    // The "from" description:
-                    //   • When replacing: keep the original first-write "from" so the transition
-                    //     arrow reads "original → final" rather than "intermediate → final".
-                    //   • When appending after an existing entry: chain from its "to".
-                    //   • First write to this path: capture current lastState.
-                    let capturedFrom: (() -> String)?
-                    var fromValue: Any?
-                    if isTransactionReplacement || keepsLatestOnly {
-                        capturedFrom = self.valueUpdates[fullPath]!.last!.fromDescription
-                        fromValue = self.valueUpdates[fullPath]!.last!.fromValue
-                    } else if let lastEntry = self.valueUpdates[fullPath]?.last,
-                              let lastTo = lastEntry.toDescription {
-                        // Subsequent write: "from" is the previous entry's "to"
-                        capturedFrom = lastTo
-                        fromValue = lastEntry.rawValue
-                    } else if area == .local || area == .environment || area == .preference {
-                        // Storage/preference paths: values live in AnyContext.contextStorage, not in
-                        // the _ModelState struct. The _metadata/_preference getter stubs call fatalError(),
-                        // so reading lastState[keyPath: fullPath] would crash. Skip the "from" capture —
-                        // the message will show "== newValue" instead of "oldValue → newValue".
-                        capturedFrom = nil
-                    } else {
-                        // First write to this path since last assert: capture lastState.
-                        // We use lastState rather than expectedState because deep paths through
-                        // container types (Optional<Child>, array elements) use keypaths whose
-                        // get closures force-unwrap — expectedState may have a nil/stale container
-                        // while lastState is always kept in sync with the live model structure.
-                        let capturedOriginal: Value = threadLocals.withValue(true, at: \.isApplyingSnapshot) {
-                            self.lastState[keyPath: fullPath]
-                        }
-                        capturedFrom = {
-                            threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
-                                String(customDumping: capturedOriginal)
-                            }
-                        }
-                        fromValue = capturedOriginal
-                    }
-
-                    // `.transitions` asserts the sequence of changes, so a write that left the
-                    // value as it was is not a transition: don't queue it (and drop a
-                    // transaction's entry whose net effect is nothing). Without `.transitions`
-                    // the net-effect check at report time covers this, off the write path.
-                    if !isStoragePath, self.exhaustivity.contains(.transitions), let fromValue,
-                       Self._valuesMatch(fromValue, value) {
-                        if isTransactionReplacement {
-                            self.valueUpdates[fullPath]!.removeLast()
-                            if self.valueUpdates[fullPath]!.isEmpty { self.valueUpdates[fullPath] = nil }
-                        }
-                        self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
-                        continue
-                    }
-
-                    let toDesc: () -> String = {
-                        threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
-                            String(customDumping: value)
-                        }
-                    }
-
-                    // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
-                    // write ABI calls the getter first. Use a no-op apply — the value lives in
-                    // contextStorage, not in the _ModelState snapshot used by isEqualIncludingIds.
-                    let entry = ValueUpdate(
-                        apply: isStoragePath ? { _ in } : { $0[keyPath: fullPath] = value },
-                        debugInfo: {
-                            let prop = prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN")
-                            let label = "\(String(describing: M.self)).\(prop)"
-                            if let from = capturedFrom {
-                                return "\(label): \(from()) → \(toDesc())"
-                            } else {
-                                return "\(label) == \(toDesc())"
-                            }
-                        },
-                        area: area,
-                        fromDescription: capturedFrom,
-                        toDescription: toDesc,
-                        rawValue: value as Any,
-                        transactionID: capturedTxID,
-                        fromValue: fromValue
+                    audit.recordWrite(
+                        path: fullPath, area: area, model: String(describing: M.self),
+                        property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
+                        info: auditInfo, excluded: excludedBy,
+                        original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                        value: value as Any, transactionID: capturedTxID
                     )
-                    if isTransactionReplacement || keepsLatestOnly {
-                        self.valueUpdates[fullPath]![self.valueUpdates[fullPath]!.count - 1] = entry
-                    } else {
-                        self.valueUpdates[fullPath, default: []].append(entry)
-                    }
-
+                }
+                if isPrivate || excludedBy != nil {
                     // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
                     // write ABI calls the getter first (synthesized _modify). Skip the write —
                     // the value lives in contextStorage, not in the _ModelState snapshot.
-                    if !isStoragePath {
+                    if area != .local && area != .environment && area != .preference {
                         // Write directly to the frozen Reference's state, bypassing the composed
                         // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
                         self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                     }
+                    return
+                }
+
+                let isStoragePath = area == .local || area == .environment || area == .preference
+                if let audit = self.auditShadow, let auditInfo {
+                    audit.recordWrite(
+                        path: fullPath, area: area, model: String(describing: M.self),
+                        property: prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN"),
+                        info: auditInfo,
+                        original: isStoragePath ? nil : threadLocals.withValue(true, at: \.isApplyingSnapshot) { self.lastState[keyPath: fullPath] as Any? },
+                        value: value as Any, transactionID: capturedTxID
+                    )
+                }
+
+                // Transaction coalescing: if the last entry for this path was written
+                // during the same transaction, replace it rather than appending. This
+                // ensures one transaction = one FIFO entry, matching Observed/memoize
+                // behaviour where a transaction also produces a single update notification.
+                let isTransactionReplacement = capturedTxID != 0
+                    && self.valueUpdates[fullPath]?.last?.transactionID == capturedTxID
+                // When nothing reads this path's write history — its area isn't checked
+                // for exhaustivity, transitions aren't matched, and skipped assertions
+                // aren't shown — keep only the latest write instead of every one. A model
+                // that writes in a loop (a timer loop on an `ImmediateClock`) otherwise
+                // grows this queue without bound between assertions.
+                let keepsLatestOnly = !self.exhaustivity.contains(area)
+                    && !self.exhaustivity.contains(.transitions)
+                    && !self.showSkippedAssertions
+                    && !(self.valueUpdates[fullPath]?.isEmpty ?? true)
+
+                // The "from" description:
+                //   • When replacing: keep the original first-write "from" so the transition
+                //     arrow reads "original → final" rather than "intermediate → final".
+                //   • When appending after an existing entry: chain from its "to".
+                //   • First write to this path: capture current lastState.
+                let capturedFrom: (() -> String)?
+                var fromValue: Any?
+                if isTransactionReplacement || keepsLatestOnly {
+                    capturedFrom = self.valueUpdates[fullPath]!.last!.fromDescription
+                    fromValue = self.valueUpdates[fullPath]!.last!.fromValue
+                } else if let lastEntry = self.valueUpdates[fullPath]?.last,
+                          let lastTo = lastEntry.toDescription {
+                    // Subsequent write: "from" is the previous entry's "to"
+                    capturedFrom = lastTo
+                    fromValue = lastEntry.rawValue
+                } else if area == .local || area == .environment || area == .preference {
+                    // Storage/preference paths: values live in AnyContext.contextStorage, not in
+                    // the _ModelState struct. The _metadata/_preference getter stubs call fatalError(),
+                    // so reading lastState[keyPath: fullPath] would crash. Skip the "from" capture —
+                    // the message will show "== newValue" instead of "oldValue → newValue".
+                    capturedFrom = nil
+                } else {
+                    // First write to this path since last assert: capture lastState.
+                    // We use lastState rather than expectedState because deep paths through
+                    // container types (Optional<Child>, array elements) use keypaths whose
+                    // get closures force-unwrap — expectedState may have a nil/stale container
+                    // while lastState is always kept in sync with the live model structure.
+                    let capturedOriginal: Value = threadLocals.withValue(true, at: \.isApplyingSnapshot) {
+                        self.lastState[keyPath: fullPath]
+                    }
+                    capturedFrom = {
+                        threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
+                            String(customDumping: capturedOriginal)
+                        }
+                    }
+                    fromValue = capturedOriginal
+                }
+
+                // `.transitions` asserts the sequence of changes, so a write that left the
+                // value as it was is not a transition: don't queue it (and drop a
+                // transaction's entry whose net effect is nothing). Without `.transitions`
+                // the net-effect check at report time covers this, off the write path.
+                if !isStoragePath, self.exhaustivity.contains(.transitions), let fromValue,
+                   Self._valuesMatch(fromValue, value) {
+                    if isTransactionReplacement {
+                        self.valueUpdates[fullPath]!.removeLast()
+                        if self.valueUpdates[fullPath]!.isEmpty { self.valueUpdates[fullPath] = nil }
+                    }
+                    self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
+                    return
+                }
+
+                let toDesc: () -> String = {
+                    threadLocals.withValue(true, at: \.includeImplicitIDInMirror) {
+                        String(customDumping: value)
+                    }
+                }
+
+                // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
+                // write ABI calls the getter first. Use a no-op apply — the value lives in
+                // contextStorage, not in the _ModelState snapshot used by isEqualIncludingIds.
+                let entry = ValueUpdate(
+                    apply: isStoragePath ? { _ in } : { $0[keyPath: fullPath] = value },
+                    debugInfo: {
+                        let prop = prefix.map { "\($0).\(name ?? "UNKNOWN")" } ?? (name ?? "UNKNOWN")
+                        let label = "\(String(describing: M.self)).\(prop)"
+                        if let from = capturedFrom {
+                            return "\(label): \(from()) → \(toDesc())"
+                        } else {
+                            return "\(label) == \(toDesc())"
+                        }
+                    },
+                    area: area,
+                    fromDescription: capturedFrom,
+                    toDescription: toDesc,
+                    rawValue: value as Any,
+                    transactionID: capturedTxID,
+                    fromValue: fromValue
+                )
+                if isTransactionReplacement || keepsLatestOnly {
+                    self.valueUpdates[fullPath]![self.valueUpdates[fullPath]!.count - 1] = entry
+                } else {
+                    self.valueUpdates[fullPath, default: []].append(entry)
+                }
+
+                // Storage/preference keypaths have fatalError() getters; Swift's WritableKeyPath
+                // write ABI calls the getter first (synthesized _modify). Skip the write —
+                // the value lives in contextStorage, not in the _ModelState snapshot.
+                if !isStoragePath {
+                    // Write directly to the frozen Reference's state, bypassing the composed
+                    // WritableKeyPath + nonmutating-setter chain that silently no-ops on Linux.
+                    self.lastState[keyPath: rootPath]._context._$modelContext._source._writeToFrozenState(path, mirrorCopy(value))
                 }
             }
             // Notify any active wait: this write counts as activity. Lives at the

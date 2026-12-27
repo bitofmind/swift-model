@@ -324,7 +324,7 @@ public extension _ContainerVisitor where V.State: Model {
     /// `InstallUndoVisitor`) this calls `_visitModelStatePath` so undo is registered; for other
     /// visitors (e.g. `AnchorVisitor`) it falls through to `visitCollection(statePath:)`
     /// (sentinel-keyed). A lazy element-path maker is registered in `visitCollection` so that
-    /// `rootPaths` still yields element-level paths for TestAccess/undo observation.
+    /// `rootPath` still yields element-level paths for TestAccess/undo observation.
     mutating func visitStatically<C: MutableCollection & ModelContainer>(statePath: WritableKeyPath<V.State._ModelState, C>)
         where C: Sendable, C.Element: Model & Identifiable & Sendable, C.Index: Sendable, C.Element.ID: Sendable {
         _dispatchCollectionStatePath(statePath)

@@ -147,7 +147,7 @@ struct FrozenCopyDepthTests {
 }
 
 @Model private struct SharingShow {
-    var pool: SharedPool
+    @ModelRef var pool: SharedPool
 }
 
 @Model private struct SharedPool {

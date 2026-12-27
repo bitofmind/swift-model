@@ -33,12 +33,10 @@ struct OptionalDependencyTests {
 // Two anchored roots, where the second uses the live model the first one owns.
 @Suite(.modelTesting(exhaustivity: .off))
 struct ModelRefAcrossRootsTests {
-    static let modes: [ModelOption] = [[], .singleOwnership]
-
-    @Test(arguments: modes) func aPropertyReachesTheOtherRootsModel(options: ModelOption) async {
-        let (session, anchor) = OdSession().returningAnchor(options: options)
+    @Test func aPropertyReachesTheOtherRootsModel() async {
+        let (session, anchor) = OdSession().returningAnchor()
         session.store.value = 1
-        let show = OdShow(store: session.store).withAnchor(options: options)
+        let show = OdShow(store: session.store).withAnchor()
         #expect(show.store?.value == 1)
         await expect(show.seen == 1)
         session.store.value = 2
@@ -48,19 +46,19 @@ struct ModelRefAcrossRootsTests {
         withExtendedLifetime(anchor) {}
     }
 
-    @Test(arguments: modes) func aDependencyReachesTheOtherRootsModel(options: ModelOption) {
-        let (session, anchor) = OdSession().returningAnchor(options: options)
+    @Test func aDependencyReachesTheOtherRootsModel() {
+        let (session, anchor) = OdSession().returningAnchor()
         session.store.value = 1
-        let show = OdReader().withAnchor(options: options) { $0.odStoreRef = ModelRef(session.store) }
+        let show = OdReader().withAnchor { $0.odStoreRef = ModelRef(session.store) }
         #expect(show.node.odStoreRef.wrappedValue.value == 1)
         session.store.value = 2
         #expect(show.node.odStoreRef.wrappedValue.value == 2)
         withExtendedLifetime(anchor) {}
     }
 
-    @Test(arguments: modes) func itIsGoneWithItsOwnRoot(options: ModelOption) {
-        var session: (OdSession, ModelAnchor<OdSession>)? = OdSession().returningAnchor(options: options)
-        let show = OdShow(store: session!.0.store).withAnchor(options: options)
+    @Test func itIsGoneWithItsOwnRoot() {
+        var session: (OdSession, ModelAnchor<OdSession>)? = OdSession().returningAnchor()
+        let show = OdShow(store: session!.0.store).withAnchor()
         #expect(show.$store.alive != nil)
         session = nil
         #expect(show.$store.alive == nil)

@@ -7,17 +7,15 @@ import Dependencies
 // starts from, one live in another tree, or an ancestor's override. The change must reach the
 // tree being configured, and only that one.
 struct InPlaceDependencyOverrideTests {
-    static let modes: [ModelOption] = [[], .singleOwnership]
-
-    @Test(arguments: modes) func anOverrideStaysInItsTree(options: ModelOption) {
+    @Test func anOverrideStaysInItsTree() {
         // Each tree goes before the next one is made, then all at once.
         for value in [5, nil, 7, nil] {
-            let (model, anchor) = tree(options, value)
+            let (model, anchor) = tree(value)
             #expect(model.store.value == value ?? 0)
             #expect(model.store.child.value == (value ?? 0) * 10)
             withExtendedLifetime(anchor) {}
         }
-        let trees = [5, nil, 7, nil].map { ($0, tree(options, $0)) }
+        let trees = [5, nil, 7, nil].map { ($0, tree($0)) }
         for (value, (model, anchor)) in trees {
             #expect(model.store.value == value ?? 0)
             #expect(model.store.child.value == (value ?? 0) * 10)
@@ -25,26 +23,26 @@ struct InPlaceDependencyOverrideTests {
         }
     }
 
-    private func tree(_ options: ModelOption, _ value: Int?) -> (IpReader, ModelAnchor<IpReader>) {
-        IpReader().returningAnchor(options: options) {
+    private func tree(_ value: Int?) -> (IpReader, ModelAnchor<IpReader>) {
+        IpReader().returningAnchor {
             guard let value else { return }
             $0.ipStore.value = value
             $0.ipStore.child.value = value * 10
         }
     }
 
-    @Test(arguments: modes) func aLiveModelOfAnotherTreeIsNotWrittenTo(options: ModelOption) {
-        let (first, anchor) = IpReader().returningAnchor(options: options)
+    @Test func aLiveModelOfAnotherTreeIsNotWrittenTo() {
+        let (first, anchor) = IpReader().returningAnchor()
         #expect(first.store.value == 0)
-        let (second, secondAnchor) = IpReader().returningAnchor(options: options) { $0[IpStore.self].value = 5 }
+        let (second, secondAnchor) = IpReader().returningAnchor { $0[IpStore.self].value = 5 }
         #expect(first.store.value == 0)
         #expect(second.store.value == 5)
         withExtendedLifetime((anchor, secondAnchor)) {}
     }
 
-    @Test(arguments: modes) func aChildsOverrideDoesNotReachItsParent(options: ModelOption) {
+    @Test func aChildsOverrideDoesNotReachItsParent() {
         let child = IpReader().withDependencies { $0.ipStore.value = 2 }
-        let (parent, anchor) = IpParent(child: child).returningAnchor(options: options) { $0.ipStore.value = 1 }
+        let (parent, anchor) = IpParent(child: child).returningAnchor { $0.ipStore.value = 1 }
         #expect(parent.store.value == 1)
         #expect(parent.child.store.value == 2)
         parent.store.value = 3
@@ -53,7 +51,7 @@ struct InPlaceDependencyOverrideTests {
     }
 
     /// Also when an earlier tree used the default and is gone: each override is a model of its own.
-    @Test(arguments: modes) func siblingsKeepTheirOwnOverrides(options: ModelOption) {
+    @Test func siblingsKeepTheirOwnOverrides() {
         for _ in 1...3 {
             let siblings = [1, 2, 3].map { value in
                 IpReader().withDependencies {
@@ -61,7 +59,7 @@ struct InPlaceDependencyOverrideTests {
                     $0.ipStore.child = IpPart(value: value * 10)
                 }
             }
-            let (parent, anchor) = IpSiblings(readers: siblings).returningAnchor(options: options)
+            let (parent, anchor) = IpSiblings(readers: siblings).returningAnchor()
             #expect(parent.readers.map(\.store.value) == [1, 2, 3])
             #expect(parent.readers.map(\.store.child.value) == [10, 20, 30])
             #expect(parent.store.value == 0)
@@ -71,39 +69,39 @@ struct InPlaceDependencyOverrideTests {
         }
     }
 
-    @Test(arguments: modes) func onlyReadingItInAChildOverridesNothing(options: ModelOption) {
+    @Test func onlyReadingItInAChildOverridesNothing() {
         let child = IpReader().withDependencies { _ = $0.ipStore.value }
-        let (parent, anchor) = IpParent(child: child).returningAnchor(options: options) { $0.ipStore.value = 1 }
+        let (parent, anchor) = IpParent(child: child).returningAnchor { $0.ipStore.value = 1 }
         parent.store.value = 3
         #expect(parent.child.store.value == 3)
         withExtendedLifetime(anchor) {}
     }
 
-    @Test(arguments: modes) func replacingAModelItHolds(options: ModelOption) {
-        let (model, anchor) = IpReader().returningAnchor(options: options) { $0.ipStore.child = IpPart(value: 4) }
+    @Test func replacingAModelItHolds() {
+        let (model, anchor) = IpReader().returningAnchor { $0.ipStore.child = IpPart(value: 4) }
         #expect(model.store.child.value == 4)
         withExtendedLifetime(anchor) {}
         let child = IpReader().withDependencies { $0.ipStore.child = IpPart(value: 6) }
-        let (parent, parentAnchor) = IpParent(child: child).returningAnchor(options: options)
+        let (parent, parentAnchor) = IpParent(child: child).returningAnchor()
         #expect(parent.child.store.child.value == 6)
         #expect(parent.store.child.value == 0)
         withExtendedLifetime(parentAnchor) {}
     }
 
     /// A model kept from the closure is the live one, in every tree.
-    @Test(arguments: modes) func aModelKeptFromTheClosureIsLive(options: ModelOption) {
+    @Test func aModelKeptFromTheClosureIsLive() {
         for value in 1...2 {
             var kept: IpStore?
-            let (model, anchor) = IpReader().returningAnchor(options: options) { kept = $0.ipStore }
+            let (model, anchor) = IpReader().returningAnchor { kept = $0.ipStore }
             kept?.value = value
             #expect(model.store.value == value)
             withExtendedLifetime(anchor) {}
         }
     }
 
-    @Test(arguments: modes) func settingItFirstKeepsTheInstance(options: ModelOption) {
+    @Test func settingItFirstKeepsTheInstance() {
         let store = IpStore()
-        let (model, anchor) = IpReader().returningAnchor(options: options) {
+        let (model, anchor) = IpReader().returningAnchor {
             $0.ipStore = store
             $0.ipStore.value = 5
         }

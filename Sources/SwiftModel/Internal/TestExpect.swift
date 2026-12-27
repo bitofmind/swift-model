@@ -157,7 +157,7 @@ extension TestAccess {
         // All reporting (diffMessage, customDump, fail) happens outside
         // the lock. diffMessage triggers customMirror on @Model types,
         // which reads @ModelTracked properties, which calls willAccess →
-        // rootPaths → acquires the same lock — deadlock if held.
+        // rootPath → acquires the same lock — deadlock if held.
         var reports: [[(String, FileAndLine)]] = []
         // Copy out under the lock (see `EvalSnapshot`), then report on the copy
         // — the reporting below must NOT hold the lock.

@@ -37,53 +37,55 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
-    // Protects `weakParents` independently of the hierarchy lock.
+    // Protects `weakParent` independently of the hierarchy lock.
     // Writers (addParent / removeParent) hold BOTH locks (hierarchy lock already held by caller,
     // then parentsLock). Event-routing reads (sendEvent / nearestDependencyContext) hold ONLY
     // parentsLock, so they never contend with concurrent property reads/writes (hierarchy lock).
-    // Observation-path reads (observedParents) use the hierarchy lock, which is sufficient
+    // Observation-path reads (observedParent) use the hierarchy lock, which is sufficient
     // because writers always hold the hierarchy lock when parentsLock is taken — no concurrent
     // write can be racing an observation read.
     private let parentsLock = NSLock()
-    private(set) var weakParents: [WeakParent] = [] {
+    /// The model this one is stored in, or a dependency model's host. nil for a root and once
+    /// removed. A model has a single owner, so never more than one.
+    private(set) var weakParent: WeakParent? {
         // Always mutated under `parentsLock`, which also guards the stamp.
         didSet { parentsStamp = nextStructureStamp() }
     }
 
-    /// Stamps for the `rootPaths` cache, both guarded by `parentsLock`. Each mutation takes
+    /// Stamps for the `rootPath` cache, both guarded by `parentsLock`. Each mutation takes
     /// a fresh value from a process-wide counter, so a stamp is never reused. They start at 0
     /// (no counter cost on context creation): an ancestor can only be swapped for another
-    /// context, even one at a reused address, by changing the parents of the context below
+    /// context, even one at a reused address, by changing the parent of the context below
     /// it, which stamps that context with a fresh value. `parentsStamp` changes with
-    /// `weakParents`; `childrenStamp` with `children` and `collectionElementPathMakersStore`,
+    /// `weakParent`; `childrenStamp` with `children` and `collectionElementPathMakersStore`,
     /// the parts of a parent that a child's root path is built from.
     nonisolated(unsafe) private var parentsStamp: UInt64 = 0
     nonisolated(unsafe) private var childrenStamp: UInt64 = 0
 
-    /// Last `rootPaths` result and the stamps of every context it was built from. Guarded by
+    /// Last `rootPath` result and the stamps of every context it was built from. Guarded by
     /// `parentsLock`.
-    nonisolated(unsafe) private var rootPathsCache: (stamps: [UInt64], paths: [AnyKeyPath])?
+    nonisolated(unsafe) private var rootPathCache: (stamps: [UInt64], path: AnyKeyPath?)?
 
     /// Ownership violations already reported for the hierarchy this context is the root
-    /// of, under `ModelOption.singleOwnership`. Only used on a root. Guarded by `parentsLock`.
-    nonisolated(unsafe) private var reportedOwnershipViolations: Set<OwnershipAudit.Finding> = []
+    /// of. Only used on a root. Guarded by `parentsLock`.
+    nonisolated(unsafe) private var reportedOwnershipViolations: Set<OwnershipViolation> = []
 
-    /// Records `finding` as reported for this hierarchy; false if it already was.
-    func insertReportedOwnershipViolation(_ finding: OwnershipAudit.Finding) -> Bool {
-        parentsLock { reportedOwnershipViolations.insert(finding).inserted }
+    /// Records `violation` as reported for this hierarchy; false if it already was.
+    func insertReportedOwnershipViolation(_ violation: OwnershipViolation) -> Bool {
+        parentsLock { reportedOwnershipViolations.insert(violation).inserted }
     }
-    /// The most recently removed parent, held weakly. Once the last parent goes the model
+    /// The parent it was removed from, held weakly. Once its parent goes the model
     /// is removed but still readable, and reads that walk upwards (ancestor lookups,
     /// environment values) continue from here. When a whole subtree is removed this is
     /// the nearest ancestor that stays in the tree, not the removed parent: the removed
     /// models in between are skipped, since their contexts are gone right after. Written under the hierarchy lock and
-    /// `parentsLock`, like `weakParents`, so reading under either is enough.
+    /// `parentsLock`, like `weakParent`, so reading under either is enough.
     private(set) var lastParent: WeakParent?
     var children: OrderedDictionary<AnyKeyPath, OrderedDictionary<ModelRef, AnyContext>> = [:] {
         didSet { bumpChildrenStamp() }
     }
 
-    /// Under `ModelOption.singleOwnership`: models stored in a property of this context that
+    /// Models stored in a property of this context that
     /// another place owns, keyed like `children`. A property that holds such a model only
     /// points at it: it is not a parent, does not keep the model alive and does not decide
     /// where the model sits. Hierarchy lock.
@@ -96,7 +98,7 @@ class AnyContext: @unchecked Sendable {
         weak var context: AnyContext?
     }
 
-    /// Under `ModelOption.singleOwnership`: places that stored this model as a reference
+    /// Places that stored this model as a reference
     /// inside the current `node.transaction` while it had an owner. If the owner lets go of
     /// it before the transaction ends, the first of them that still holds it becomes the
     /// owner instead of the model being removed: a move. Cleared when the transaction ends.
@@ -247,7 +249,7 @@ class AnyContext: @unchecked Sendable {
     /// the root's explicit overrides with their own `testValue` dep defaults.
     var isDepContext: Bool = false
 
-    /// Under `ModelOption.singleOwnership`, for an injected dependency model: the models that
+    /// For an injected dependency model: the models that
     /// injected it, which keep it alive. Its one parent is its host, which configures it; the
     /// models that inject or read it are never its parents. Once the last holder goes it is
     /// removed from its host. Hierarchy lock.
@@ -261,17 +263,17 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
-    /// Under `ModelOption.singleOwnership`, for an injected dependency model: true from its
+    /// For an injected dependency model: true from its
     /// creation until it is settled, when the first model that injected it activates. Every
     /// injection of the same instance until then (one change) holds it; a later one only
     /// refers to it. Hierarchy lock.
     var awaitsSettlement = false
 
-    /// Under `ModelOption.singleOwnership`: the dependency models this model injected that
+    /// The dependency models this model injected that
     /// are settled when it activates. Hierarchy lock.
     var pendingInjectedDependencies: [AnyContext] = []
 
-    /// Under `ModelOption.singleOwnership`: the dependency keys this model's own
+    /// The dependency keys this model's own
     /// `withDependencies` layers set, with a name for reports. Set once in `Context.init`.
     var ownDependencyOverrides: [AnyHashableSendable: String] = [:]
 
@@ -280,7 +282,7 @@ class AnyContext: @unchecked Sendable {
         var keys: [AnyHashableSendable: String]
     }
 
-    /// Under `ModelOption.singleOwnership`, until settled: per injector, the keys its layers
+    /// Until settled: per injector, the keys its layers
     /// up to the injecting one set. Hierarchy lock.
     var injectorOverrides: [InjectorOverrides] = []
 
@@ -289,7 +291,7 @@ class AnyContext: @unchecked Sendable {
         var place: String
     }
 
-    /// Under `ModelOption.singleOwnership`, a dependency model settled where several
+    /// For a dependency model settled where several
     /// injectors meet: the keys an injector, or a model between it and where they meet,
     /// overrides, which this model doesn't see. Reading one reports it, once.
     /// Hierarchy lock.
@@ -329,7 +331,7 @@ class AnyContext: @unchecked Sendable {
         if holders.count > 1, let meeting = AnyContext.meetingPoint(of: holders.map(\.injectedDependencyHost)) {
             withPostActions { callbacks in
                 lock {
-                    if let host = parents.first, host !== meeting {
+                    if let host = parent, host !== meeting {
                         replaceParent(host, with: meeting, callbacks: &callbacks)
                     }
                     reconfigureInjectedDependency(from: meeting.capturedDependencies)
@@ -359,7 +361,7 @@ class AnyContext: @unchecked Sendable {
             var current: AnyContext? = injector.injectedDependencyHost
             while let context = current, context !== meeting, context !== injector {
                 add(context.ownDependencyOverrides, at: context)
-                current = context.parents.first
+                current = context.parent
             }
         }
         return ignored
@@ -371,8 +373,8 @@ class AnyContext: @unchecked Sendable {
         let holders = dependencyHolders.compactMap(\.parent).map(\.typeDescription)
         var holderTypes: [String] = []
         for holder in holders where !holderTypes.contains(holder) { holderTypes.append(holder) }
-        let meeting = parents.first?.typeDescription ?? "?"
-        reportIssue("\(typeDescription), one instance injected in \(holders.count) models (\(holderTypes.joined(separator: ", "))), reads \(ignored.name), which \(ignored.place) overrides. A dependency model has a single host (ModelOption.singleOwnership): injected in several models in one change, it is configured where they meet, \(meeting), so it doesn't see that override. Override \(ignored.name) at \(meeting) or above, in the dependency model's own withDependencies, or inject separate instances.")
+        let meeting = parent?.typeDescription ?? "?"
+        reportIssue("\(typeDescription), one instance injected in \(holders.count) models (\(holderTypes.joined(separator: ", "))), reads \(ignored.name), which \(ignored.place) overrides. A dependency model has a single host: injected in several models in one change, it is configured where they meet, \(meeting), so it doesn't see that override. Override \(ignored.name) at \(meeting) or above, in the dependency model's own withDependencies, or inject separate instances.")
     }
 
     /// Recomputes a settled dependency model's dependencies from `base` plus its own
@@ -380,12 +382,12 @@ class AnyContext: @unchecked Sendable {
     func reconfigureInjectedDependency(from base: DependencyValues) {}
 
     /// The nearest context that is `contexts`' ancestor or equal to them, following each one's
-    /// first parent.
+    /// parents.
     static func meetingPoint(of contexts: [AnyContext]) -> AnyContext? {
         func chain(_ context: AnyContext) -> [AnyContext] {
             var result = [context]
             var current = context
-            while let parent = current.parents.first {
+            while let parent = current.parent {
                 result.append(parent)
                 current = parent
             }
@@ -402,9 +404,6 @@ class AnyContext: @unchecked Sendable {
         return candidates.first
     }
 
-    /// Whether this context applies its own dependency overrides (`withDependencies`),
-    /// rather than only inheriting its parent's. Set once in `Context.init`.
-    var hasOwnDependencyOverrides = false
     /// The `ModelRef` key under which this context is registered in its parent's `children` dict.
     /// Set by `childContext` when the context is first inserted. Used by the hashed fallback of
     /// `Context.childFastPathLocked` (and by `removeChild`): instead of constructing the element
@@ -422,11 +421,10 @@ class AnyContext: @unchecked Sendable {
 
     /// Lazy map from a collection property's key path to an element-path maker closure.
     /// Registered once per collection property on first `visitCollection` call.
-    /// Only consulted by `rootPathTree()` when `rootPaths` is queried (TestAccess / undo
+    /// Only consulted by `rootPath` when it is queried (TestAccess / undo
     /// observation). Never accessed in production. Protected by THIS context's hierarchy
-    /// lock — writers (`registerCollectionElementPathMaker`) hold it, and `rootPathTree()`
-    /// snapshots a parent's store under the parent's own lock (not the querying child's,
-    /// which for grafted children is a different lock). `nonisolated(unsafe)` since
+    /// lock — writers (`registerCollectionElementPathMaker`) hold it, and `rootPath` snapshots
+    /// a parent's store under it. `nonisolated(unsafe)` since
     /// locking discipline is enforced at call sites.
     ///
     /// The maker signature is `(elementID, fallbackElement) -> elementPath`. The
@@ -908,7 +906,7 @@ class AnyContext: @unchecked Sendable {
 
     // MARK: - Parents observation hooks
     //
-    // `weakParents` is an internal relationship that is now treated as an observable
+    // `weakParent` is an internal relationship that is now treated as an observable
     // "property" of the context, using the same willAccess/willSet/didSet discipline
     // as any @Model property. This makes the parent relationship observable for free
     // across all observation paths (AccessCollector, withObservationTracking, ViewAccess)
@@ -917,7 +915,7 @@ class AnyContext: @unchecked Sendable {
     // The concrete implementations live in Context<M>, which has access to the typed
     // model and modifyCallbacks infrastructure needed to fire observation notifications.
 
-    /// Called when the parents array is about to be read for observation purposes.
+    /// Called when the parent is about to be read for observation purposes.
     /// Implementations should register the read with any active observation tracking.
     func willAccessParents() {}
 
@@ -965,45 +963,36 @@ class AnyContext: @unchecked Sendable {
     /// ValueUpdate for ancestor contexts that did not write their own contribution.
     func notifyPreferenceChange<V>(_ storage: PreferenceStorage<V>) {}
 
-    /// Called inside the lock just before weakParents is mutated.
+    /// Called inside the lock just before weakParent is mutated.
     /// Implementations should call willSet on the ObservationRegistrar.
     func willModifyParents() {}
 
-    /// Called after weakParents has been mutated (post-lock via callbacks).
+    /// Called after weakParent has been mutated (post-lock via callbacks).
     /// Implementations should fire modifyCallbacks and didSet on the ObservationRegistrar.
     func didModifyParents(callbacks: inout [() -> Void]) {}
 
     func addParent(_ parent: AnyContext, callbacks: inout [() -> Void]) {
-        // Take `self.lock` for the whole body.
-        //
-        // The caller is the *parent* context, which is holding *its own* lock
-        // (`parent.lock`). For same-hierarchy children, `child.lock === parent.lock`
-        // and the recursive NSRecursiveLock makes this a near-free re-entry. For
-        // *separately-anchored* children grafted into another hierarchy
-        // (`child.lock !== parent.lock`), we'd otherwise mutate `self`'s state
-        // (`willModifyParents`, `didModifyParents` reading `modifyCallbacks`, …)
-        // under the wrong lock — racing against any other thread that touches
-        // `self` under `self.lock`.
-        //
-        // Lock ordering: callers always hold `parent.lock` first, then take
-        // `self.lock` (the child's). This matches the existing ordering at
-        // `Context.swift:childContext` call sites.
+        // The caller holds the lock already, as every context of a tree shares one: a model
+        // of another tree is only ever pointed at, never a child.
         lock {
             willModifyParents()
-            parentsLock { weakParents.append(WeakParent(parent: parent)) }
+            parentsLock {
+                assert(weakParent?.parent == nil, "\(typeDescription) already has a parent")
+                weakParent = WeakParent(parent: parent)
+            }
             anyModificationActiveCount += parent.anyModificationActiveCount
             didModifyParents(callbacks: &callbacks)
         }
     }
 
     /// Moves this context from `oldParent` to `newParent` in one step, so it never has two
-    /// parents or none. Used to re-host a dependency model under single ownership.
+    /// parents or none. Used to re-host a dependency model.
     func replaceParent(_ oldParent: AnyContext, with newParent: AnyContext, callbacks: inout [() -> Void]) {
         lock {
             willModifyParents()
             let replaced = parentsLock { () -> Bool in
-                guard let index = weakParents.firstIndex(where: { $0.parent === oldParent }) else { return false }
-                weakParents[index] = WeakParent(parent: newParent)
+                guard weakParent?.parent === oldParent else { return false }
+                weakParent = WeakParent(parent: newParent)
                 return true
             }
             if replaced {
@@ -1014,47 +1003,19 @@ class AnyContext: @unchecked Sendable {
     }
 
     func removeParent(_ parent: AnyContext, callbacks: inout [() -> Void]) {
-        // Take `self.lock` for the whole body — same reasoning as `addParent`.
-        //
-        // Lock-order note (cross-hierarchy): teardown chains locks parent → child
-        // (`onRemoval` holds self.lock and recurses into `child.removeParent`, taking
-        // child.lock). Two hierarchies grafted into each other in ONE direction never
-        // produce the reverse pair. MUTUAL grafting (A's root a parent inside B while
-        // B's root is a parent inside A) would allow an AB-BA between two concurrent
-        // teardowns — but a mutual graft is a cycle in the parent graph, which is
-        // already structurally unsupported (`rootParent` and every ancestor walk would
-        // recurse forever), so teardown deliberately does not defend against it.
-        //
-        // This also covers the `onRemoval(callbacks:)` recursion at the tail:
-        // when the child's last parent is being removed, `onRemoval(callbacks:)`
-        // tears down `self`'s dictionaries (`_memoizeCache`, `eventContinuations`,
-        // `modifyCallbacks`, …). Without this lock acquisition, a sibling-hierarchy
-        // parent tearing down concurrently would race on the same dictionaries —
-        // the documented heap-use-after-free in the `__NSTaggedDate
-        // doesNotRecognizeSelector countByEnumeratingWithState:` crash signature.
         lock {
             willModifyParents()
             var found = false
             parentsLock {
-                for i in weakParents.indices {
-                    if weakParents[i].parent === parent {
-                        // Only read once the model is removed (see `lastParent`). A parent
-                        // torn down together with this model deinits right after the
-                        // teardown, so remember the ancestor that survives the removal
-                        // instead: teardown runs top-down, so the parent has already
-                        // recorded it (nil when the whole tree went). The caller holds
-                        // the parent's lock, which guards both reads. Otherwise reuse the
-                        // removed entry: no allocation on the removal path.
-                        if parent.unprotectedIsDestructed {
-                            lastParent = parent.lastParent
-                            weakParents.remove(at: i)
-                        } else {
-                            lastParent = weakParents.remove(at: i)
-                        }
-                        found = true
-                        break
-                    }
-                }
+                guard weakParent?.parent === parent else { return }
+                // Only read once the model is removed (see `lastParent`). A parent torn down
+                // together with this model deinits right after the teardown, so remember the
+                // ancestor that survives the removal instead: teardown runs top-down, so the
+                // parent has already recorded it (nil when the whole tree went). Otherwise
+                // reuse the removed entry: no allocation on the removal path.
+                lastParent = parent.unprotectedIsDestructed ? parent.lastParent : weakParent
+                weakParent = nil
+                found = true
             }
             if found {
                 anyModificationActiveCount -= parent.anyModificationActiveCount
@@ -1062,39 +1023,36 @@ class AnyContext: @unchecked Sendable {
 
             didModifyParents(callbacks: &callbacks)
 
-            // An injected dependency model under single ownership: the injector is a holder,
+            // An injected dependency model: the injector is a holder,
             // not a parent (unless it is also the host). The last holder going removes the
             // model from its host.
             if !dependencyHolders.isEmpty, let index = dependencyHolders.firstIndex(where: { $0.parent === parent }) {
                 dependencyHolders.remove(at: index)
                 dependencyHolders.removeAll { $0.parent == nil }
-                // Injected at the root, the host is the holder too and is already gone from
-                // the parents: fall through to the removal below.
-                let hosts = parents
-                if dependencyHolders.isEmpty, !hosts.isEmpty {
-                    for host in hosts {
-                        removeParent(host, callbacks: &callbacks)
-                    }
+                // Injected at the root, the host is the holder too and is already gone as the
+                // parent: fall through to the removal below.
+                if dependencyHolders.isEmpty, let host = self.parent {
+                    removeParent(host, callbacks: &callbacks)
                     return
                 }
             }
 
-            // A dependency model under single ownership can be reached again after its removal,
+            // A dependency model can be reached again after its removal,
             // by the teardown of a model that only read it: remove it once.
-            if parents.isEmpty, !unprotectedIsDestructed {
-                // Under single ownership, a move inside a transaction: the place that
+            if self.parent == nil, !unprotectedIsDestructed {
+                // A move inside a transaction: the place that
                 // stored it as a reference takes it over, so it never has two parents
                 // and is never removed in between.
                 if !pendingMoves.isEmpty, adoptByPendingMove(callbacks: &callbacks) {
                     return
                 }
-                // Under single ownership, removed inside a `node.transaction` before being
+                // Removed inside a `node.transaction` before being
                 // stored in its new place: the removal waits for the transaction to end, so
                 // a later store in the same transaction can still take the model over.
-                if threadLocals.postTransactions != nil, enforcesSingleOwnership, !unprotectedIsDestructed {
+                if threadLocals.postTransactions != nil, !unprotectedIsDestructed {
                     threadLocals.postTransactions!.append { [self] callbacks in
                         lock {
-                            if parents.isEmpty, !unprotectedIsDestructed {
+                            if self.parent == nil, !unprotectedIsDestructed {
                                 onRemoval(callbacks: &callbacks)
                             }
                         }
@@ -1107,26 +1065,21 @@ class AnyContext: @unchecked Sendable {
     }
 
     var rootParent: AnyContext {
-        // Each hop snapshots that ancestor's parents under its own `parentsLock`
+        // Each hop reads that ancestor's parent under its own `parentsLock`
         // (released before the next hop) — never more than one lock at a time.
-        parents.first?.rootParent ?? self
+        parent?.rootParent ?? self
     }
 
-    /// The current live parents. Calling this from observation-tracked code will register
-    /// a dependency on the parents relationship via `willAccessParents()`.
-    /// Snapshots `weakParents` under `parentsLock`: writers (`addParent`/`removeParent`)
-    /// mutate the array under their hierarchy lock + `parentsLock`, but a cross-hierarchy
-    /// reader (grafted trees don't share the hierarchy lock) can otherwise catch a COW
-    /// reallocation mid-read. `parentsLock` is a leaf lock — the closure only does weak
-    /// loads, so no ordering hazard.
-    var parents: [AnyContext] {
-        parentsLock { weakParents.compactMap(\.parent) }
+    /// The current live parent. Read under `parentsLock`, so callers need not hold the
+    /// hierarchy lock. `parentsLock` is a leaf lock: the closure only does a weak load.
+    var parent: AnyContext? {
+        parentsLock { weakParent?.parent }
     }
 
-    /// Observed access to parents — registers observation tracking before reading.
-    var observedParents: [AnyContext] {
+    /// Observed access to the parent: registers observation tracking before reading.
+    var observedParent: AnyContext? {
         willAccessParents()
-        return parents
+        return parent
     }
 
     var selfPath: AnyKeyPath { fatalError() }
@@ -1142,59 +1095,49 @@ class AnyContext: @unchecked Sendable {
     /// Used by `reduceHierarchy` to hand a correctly-configured model value to the user's transform closure.
     func mapModel<T>(access: ModelAccess?, _ body: (any Model) throws -> T?) rethrows -> T? { fatalError() }
 
-    var rootPaths: [AnyKeyPath] {
-        // Collect raw path segments one lock at a time (see `rootPathTree()`), then
+    /// The key path from the root model to this one, or nil for a dependency model and what it
+    /// holds, which no property of the tree leads to.
+    var rootPath: AnyKeyPath? {
+        // Collect raw path segments one lock at a time (see `rootPathSegment(in:)`), then
         // compose OUTSIDE all locks. appending(path:) calls _swift_getKeyPath which
         // acquires the Swift runtime lock. Holding a context lock while needing the
         // runtime lock deadlocks when a GCD thread holds the runtime lock (key path
         // creation during observation/memoize) and needs the context lock (model write).
+        // Callers must NOT hold the hierarchy lock for the same reason.
         //
-        // Callers must NOT hold any context lock (TestAccess call sites are engineered
-        // to compute rootPaths post-lock — see the deadlock comments there): the walk
-        // takes each parent's lock in child → parent direction, which is the reverse of
-        // teardown's parent → child order — safe only because at most one lock is held
-        // at a time.
-        //
-        // Cached: composing the paths costs a key-path append per ancestor level, and
+        // Cached: composing the path costs a key-path append per ancestor level, and
         // TestAccess asks on every tracked read and write. The stamps are collected BEFORE
-        // the tree is read, so a structural change racing the build leaves the entry with
+        // the path is built, so a structural change racing the build leaves the entry with
         // stamps that no longer match, and the next call rebuilds.
-        var stamps: [UInt64] = []
-        appendRootPathStamps(to: &stamps)
-        if let cached = parentsLock({ rootPathsCache }), cached.stamps == stamps {
-            return cached.paths
+        let stamps = rootPathStamps
+        if let cached = parentsLock({ rootPathCache }), cached.stamps == stamps {
+            return cached.path
         }
-        let paths = composeRootPaths(from: rootPathTree())
-        parentsLock { rootPathsCache = (stamps, paths) }
-        return paths
+        let path = composeRootPath()
+        parentsLock { rootPathCache = (stamps, path) }
+        return path
     }
 
-    /// `rootPaths` computed without the cache. Tests compare the two.
-    var _uncachedRootPaths: [AnyKeyPath] {
-        composeRootPaths(from: rootPathTree())
-    }
+    /// `rootPath` computed without the cache. Tests compare the two.
+    var _uncachedRootPath: AnyKeyPath? { composeRootPath() }
 
-    /// The stamps a root path depends on: this context's parents and, for each parent,
-    /// its children and makers, then the same for that parent, up to the root.
-    private func appendRootPathStamps(to stamps: inout [UInt64]) {
-        let (parents, stamp) = parentsLock { (weakParents.compactMap(\.parent), parentsStamp) }
-        stamps.append(stamp)
-        for parent in parents {
+    /// The stamps a root path depends on: this context's parent and that parent's children and
+    /// makers, then the same for that parent, up to the root.
+    private var rootPathStamps: [UInt64] {
+        var stamps: [UInt64] = []
+        var current = self
+        while true {
+            let (parent, stamp) = current.parentsLock { (current.weakParent?.parent, current.parentsStamp) }
+            stamps.append(stamp)
+            guard let parent else { return stamps }
             stamps.append(parent.parentsLock { parent.childrenStamp })
-            parent.appendRootPathStamps(to: &stamps)
+            current = parent
         }
     }
 
     private func bumpChildrenStamp() {
         let stamp = nextStructureStamp()
         parentsLock { childrenStamp = stamp }
-    }
-
-    /// Intermediate representation of the path hierarchy — raw segments with no
-    /// key path composition. Built entirely under the shared context lock.
-    private enum RootPathTree {
-        case leaf(AnyKeyPath)
-        case node([(childPath: AnyKeyPath, elementPath: AnyKeyPath, parentTree: RootPathTree)])
     }
 
     /// Registers a lazy element-path maker for `collectionPath`. No-op if already registered.
@@ -1214,66 +1157,40 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
-    /// Collects the raw path segments for this context, walking upward one lock at a time.
-    /// Must be called with NO context lock held (see `rootPaths`).
-    ///
-    /// Each parent's `children` / `collectionElementPathMakersStore` is snapshotted under
-    /// THAT parent's own hierarchy lock. The pre-fix code held self's lock for the whole
-    /// walk — correct for same-hierarchy parents (`parent.lock === self.lock`), but for a
-    /// grafted (separately-anchored) child the parent lives under a different lock, so the
-    /// reads raced the parent hierarchy's own locked mutations. Taking the parent's lock
-    /// while still holding self's would reverse teardown's parent → child order (AB-BA),
-    /// so — like `didModify`'s iterative ancestor walk — the lock is released before each
-    /// upward hop. Element-path makers run OUTSIDE the lock: they construct key paths
-    /// (Swift runtime lock — see `rootPaths`).
-    private func rootPathTree() -> RootPathTree {
-        let parents = self.parents
-        if parents.isEmpty {
-            return .leaf(selfPath)
-        }
-
-        return .node(parents.flatMap { parent -> [(childPath: AnyKeyPath, elementPath: AnyKeyPath, parentTree: RootPathTree)] in
-            // Snapshot self's registrations in this parent under the parent's lock.
-            let segments = parent.lock {
-                parent.children.flatMap { childPath, modelRefs in
-                    modelRefs.compactMap { modelRef, context -> (childPath: AnyKeyPath, modelRef: ModelRef, maker: (@Sendable (AnyHashable, Any) -> AnyKeyPath)?)? in
-                        guard context === self else { return nil }
-                        return (childPath, modelRef, parent.collectionElementPathMakersStore?[childPath])
-                    }
+    /// This context's place in `parent`, relative to it. Must be called with NO context lock
+    /// held (see `rootPath`): the registration is read under the lock, but the element-path
+    /// maker runs outside it, since it constructs key paths.
+    private func rootPathSegment(in parent: AnyContext) -> AnyKeyPath? {
+        let registration = parent.lock { () -> (childPath: AnyKeyPath, modelRef: ModelRef, maker: (@Sendable (AnyHashable, Any) -> AnyKeyPath)?)? in
+            for (childPath, modelRefs) in parent.children {
+                // Its own registration first: a lookup instead of a scan of the siblings.
+                if let own = myModelRef, modelRefs[own] === self {
+                    return (childPath, own, parent.collectionElementPathMakersStore?[childPath])
+                }
+                if let (modelRef, _) = modelRefs.first(where: { $0.value === self }) {
+                    return (childPath, modelRef, parent.collectionElementPathMakersStore?[childPath])
                 }
             }
-            guard !segments.isEmpty else { return [] }
-            // Recurse outside parent.lock — never more than one lock at a time.
-            let parentTree = parent.rootPathTree()
-            return segments.map { segment in
-                // If a lazy element-path maker was registered for this collection
-                // property (by visitCollection), use it to build the element-level
-                // key path on demand. Without a maker, fall back to the stored
-                // elementPath (cursor-based or sentinel \C.self for non-collection
-                // children). Pass the child's current live model as the fallback for
-                // the cursor's `get` closure — see `collectionElementPathMakersStore` doc.
-                //
-                // The fallback carries no access: the composed path is cached on this
-                // context, and an access such as TestAccess can keep the tree alive, so
-                // capturing it would form a retain cycle.
-                let elementPath = segment.maker.map { $0(segment.modelRef.id, anyModelWithoutAccess) } ?? segment.modelRef.elementPath
-                return (childPath: segment.childPath, elementPath: elementPath, parentTree: parentTree)
-            }
-        })
+            return nil
+        }
+        guard let registration else { return nil }
+        // If a lazy element-path maker was registered for this collection property (by
+        // visitCollection), use it to build the element-level key path on demand. Without a
+        // maker, fall back to the stored elementPath (cursor-based or sentinel \C.self for
+        // non-collection children). Pass the child's current live model as the fallback for
+        // the cursor's `get` closure — see `collectionElementPathMakersStore` doc.
+        //
+        // The fallback carries no access: the composed path is cached on this context, and an
+        // access such as TestAccess can keep the tree alive, so capturing it would form a
+        // retain cycle.
+        let elementPath = registration.maker.map { $0(registration.modelRef.id, anyModelWithoutAccess) } ?? registration.modelRef.elementPath
+        return registration.childPath.appending(path: elementPath)
     }
 
-    /// Composes the collected path segments into full root-relative key paths.
-    /// Called outside the lock so _swift_getKeyPath doesn't contend with it.
-    private func composeRootPaths(from tree: RootPathTree) -> [AnyKeyPath] {
-        switch tree {
-        case .leaf(let path):
-            return [path]
-        case .node(let entries):
-            return entries.flatMap { entry -> [AnyKeyPath] in
-                guard let childPath = entry.childPath.appending(path: entry.elementPath) else { return [] }
-                return composeRootPaths(from: entry.parentTree).compactMap { $0.appending(path: childPath) }
-            }
-        }
+    private func composeRootPath() -> AnyKeyPath? {
+        guard let parent else { return selfPath }
+        guard let segment = rootPathSegment(in: parent) else { return nil }
+        return parent.composeRootPath()?.appending(path: segment)
     }
 
     func onPostTransaction(callbacks: inout [() -> Void], callback: @escaping (inout [() -> Void]) -> Void) {
@@ -1763,14 +1680,14 @@ class AnyContext: @unchecked Sendable {
     // - `uniques` prevents visiting the same context more than once across the entire
     //   traversal (important for shared models and multi-parent scenarios).
     // - When a relation includes `.parent` or `.ancestors` AND `observeParents` is true,
-    //   `observedParents` is used instead of `parents` so that any active observation tracking
+    //   the parent is read with `willAccessParents()` so that any active observation tracking
     //   (AccessCollector, ObservationRegistrar, ViewAccess) registers a dependency on the
     //   parents relationship. This means adding or removing a parent triggers re-evaluation in
     //   observers. Pass `observeParents: false` for traversals that don't need observation
     //   (e.g. event routing via `sendEvent`).
     private func reduce<Result, Element>(for relation: ModelRelation, observeParents: Bool = true, transform: (AnyContext) throws -> Element?, into result: inout Result, updateAccumulatingResult: (inout Result, Element) throws -> (), uniques: inout Set<ObjectIdentifier>) rethrows {
         // Read parents under the appropriate lock for the traversal kind.
-        // - Observation traversals use the hierarchy lock via `lock(observedParents)` so that
+        // - Observation traversals use the hierarchy lock via `lock(observedParent)` so that
         //   adding/removing a parent triggers re-evaluation in observers.
         // - Event-routing traversals (observeParents: false) use only `parentsLock` — a
         //   dedicated lightweight lock that is independent of the hierarchy lock used for
@@ -1778,7 +1695,7 @@ class AnyContext: @unchecked Sendable {
         //   concurrent property mutations (e.g. a forEach Task updating state while events fly).
         // - When no parent traversal is needed, skip both lock acquisitions entirely.
         let needsParents = relation.contains(.parent) || relation.contains(.ancestors)
-        let parents: [AnyContext]
+        let parent: AnyContext?
         if needsParents {
             if observeParents {
                 // Register the parents-relationship observation dependency BEFORE taking
@@ -1794,23 +1711,21 @@ class AnyContext: @unchecked Sendable {
                 // as a hang under the concurrent test-drain (e.g. one model activating and
                 // reading an environment value via `reduceHierarchy` while another writes a
                 // property). Hoisting the registration out of the lock keeps this path on
-                // the same `TestAccess.lock → context.lock` order; the parents list itself
+                // the same `TestAccess.lock → context.lock` order; the parent itself
                 // is still read under the lock just below.
                 willAccessParents()
                 // A removed context reads upwards from the parent it had (see
                 // `lastParent`). Only observation traversals do: they are reads. Event and
                 // signal routing (`observeParents: false`) are effects, and a removed model
                 // must not start them.
-                parents = lock {
-                    unprotectedIsDestructed && weakParents.isEmpty
-                        ? (lastParent?.parent).map { [$0] } ?? []
-                        : weakParents.compactMap(\.parent)
+                parent = lock {
+                    unprotectedIsDestructed && weakParent == nil ? lastParent?.parent : weakParent?.parent
                 }
             } else {
-                parents = parentsLock { weakParents.compactMap(\.parent) }
+                parent = self.parent
             }
         } else {
-            parents = []
+            parent = nil
         }
 
         // Preserve the dependencies flag so it propagates to all levels of the traversal.
@@ -1824,7 +1739,7 @@ class AnyContext: @unchecked Sendable {
         }
 
         // Walk upward: ancestors (all levels) or parent (one hop).
-        for parent in parents {
+        if let parent {
             if relation.contains(.ancestors) {
                 // Continue upward traversal: pass [.self, .ancestors] so each ancestor is
                 // processed and the walk keeps going towards the root.
@@ -1858,7 +1773,7 @@ class AnyContext: @unchecked Sendable {
 
     func sendEvent(_ eventInfo: EventInfo, to relation: ModelRelation) {
         // observeParents: false — event routing never needs to register observation dependencies
-        // on the parent relationship. Using plain `parents` (not `observedParents`) avoids the
+        // on the parent relationship. It avoids the
         // `willAccessParents()` call at every level, reducing lock hold time and observation overhead.
         reduceHierarchy(for: relation, observeParents: false, transform: \.self, into: ()) { _, context in
             // Snapshot `eventContinuations.values` under `context.lock`.
@@ -2016,52 +1931,21 @@ class AnyContext: @unchecked Sendable {
             }
         }
 
-        // Walk ancestors iteratively, holding at most one ancestor's lock at a time.
-        //
-        // The pre-fix code recursed via `parent.didModify(callbacks:&callbacks, …)`
-        // without acquiring `parent.lock`. For same-hierarchy ancestors
-        // (`parent.lock === self.lock`) NSRecursiveLock re-entry made the
-        // unlocked read safe. For cross-hierarchy ancestors (a separately-
-        // anchored model grafted via `addParent`) `parent.lock !== self.lock`
-        // and the read of `parent.anyModificationCallbacks.values` raced
-        // against concurrent writes to `anyModificationCallbacksStore` —
-        // same `Dictionary` mid-mutation pattern fixed in
-        // `addParent`/`removeParent` (commit 1955172).
-        //
-        // The naive fix — wrap the recursive call in `parent.lock { … }` —
-        // would chain locks `leaf.lock → parent.lock → grandparent.lock → …`,
-        // which is the REVERSE of the `parent.lock → child.lock` order used by
-        // `addParent`/`removeParent` (caller holds parent's lock, callee
-        // acquires child's lock). Cross-hierarchy concurrent invocations would
-        // deadlock: a setter walking didModify upward + a teardown walking
-        // removeParent downward on overlapping context pairs each wait for the
-        // other's lock.
-        //
-        // Iterative walk via an explicit DFS stack resolves this by never
-        // holding more than one ancestor's lock simultaneously. Each
-        // ancestor's contribution (callback dispatch +
-        // `_modificationCounts = nil` reset + parents read) is atomic under
-        // that ancestor's own lock; the lock is released before descending
-        // further. Stack push uses `.reversed()` so the pop order matches the
-        // original recursive DFS (each parent's full ancestor subtree drains
-        // before the next parent's subtree begins). `_ModificationCallbackSource`
-        // is reconstructed per level with the correct `depth`, matching the
-        // recursive form.
-        var stack: [(AnyContext, Int)] = parents.reversed().map { ($0, depth + 1) }
-        while let (current, d) = stack.popLast() {
-            let nextParents = current.lock { () -> [AnyContext] in
-                current._modificationCounts = nil
-                guard current.anyModificationActiveCount > 0 else { return [] }
-                let s = _ModificationCallbackSource(isFinished: false, kind: kind, depth: d, origin: origin, propertyDescription: propertyDescription)
-                for callback in current.anyModificationCallbacks.values {
-                    if let c = callback(s) {
+        // Iterative, so a deep tree doesn't grow the stack.
+        var current = parent
+        var depth = depth
+        while let ancestor = current {
+            depth += 1
+            ancestor.lock {
+                ancestor._modificationCounts = nil
+                guard ancestor.anyModificationActiveCount > 0 else { return current = nil }
+                let source = _ModificationCallbackSource(isFinished: false, kind: kind, depth: depth, origin: origin, propertyDescription: propertyDescription)
+                for callback in ancestor.anyModificationCallbacks.values {
+                    if let c = callback(source) {
                         callbacks.append(c)
                     }
                 }
-                return current.parents
-            }
-            for parent in nextParents.reversed() {
-                stack.append((parent, d + 1))
+                current = ancestor.parent
             }
         }
     }
@@ -2081,39 +1965,38 @@ class AnyContext: @unchecked Sendable {
         // model's own testValue dep defaults (e.g. BackendModel.testValue overrides EnvDep to
         // "backendEnv", but root sets EnvDep to "editor" — root must win). If no parent has
         // an override, fall back to self's own dep contexts (set up by the dep loop in init).
-        // Under single ownership an injected dependency model sees the dependency models
+        // An injected dependency model sees the dependency models
         // injected beside it, in its injector's layers, before its host's chain.
         if isDepContext, let injector = lock({ dependencyHolders.first?.parent }),
            let dep = injector.dependencyContext(for: typeID), dep !== self {
             return dep
         }
         var current: AnyContext? = isDepContext
-            ? parentsLock { weakParents.first?.parent }
+            ? parent
             : self
         while let ctx = current {
             if let dep = ctx.dependencyContext(for: typeID) {
                 return dep
             }
             if ctx === rootParent { break }
-            current = ctx.parentsLock { ctx.weakParents.first?.parent }
+            current = ctx.parent
         }
         // For dep contexts with no parent override, use own dep-loop context as fallback.
         return isDepContext ? dependencyContext(for: typeID) : nil
     }
 
-    /// Under single ownership, the host of a dependency model `self` injects: the layer
+    /// The host of a dependency model `self` injects: the layer
     /// between `self`'s parent and `self`, so the parent (the root for the root's own
     /// injections).
     var injectedDependencyHost: AnyContext {
-        parents.first ?? self
+        parent ?? self
     }
 
     /// Records the dependency model `dependency` in this context's table, unless `self` is
     /// already below it: two dependency models that read each other, directly or through
     /// others. The link would close a loop, and walks up (`rootParent`) and down (active
     /// tasks, modification counts) the tree would never end. Without it the read works the
-    /// same: the caller caches the value. Returns whether the link was made, so the caller
-    /// adds `self` as a parent only then. Lock held.
+    /// same: the caller caches the value. Returns whether the link was made. Lock held.
     private func linkDependencyContext(_ dependency: AnyContext, for typeID: ObjectIdentifier) -> Bool {
         guard !isBelow(dependency) else { return false }
         return addDependencyContextIfAbsent(dependency, for: typeID)
@@ -2129,13 +2012,12 @@ class AnyContext: @unchecked Sendable {
             if context === dependency { return true }
             guard visited.insert(ObjectIdentifier(context)).inserted else { continue }
             isInDependencyModel = isInDependencyModel || context.isDepContext
-            pending += context.parents
+            if let parent = context.parent { pending.append(parent) }
         }
-        // When dependencies are shared, their readers are their parents: the walk up saw every
-        // link. Under single ownership a reader has the link only in its table, so look from
-        // above, unless `self` is in no dependency model (the usual reader): nothing links
-        // down to it then.
-        guard enforcesSingleOwnership, isInDependencyModel else { return false }
+        // A reader isn't a parent of the dependency models it reads: it has the link only in its
+        // table, so look from above too, unless `self` is in no dependency model (the usual
+        // reader): nothing links down to it then.
+        guard isInDependencyModel else { return false }
 
         visited = []
         pending = [dependency]
@@ -2148,7 +2030,6 @@ class AnyContext: @unchecked Sendable {
     }
 
     func setupModelDependency<D: Model>(_ model: inout D, cacheKey: AnyHashable?, layer: DependencyValues? = nil, layerOverrides: [AnyHashableSendable: String] = [:], postSetups: inout [() -> Void]) {
-        let single = enforcesSingleOwnership
         let modelSrc = model.modelContext._source
         let modelRef = modelSrc.reference
 
@@ -2161,39 +2042,19 @@ class AnyContext: @unchecked Sendable {
             // Model has a live context (was `.reference` SourceKind with context).
             let reference = modelRef
             if let child = reference.context, child.rootParent === rootParent {
-                if linkDependencyContext(child, for: ObjectIdentifier(D.self)) {
-                    // `cacheKey == nil`: injected with `withDependencies` (a read passes
-                    // its key). An injected model that is already live was either
-                    // injected before, or is held by a property.
-                    if cacheKey == nil, auditsOwnership {
-                        let injector = typeDescription
-                        if child.isDepContext {
-                            let firstInjector = child.parents.first?.typeDescription ?? "?"
-                            postSetups.append {
-                                child.reportOwnership(.dependencyInjectedTwice, model: child.typeDescription, places: [firstInjector, injector])
-                            }
-                        } else {
-                            postSetups.append {
-                                let owner = child.owningPlaces.first ?? "?"
-                                child.reportOwnership(.childInjectedAsDependency, model: child.typeDescription, places: [owner, injector])
-                            }
-                        }
-                    }
-                    if !single {
-                        child.addParent(self, callbacks: &postSetups)
-                    } else if cacheKey == nil, child.isDepContext {
-                        // Injected again in the change that created it: it holds it too.
-                        // Once settled, and for a live child the tree owns, the injection
-                        // only refers to it.
-                        holdInjectedDependency(child, overrides: layerOverrides)
-                    }
+                // Injected (`cacheKey == nil`: a read passes its key) again in the change that
+                // created it: this model holds it too. Once settled, and for a live child the
+                // tree owns, the injection only refers to it.
+                if linkDependencyContext(child, for: ObjectIdentifier(D.self)), cacheKey == nil, child.isDepContext {
+                    holdInjectedDependency(child, overrides: layerOverrides)
                 }
                 return
             } else if dependencyContext(for: ObjectIdentifier(D.self)) == nil || reference.lifetime == .destructed {
                 if let cacheKey {
                     if let context = rootParent.dependencyContext(for: ObjectIdentifier(D.self)) as? Context<D> {
                         model.modelContext = _ModelContext(context: context)
-                    } else if single {
+                        _ = linkDependencyContext(context, for: ObjectIdentifier(D.self))
+                    } else {
                         // A default (`liveValue` etc.) in use in another hierarchy: a copy of
                         // it is this hierarchy's default, set up as the first one was. As an
                         // injected one (`cacheKey: nil`) it would wait to be settled when
@@ -2201,22 +2062,6 @@ class AnyContext: @unchecked Sendable {
                         model = model.initialDependencyCopy
                         guard model.context == nil else { return }
                         setupModelDependency(&model, cacheKey: cacheKey, postSetups: &postSetups)
-                        return
-                    } else {
-                        model = model.initialDependencyCopy // make sure to do unique copy of default value (liveValue etc).
-                        rootParent.setupModelDependency(&model, cacheKey: nil, postSetups: &postSetups)
-                        rootParent.setCachedDependencyValue(model, for: cacheKey)
-                    }
-                    // Register the shared dependency context on self directly rather than
-                    // recursing into setupModelDependency again. At this point the model's
-                    // context exists in rootParent.dependencyContexts, but its parent link
-                    // to rootParent hasn't been established yet (that happens in postSetups),
-                    // so the child.rootParent === rootParent check in the recursive call would
-                    // fail, producing an infinite recursion / stack overflow.
-                    if let child = model.modelContext.reference?.context {
-                        if linkDependencyContext(child, for: ObjectIdentifier(D.self)), !single {
-                            child.addParent(self, callbacks: &postSetups)
-                        }
                     }
                 }
             }
@@ -2247,19 +2092,9 @@ class AnyContext: @unchecked Sendable {
                     }
                     // Guard defensively — see equivalent comment at the other call site above.
                     guard model.context == nil else { return }
-                    if auditsOwnership, self !== rootParent, let overriding = nearestOwnDependencyOverride() {
-                        // Places: the reader, the model with the override when it is another
-                        // one, and the root.
-                        let places = overriding === self
-                            ? [typeDescription, rootParent.typeDescription]
-                            : [typeDescription, overriding.typeDescription, rootParent.typeDescription]
-                        postSetups.append { [self] in
-                            reportOwnership(.dependencyFirstReader, model: String(describing: D.self), places: places)
-                        }
-                    }
-                    // Under single ownership a default dependency model sits at the root and is
+                    // A default dependency model sits at the root and is
                     // configured by it, whoever reads it first.
-                    let host = single ? rootParent : self
+                    let host = rootParent
                     let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true)
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     // For a grafted (separately-anchored) self, `rootParent.lock !== self.lock`
@@ -2273,23 +2108,8 @@ class AnyContext: @unchecked Sendable {
                     }
                 }
                 if let child = model.modelContext.reference?.context {
-                    if single {
-                        // Readers only keep it in their dependency table.
-                        _ = linkDependencyContext(child, for: depTypeID)
-                    } else if linkDependencyContext(child, for: depTypeID) {
-                        // Only add self as parent if this is a reused context (found via
-                        // nearestDependencyContext). When we just created the context above
-                        // with `parent: self`, self is already a parent — don't duplicate.
-                        if child.parents.allSatisfy({ $0 !== self }) {
-                            child.addParent(self, callbacks: &postSetups)
-                        }
-                    }
-                    // Ensure the root parent is also a parent of the dependency context so
-                    // that metadataModelContext() can walk up to the root's TestAccess. (Under
-                    // single ownership its host's chain already reaches the root.)
-                    if !single, self !== rootParent, child.parents.allSatisfy({ $0 !== rootParent }) {
-                        child.addParent(rootParent, callbacks: &postSetups)
-                    }
+                    // Readers only keep it in their dependency table.
+                    _ = linkDependencyContext(child, for: depTypeID)
                 }
             } else {
                 // Check if a dependency context for the same original model already exists
@@ -2300,44 +2120,26 @@ class AnyContext: @unchecked Sendable {
                 let pendingKey = _PendingDepKey(typeID: ObjectIdentifier(D.self), modelID: model.modelID)
                 let depTypeID = ObjectIdentifier(D.self)
                 if let existing = rootParent.cachedDependencyValue(for: pendingKey) as? Context<D>, existing.lifetime < .destructed {
-                    if auditsOwnership {
-                        let firstInjector = existing.parents.first?.typeDescription ?? "?"
-                        let injector = typeDescription
-                        postSetups.append {
-                            existing.reportOwnership(.dependencyInjectedTwice, model: existing.typeDescription, places: [firstInjector, injector])
-                        }
-                    }
                     model.modelContext = _ModelContext(context: existing)
                     if linkDependencyContext(existing, for: depTypeID) {
-                        if single {
-                            holdInjectedDependency(existing, overrides: layerOverrides)
-                        } else {
-                            existing.addParent(self, callbacks: &postSetups)
-                        }
+                        holdInjectedDependency(existing, overrides: layerOverrides)
                     }
                 } else {
                     // Another tree can take the model at any time, as above.
                     model.modelContext.setReference(model.modelContext._source.reference.reserveOrFork())
-                    // Under single ownership an injected dependency model sits between this
+                    // An injected dependency model sits between this
                     // model's parent and this model: configured by the layers up to and
                     // including the one that injected it, kept alive by its injectors.
-                    let host = single ? injectedDependencyHost : self
-                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: single ? (layer ?? capturedDependencies) : nil)
-                    if single {
-                        child.lock { child.awaitsSettlement = true }
-                        holdInjectedDependency(child, overrides: layerOverrides)
-                    }
+                    let host = injectedDependencyHost
+                    let child = Context<D>(model: model, lock: lock, dependencies: nil, parent: host, isDepContext: true, baseDependencies: layer ?? capturedDependencies)
+                    child.lock { child.awaitsSettlement = true }
+                    holdInjectedDependency(child, overrides: layerOverrides)
                     child.withModificationActiveCount { $0 = host.anyModificationActiveCount }
                     setDependencyContext(child, for: depTypeID)
                     model.modelContext = _ModelContext(context: child)
                     // No _linkedReference needed: all pre-anchor copies already hold child.reference
                     // (the single shared Reference). After setContext, ref._context = child.
                     rootParent.setCachedDependencyValue(child, for: pendingKey)
-                    if !single {
-                        postSetups.append {
-                            _ = child.onActivate()
-                        }
-                    }
                 }
             }
         }
@@ -2457,7 +2259,7 @@ func withPostActions<T>(perform: (inout [() -> Void]) throws -> T) rethrows -> T
     return try perform(&postActions)
 }
 
-/// Process-wide source of `rootPaths` cache stamps. Values are never reused.
+/// Process-wide source of `rootPath` cache stamps. Values are never reused.
 private let structureStampCounter = LockedValue<UInt64>(0)
 
 private func nextStructureStamp() -> UInt64 {

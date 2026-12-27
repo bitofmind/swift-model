@@ -501,7 +501,7 @@ struct PreferenceStorageTests {
             model.tick = i
             // checkExhaustion runs after the assert passes. With the old code it held the
             // lock while calling diffMessage on the root model (which includes the child),
-            // and the child's customMirror read triggered willAccess → rootPaths → deadlock.
+            // and the child's customMirror read triggered willAccess → rootPath → deadlock.
             await expect {
                 model.tick == i
                 model.child.value == i
