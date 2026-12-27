@@ -309,7 +309,8 @@ The key paths must be visible from the test, so excluding an `internal` property
 #### Seeing what exhaustivity skips
 
 Turn on diagnostics to see what a test's settings hide without making the test stricter.
-Each diagnostic is recorded as a warning: Xcode and `swift test` show it on its own, apart
+`.racyReads`, on by default, fails the test: a test it reports passes or fails by timing. The
+others never do. Each of their reports is recorded as a warning: Xcode and `swift test` show it on its own, apart
 from failures and known issues, and the test still passes. Under XCTest, which has no
 warnings, it is recorded as a known issue (an expected failure) instead.
 
@@ -324,7 +325,7 @@ struct EditorIntegrationTests { ... }
 |---|---|---|
 | `.skippedAssertions` | off | what the categories the exhaustivity leaves out would have reported: with `.off`, every unasserted change, event and probe call |
 | `.settleDiscards` | off | what each `settle()` discards when it resets the baseline, at the `settle()` call, whatever the exhaustivity |
-| `.racyReads` | **on** | a read the test made outside `expect` while the model still had work running, which that work then changed |
+| `.racyReads` | **on** | as a failure: a read the test made outside `expect` while the model still had work running, which that work then changed |
 | `.readsAfterSettle` | off | a read the test made outside `expect` right after a `settle()` in the test body |
 | `.exhaustivityAudit` | off | nothing as issues: it logs what `.full` exhaustivity would report (see [Measuring what exhaustive testing would report](#measuring-what-exhaustive-testing-would-report)) |
 | `.all` | | all of them except `.exhaustivityAudit` |
@@ -351,9 +352,10 @@ also appends every finding to a file as a JSON line.
 
 A plain `#expect(model.value == 1)` reads the value once, right then. If the model still has
 work running that changes `value` afterwards, the test passes or fails by timing.
-`.racyReads` (on by default) reports such a read: it watches reads the test makes outside an
-`expect`, `require` or `settle` predicate while model work is in flight, and reports the
-ones whose property that work then writes before the test's next assertion.
+`.racyReads` (on by default) fails the test for such a read: it watches reads the test makes
+outside an `expect`, `require` or `settle` predicate (or a `waitUntil` or `waitFor`) while
+model work is in flight, and reports the ones whose property that work then writes before the
+test's next assertion.
 
 ```swift
 model.tapped()
@@ -362,10 +364,9 @@ await settle { model.lastOutcome != .returnedToSplit }   // waits for the model,
 ```
 
 A read counts as the test's whatever path it takes: a stored property, a computed property,
-a model method returning a value. Reads the model makes are not the test's: a method that
-reads its state and then writes or starts a task (an action such as `tapped()` deciding what
-to do), and model
-code that runs on the test's task (`onActivate` during `withAnchor()`, an awaited model
+a model method returning a value. Reads the model makes are not the test's: those of an
+action such as `tapped()` deciding what to do (a method that returns nothing, or a call that
+also writes the model, starts a task or sends an event), and those of model code that runs on the test's task (`onActivate` during `withAnchor()`, an awaited model
 method).
 
 `.readsAfterSettle` (off by default) reports a read right after a `settle()` in the test
@@ -376,7 +377,8 @@ a helper the test calls (a setup function settling past activation) doesn't coun
 Both need the per-test executor and symbol lookup: macOS 15 and the matching releases of the
 other Apple platforms. Elsewhere nothing is reported. A test that reads while the model works
 on purpose (a stress test polling a value) turns the check off with
-`.modelTesting(diagnostics: .removing(.racyReads))`.
+`.modelTesting(diagnostics: .removing(.racyReads))`. `SWIFT_MODEL_DIAGNOSTICS=-racyReads`
+turns it off for a whole test run.
 
 #### Measuring what exhaustive testing would report
 

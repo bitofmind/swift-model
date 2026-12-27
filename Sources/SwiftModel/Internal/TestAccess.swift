@@ -1143,6 +1143,7 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
     }
 
     override func didSend<M: Model, Event>(event: Event, from context: Context<M>) {
+        if _racyReadsEnabled { _noteRacyModelWorkStarted() }
         lock {
             events.append(.init(event: event, context: context, auditEpoch: auditShadow?.currentEpochValue(), auditOrigin: auditShadow == nil ? nil : ExhaustivityAudit.activationOrigin))
         }
@@ -1387,7 +1388,6 @@ final class TestAccess<Root: Model>: ModelAccess, @unchecked Sendable {
         }
     }
 
-    /// Records a soft (known-issue) failure: shown, not failing.
     /// Records a diagnostic's report: a warning under Swift Testing, which never fails the
     /// test but is shown on its own; elsewhere (XCTest) a known issue.
     func _reportDiagnostic(_ message: String, at fileAndLine: FileAndLine) {

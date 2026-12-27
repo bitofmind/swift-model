@@ -6,7 +6,8 @@ import Testing
 /// Extra reports a model test can turn on, to see what the test's settings hide and to catch
 /// reads that race the model.
 ///
-/// Diagnostics never fail a test. Each report is recorded as a warning: Xcode and `swift test`
+/// ``racyReads``, on by default, fails the test: a test it reports passes or fails by timing.
+/// The others never do. Each of their reports is recorded as a warning: Xcode and `swift test`
 /// show it, apart from failures and known issues, while the test still passes. Under XCTest,
 /// which has no warnings, it is recorded as a known issue (an expected failure).
 ///
@@ -14,7 +15,7 @@ import Testing
 /// |---|---|---|
 /// | ``skippedAssertions`` | off | what the categories the exhaustivity leaves out would have reported |
 /// | ``settleDiscards`` | off | what each `settle()` discards when it resets the baseline |
-/// | ``racyReads`` | **on** | a read outside `expect` that model work in flight then changed |
+/// | ``racyReads`` | **on** | as a failure: a read outside `expect` that model work in flight then changed |
 /// | ``readsAfterSettle`` | off | a read outside `expect` right after a `settle()` in the test body |
 /// | ``exhaustivityAudit`` | off | measures what `.full` exhaustivity would report, as a log, never as issues |
 ///
@@ -68,15 +69,16 @@ public struct ModelTestingDiagnostics: Sendable, ExpressibleByArrayLiteral {
     /// assertion consumed, whatever the test's exhaustivity.
     public static var settleDiscards: Self { adding(.settleDiscards) }
 
-    /// Adds a report of a read of model state, made by the test outside an `expect`
-    /// predicate, while the model still had work running that then changed the value: the
-    /// test read a value that was about to change, so it passes or fails by timing. On by
-    /// default.
+    /// Fails the test when it reads model state outside an `expect` predicate, while the
+    /// model still has work running that then changes the value: the test read a value that
+    /// was about to change, so it passes or fails by timing. On by default. Assert the value
+    /// with `await expect { … }`, or wait with `await settle { … }` before reading.
     ///
     /// A read counts as the test's whatever path it takes (a property, a computed property,
-    /// a model method), except reads by a call that also writes the model or starts model
-    /// work (an action such as `model.tapped()` deciding what to do) and by model code that runs on the test's task
-    /// (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
+    /// a model method that returns a value), except reads by an action such as
+    /// `model.tapped()` deciding what to do (a method that returns nothing, or a call that also
+    /// writes the model, starts a model task or sends an event) and by model code that runs on
+    /// the test's task (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
     /// (macOS 15+ and the other Apple platforms' matching releases); elsewhere nothing is
     /// reported.
     public static var racyReads: Self { adding(.racyReads) }
@@ -149,12 +151,14 @@ package struct _DiagnosticBits: OptionSet, Sendable, Hashable {
 
     /// Reports a read of model state, made by the test outside an `expect` predicate, while
     /// the model still had work running that then changed the value: the test read a value
-    /// that was about to change, so it passes or fails by timing. On by default.
+    /// that was about to change, so it passes or fails by timing. A failure, unlike the
+    /// other diagnostics. On by default.
     ///
     /// A read counts as the test's whatever path it takes (a property, a computed property,
-    /// a model method), except reads by a call that also writes the model or starts model
-    /// work (an action such as `model.tapped()` deciding what to do) and by model code that runs on the test's task
-    /// (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
+    /// a model method that returns a value), except reads by an action such as
+    /// `model.tapped()` deciding what to do (a method that returns nothing, or a call that also
+    /// writes the model, starts a model task or sends an event) and by model code that runs on
+    /// the test's task (`onActivate`, an awaited model method). Needs the per-test executor and symbol lookup
     /// (macOS 15+ and the other Apple platforms' matching releases); elsewhere nothing is
     /// reported.
     package static let racyReads = Self(rawValue: 1 << 2)
