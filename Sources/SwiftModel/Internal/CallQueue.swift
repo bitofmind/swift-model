@@ -164,9 +164,8 @@ private func mainCallQueueDrainLoop(
 ///
 /// Earlier iterations dispatched drains through `DispatchQueue.global(.userInitiated)`
 /// to mask a heap-use-after-free in `AnyContext.onRemoval` — see commit a9e240b.
-/// The actual race (cross-hierarchy `removeParent` not acquiring `self.lock`) is now
-/// fixed at the source in `AnyContext.removeParent`/`addParent`, so the drain can go
-/// back to a simple cooperative-pool Task.
+/// The actual race is now fixed at the source in `AnyContext.removeParent`/`addParent`, so the
+/// drain can go back to a simple cooperative-pool Task.
 ///
 /// Bonus: per-test `BackgroundCallQueue` drains no longer all compete for
 /// `DispatchQueue.global(.userInitiated)`'s bounded kernel pool, removing a

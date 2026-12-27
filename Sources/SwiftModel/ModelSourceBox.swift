@@ -302,8 +302,7 @@ extension _ModelStateType {
 ///   observation or go through the context lock. (Formerly `_isLive == true`.)
 /// - `.regular` with `reference.context != nil`: anchored — reads/writes route through
 ///   Context for observation tracking and lock-protected state updates.
-/// - `.regular` with `reference.context == nil && !reference.isSnapshot && !reference.isRemoved`: pre-anchor
-///   or re-anchorable destructed model — direct reads/writes, no lock needed.
+/// - `.regular` with `reference.context == nil && !reference.isSnapshot && !reference.isRemoved`: pre-anchor — direct reads/writes, no lock needed.
 /// - `.regular` with `reference.isSnapshot`: frozen snapshot — reads are direct;
 ///   writes are no-ops (with `reportIssue`) unless `isApplyingSnapshot` is set.
 ///
@@ -339,7 +338,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
         get {
             // Read under the live hierarchy lock, exactly as `_modelState` does — the raw
             // version of this read is a MEMORY-SAFETY bug, not just a staleness one.
-            // `Reference.clear(ifGeneration:)` swaps `state` for `_genesisState` under the
+            // `Reference.clear(removedAt:)` swaps `state` for `_genesisState` under the
             // hierarchy lock; a key-path projection loads the slot and only THEN retains what
             // it loaded, so a clear that drops the old state's last reference in between hands
             // this retain an already-freed object. Same failure shape as the write-path bug
@@ -353,7 +352,7 @@ public struct _ModelSourceBox<M: Model>: @unchecked Sendable {
             //
             // `withHierarchyLockIfLive` takes the hierarchy lock when a context is
             // discoverable, and this Reference's own lock when it is not: a removed model's
-            // deferred `clear(ifGeneration:)` can run after its Context deinitialised (see
+            // deferred `clear(removedAt:)` can run after its Context deinitialised (see
             // its doc comment). The issue report stays OUTSIDE the lock (`reportIssue` can
             // re-enter model reads).
             //

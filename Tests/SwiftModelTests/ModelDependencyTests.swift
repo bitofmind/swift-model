@@ -199,8 +199,8 @@ struct ModelDependencyTests {
     }
 
     @Test func testDefaultDependency() async throws {
-        // Either .initial (first-ever process run) or .destructed (safe to re-anchor after
-        // a prior repetition of this test in the same process).
+        // Either .initial (first-ever process run) or .destructed (after a
+        // prior repetition of this test in the same process).
         #expect(Dependency.testValue.lifetime == .initial || Dependency.testValue.lifetime == .destructed)
 
         let testResult = TestResult()
@@ -260,8 +260,8 @@ struct ModelDependencyTests {
             #expect(testResult.value == "D(1:3711)(->8)(3:8)(->7)(->7)(4:7)(->5)(->5)(->5)(6:5)(->2)(->2)")
         }
         #expect(testResult.value == "D(1:3711)(->8)(3:8)(->7)(->7)(4:7)(->5)(->5)(->5)(6:5)(->2)(->2)d")
-        // After the test, the static testValue dep has been destructed. It can still be
-        // re-anchored in subsequent tests (setContext resets _isDestructed from genesis).
+        // After the test, the static testValue dep has been destructed and stays so.
+        // Later tests start from a copy of its initial state.
         #expect(Dependency.testValue.lifetime == .destructed)
     }
 }

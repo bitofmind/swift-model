@@ -14,7 +14,7 @@ import Foundation
 ///
 /// Added when that getter was changed to project under the hierarchy lock (it
 /// previously read `reference.state[keyPath:]` unlocked, racing
-/// `Reference.clear(ifGeneration:)`'s state swap). That fix is what makes these
+/// `Reference.clear(removedAt:)`'s state swap). That fix is what makes these
 /// numbers worth tracking: the locked projection costs a lock acquisition on every
 /// non-snapshot read. Absolute times are machine-dependent — compare branches on one
 /// machine rather than reading the constants.

@@ -99,7 +99,6 @@ extension Model {
             Context(model: self, lock: LockOrder.makeLock(.tree), dependencies: dependencies, parent: nil)
         }
         var model = self
-        model.withContextAdded(context: context)
         // Call onActivate() directly on the context rather than traversing via activate()
         // on context.model. Context.onActivate() uses allChildren directly and invokes
         // pendingActivation for the model's own onActivate() with correct let values.
