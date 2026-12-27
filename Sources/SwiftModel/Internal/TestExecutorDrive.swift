@@ -108,21 +108,12 @@ func _DrainTestExecutorGlobalSnapshot() -> (outstanding: Int, sinceActivityNs: U
     #endif
 }
 
-/// Build a fresh per-test executor box, or `nil` where custom task executors
-/// aren't available — those keep the wall-clock wait path.
+/// Build a fresh per-test executor box, or `nil` where custom task executors aren't available:
+/// before macOS 15 / iOS 18 / tvOS 18 / watchOS 11, and on WASM (no Dispatch).
 ///
-/// Under `.modelTesting`, the wait verbs (`settle`/`expect`/`waitUntil`) resolve
-/// on a non-starvable executor-drain fixpoint instead of a wall-clock budget.
-/// This is **unconditional** wherever it can run — macOS 15+ / iOS 18+ /
-/// Linux-Swift-6 (custom `TaskExecutor` needs the Swift 6 runtime). There is no
-/// opt-out: the drive is the validated default, not an experiment.
-///
-/// The wall-clock path is NOT a toggle — it survives only as the automatic
-/// fallback for test HOSTS that can't run the drive: pre-macOS-15 / pre-iOS-18
-/// (e.g. an older simulator), older Swift on Linux, and WASM (no `Dispatch` at
-/// all). The `#available` / `#if canImport(Dispatch)` checks select it; nothing
-/// else does. (To compare the two paths, check out the pre-removal history — the
-/// `SWIFT_MODEL_EXPERIMENTAL_DRAIN` env var and the `drain=0` CI rows lived there.)
+/// The wait verbs take their verdict from this executor, so there is no model testing without
+/// it: a scope that gets `nil` reports `_testExecutorUnavailableMessage` and doesn't run its
+/// test. The library still compiles there.
 func _makeTestExecutorBox() -> (any Sendable)? {
     #if canImport(Dispatch)
     if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) {
@@ -132,6 +123,12 @@ func _makeTestExecutorBox() -> (any Sendable)? {
     #endif
     return nil
 }
+
+/// What a test scope, or a wait outside one, reports where there is no test executor.
+let _testExecutorUnavailableMessage = """
+    SwiftModel's model testing needs a test executor, so it can only run on macOS 15, iOS 18, tvOS 18 \
+    or watchOS 11 and later, or on Linux. Run these tests on a newer system or simulator.
+    """
 
 /// Ends a test executor box made by `_makeTestExecutorBox`, once its test or scope has
 /// finished: see `_DrainTestExecutor.retire()`.
@@ -748,7 +745,7 @@ final class _ModelTaskExecutor: TaskExecutor, @unchecked Sendable {
 #endif
 
 extension TestAccess {
-    /// True when a per-test harness executor is installed (flag on, macOS 15+).
+    /// True when a per-test harness executor is installed.
     var _isExecutorDriveActive: Bool {
         #if canImport(Dispatch)
         if #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, *) {
@@ -1163,9 +1160,8 @@ extension TestAccess {
         return nil
     }
 
-    /// Resolve every pending `.predicate` (`expect`) wait as `.timeout` — the
-    /// model is quiescent with the predicate still unmet, so it will not become
-    /// true. Settle/quiet-window entries are left to their own resolution.
+    /// Resolve every pending `expect` wait as `.timeout` — the model is quiescent
+    /// with the predicate still unmet, so it will not become true.
     func _resolveUnmetPredicatesAtFixpoint() {
         var wakes: [CheckedContinuation<PredicateOutcome, Never>] = []
         lock {
@@ -1180,12 +1176,9 @@ extension TestAccess {
             // fail the next predicate as `.timeout`.
             guard !Task.isCancelled else { return }
             for i in (0..<_pendingExpects.count).reversed() {
-                let pending = _pendingExpects[i]
-                if case .predicate = pending.mode {
-                    pending.cancelAllHandles()
-                    wakes.append(pending.continuation)
-                    _pendingExpects.remove(at: i)
-                }
+                let pending = _pendingExpects.remove(at: i)
+                pending.cancelDeadline()
+                wakes.append(pending.continuation)
             }
         }
         for cont in wakes { cont.resume(returning: .timeout) }

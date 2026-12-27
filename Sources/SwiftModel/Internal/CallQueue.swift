@@ -207,8 +207,7 @@ private func backgroundCallQueueDrainLoop(state: LockedValue<CallQueueState?>, p
 /// immediately if the deadline is already in the past). Returns a
 /// cancel handle. Cancelling before the deadline *usually* prevents the
 /// callback, but a fire already in flight (expired entries are extracted
-/// from the scheduler's pending set before their callbacks run — and
-/// `.deferential` callbacks may then wait on the `.background` queue) can
+/// from the scheduler's pending set before their callbacks run) can
 /// still invoke it after cancel returns. Callers MUST tolerate a
 /// post-cancel invocation with their own once-guard (every in-tree
 /// consumer does). Idempotent — cancel after fire is a no-op.
@@ -586,66 +585,6 @@ struct BackgroundCallQueue: @unchecked Sendable {
     func waitForCurrentItems(deadline: UInt64 = .max) async {
         await callQueueWaitForCurrentItems(state, deadline: deadline)
     }
-
-    /// Observe the next idle transition.
-    ///
-    /// If the queue is currently idle, `callback` fires **immediately** on
-    /// the calling thread before this method returns. If the queue is
-    /// currently busy, `callback` fires once when the drain finishes the
-    /// last enqueued item and transitions to idle — the same firing point
-    /// as `waitUntilIdle()`'s wake-up.
-    ///
-    /// **One-shot**: the callback fires at most once per `onIdle` call.
-    /// Subsequent idle transitions are not delivered — re-register if you
-    /// need to observe again.
-    ///
-    /// **Cancellation**: the returned closure cancels the registration.
-    /// Idempotent: cancelling after the callback has fired (or after a
-    /// previous cancel) is a no-op. Cancellation racing with firing is
-    /// safe — the callback runs **at most once**.
-    ///
-    /// This is the building block `TestAccess.awaitSettled` uses to
-    /// detect "all bg pipeline work has drained" without polling. It
-    /// covers the case where a memoize `performUpdate` runs but is
-    /// silent — no `didModify` fires (value unchanged via `isSame`), so
-    /// the wait observer would not otherwise learn the work has
-    /// completed.
-    ///
-    /// Thread-safety: callable from any thread.
-    @discardableResult
-    func onIdle(_ callback: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
-        let fired = LockedValue(false)
-        // Wrap so a late cancel can still no-op the firing, and a late
-        // fire can't run twice.
-        let wrapped: @Sendable () -> Void = {
-            let shouldFire = fired.withValue { f -> Bool in
-                guard !f else { return false }
-                f = true
-                return true
-            }
-            if shouldFire { callback() }
-        }
-
-        let fireImmediately = state.withValue { s -> Bool in
-            if s == nil { return true }
-            s!.onIdleCallbacks.append(wrapped)
-            return false
-        }
-        if fireImmediately {
-            wrapped()
-            // Cancel is a no-op — already fired.
-            return {}
-        }
-        // Cancel: flip `fired` so the queued wrapper sees it and no-ops
-        // when the drain finally fires onIdleCallbacks. The wrapper
-        // closure remains in `onIdleCallbacks` until the drain consumes
-        // it on the next idle transition — acceptable; idle transitions
-        // happen frequently in active tests.
-        return {
-            fired.withValue { $0 = true }
-        }
-    }
-
 }
 
 /// Returns the current monotonic time in nanoseconds, used for deadline arithmetic.

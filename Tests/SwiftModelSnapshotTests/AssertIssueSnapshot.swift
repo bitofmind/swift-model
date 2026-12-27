@@ -15,7 +15,7 @@ import InlineSnapshotTesting
 /// await assertIssueSnapshot {
 ///     let tester = ModelTester(Counter(), exhaustivity: .full)
 ///     tester.model.count = 7
-///     await tester.access.expect(timeoutNanoseconds: NSEC_PER_SEC, at: tester.access.fileAndLine, predicates: [])
+///     await tester.access.expect(at: tester.access.fileAndLine, predicates: [])
 /// } matches: {
 ///     """
 ///     State not exhausted: …
