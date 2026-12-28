@@ -188,7 +188,7 @@ private func backgroundCallQueueDrainLoop(state: LockedValue<CallQueueState?>, p
         guard !batch.isEmpty else { break }
         if let testExecutorBox {
             _TestExecutorBox.$current.withValue(testExecutorBox) {
-                _GlobalJobRouting.$bypass.withValue(false) {
+                _GlobalJobRouting.$taskBypass.withValue(false) {
                     for call in batch { call() }
                 }
             }
@@ -556,9 +556,9 @@ struct BackgroundCallQueue: @unchecked Sendable {
         state.withValueInPlace {
             if $0 == nil {
                 let box = testExecutorBox
-                $0 = CallQueueState(task: _GlobalJobRouting.$bypass.withValue(true) {
+                $0 = CallQueueState(task: threadLocals.withValue(true, at: \.bypassesJobRouting) {
                     Task.detached(priority: .userInitiated) {
-                        await _GlobalJobRouting.$bypass.withValue(true) {
+                        await _GlobalJobRouting.$taskBypass.withValue(true) {
                             await backgroundCallQueueDrainLoop(state: self.state, progress: self.progress, testExecutorBox: box)
                         }
                     }

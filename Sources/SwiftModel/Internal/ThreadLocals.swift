@@ -39,6 +39,14 @@ final class ThreadLocals: @unchecked Sendable {
     /// `access()` evaluations so that a memoize/observer set up inside an untracked
     /// scope still registers its own dependencies.
     @exclusivity(unchecked) @usableFromInline var untrackedReads = false
+    /// See `ModelAccess.active`. Set only by `usingActiveAccess`.
+    @exclusivity(unchecked) var activeAccess: ModelAccess? = nil
+    /// `true` while the closure of a `node.transaction` runs. See `ModelAccess.isInModelTaskContext`.
+    var isInTransactionCallback = false
+    /// `true` while the background-call queue starts its drain task. See `_GlobalJobRouting.bypass`.
+    var bypassesJobRouting = false
+    /// The scope of the innermost synchronous `ifAlive` running on this thread.
+    var aliveScope: AliveScope? = nil
     /// Set by a write's check of the new value when it holds a model that can't be stored.
     var unstorableModel: UnstorableModel?
     var includeImplicitIDInMirror = false

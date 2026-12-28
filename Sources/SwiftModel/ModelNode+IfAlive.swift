@@ -64,7 +64,7 @@ public extension ModelNode {
 
         let scope = AliveScope(owner: TaskOwner(context), parent: AliveScope.current)
         defer { scope.close() }
-        let result: Result<R, E> = AliveScope.$current.withValue(scope) {
+        let result: Result<R, E> = threadLocals.withValue(scope, at: \.aliveScope) {
             do throws(E) { return .success(try body()) } catch { return .failure(error) }
         }
         // Removal is permanent: alive now means every write in `body` landed.
@@ -107,7 +107,7 @@ public extension ModelNode {
         // A child task, so the removal can cancel `body` without cancelling the caller. It
         // returns a `Result` rather than throwing, which keeps the error typed.
         let task = Task { () async -> Result<R, E> in
-            await AliveScope.$current.withValue(scope) {
+            await AliveScope.$inTask.withValue(scope) {
                 do throws(E) { return .success(try await body()) } catch { return .failure(error) }
             }
         }
@@ -140,15 +140,18 @@ extension ModelNode {
 }
 
 /// An open `ModelNode.ifAlive` scope. Writes it makes to removed models after its own model
-/// was removed are expected (see `ModelAccess.isRemovedModelWork`). A task-local, so it
-/// also covers the async `body`'s child tasks; it is closed when `ifAlive` returns, so a
-/// `Task` that inherited it and outlives it is reported again.
+/// was removed are expected (see `ModelAccess.isRemovedModelWork`). For an async `body` it is a
+/// task-local, so it also covers the body's child tasks; it is closed when `ifAlive` returns, so a
+/// `Task` that inherited it and outlives it is reported again. For a synchronous `body` it is
+/// thread-local (see `ModelAccess.active`).
 final class AliveScope: Sendable {
     let owner: TaskOwner
     let parent: AliveScope?
     private let _isOpen = LockedValue(true)
 
-    @TaskLocal static var current: AliveScope?
+    @TaskLocal static var inTask: AliveScope?
+    /// A synchronous scope is always the inner one: no async scope can open inside it on its thread.
+    static var current: AliveScope? { threadLocals.aliveScope ?? inTask }
 
     init(owner: TaskOwner, parent: AliveScope?) {
         self.owner = owner

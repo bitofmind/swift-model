@@ -185,7 +185,7 @@ func _ifAlive<R, E: Error>(models: [any Model], _ body: () throws(E) -> R) throw
     }
     defer { scopes.forEach { $0.close() } }
 
-    let result: Result<R, E> = AliveScope.$current.withValue(parent) {
+    let result: Result<R, E> = threadLocals.withValue(parent, at: \.aliveScope) {
         do throws(E) { return .success(try body()) } catch { return .failure(error) }
     }
     let value = try result.get()
