@@ -18,23 +18,21 @@ struct LockOrderTests {
     }
 
     @Test func takingLocksInOrderIsAllowed() {
-        let test = Lock(), tree = Lock(), reference = Lock()
-        #expect(!isOutOfOrder(.testAccess, test, holding: []))
-        #expect(!isOutOfOrder(.tree, tree, holding: [held(test, .testAccess)]))
-        #expect(!isOutOfOrder(.reference, reference, holding: [held(test, .testAccess), held(tree, .tree)]))
+        let tree = Lock(), reference = Lock()
+        #expect(!isOutOfOrder(.tree, tree, holding: []))
+        #expect(!isOutOfOrder(.reference, reference, holding: [held(tree, .tree)]))
     }
 
     @Test func takingAnOuterLockLastIsOutOfOrder() {
-        let test = Lock(), tree = Lock(), reference = Lock()
-        #expect(isOutOfOrder(.testAccess, test, holding: [held(tree, .tree)]))
+        let tree = Lock(), reference = Lock()
         #expect(isOutOfOrder(.tree, tree, holding: [held(reference, .reference)]))
         #expect(isOutOfOrder(.reference, reference, holding: [held(Lock(), .reference)]))
     }
 
     /// Both locks are recursive: whoever holds one can take it again at any point.
     @Test func reenteringAHeldLockIsAllowed() {
-        let test = Lock(), tree = Lock()
-        #expect(!isOutOfOrder(.testAccess, test, holding: [held(test, .testAccess), held(tree, .tree)]))
+        let tree = Lock(), reference = Lock()
+        #expect(!isOutOfOrder(.tree, tree, holding: [held(tree, .tree), held(reference, .reference)]))
     }
 
     @Test func twoTreesAreAllowed() {
@@ -44,17 +42,17 @@ struct LockOrderTests {
     #if canImport(ObjectiveC)
     /// The bookkeeping behind the rule: what a thread holds, through re-entry and release.
     @Test func heldLocksFollowLockAndUnlock() {
-        let outer = OrderedRecursiveLock(rank: .testAccess)
-        let inner = OrderedRecursiveLock(rank: .tree)
+        let outer = OrderedRecursiveLock(rank: .tree)
+        let inner = OrderedRecursiveLock(rank: .reference)
         let before = threadLocals.heldLocks.count
         outer.withLock {
             inner.withLock {
                 outer.withLock {
-                    #expect(threadLocals.heldLocks.dropFirst(before).map(\.rank) == [.testAccess, .tree])
+                    #expect(threadLocals.heldLocks.dropFirst(before).map(\.rank) == [.tree, .reference])
                     #expect(threadLocals.heldLocks.dropFirst(before).map(\.depth) == [2, 1])
                 }
             }
-            #expect(threadLocals.heldLocks.dropFirst(before).map(\.rank) == [.testAccess])
+            #expect(threadLocals.heldLocks.dropFirst(before).map(\.rank) == [.tree])
         }
         #expect(threadLocals.heldLocks.count == before)
     }

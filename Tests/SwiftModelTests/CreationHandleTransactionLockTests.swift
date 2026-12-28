@@ -16,6 +16,9 @@ import ConcurrencyExtras
 /// Downstream that was a deterministic deadlock: a stream-environment model updated
 /// in a transaction while a media controller's task read model state.
 ///
+/// In 2.0 the tester's lock is the tree's lock, so there is no order left to get wrong. The
+/// invariant still holds.
+///
 /// The deadlock needs a racing reader, so the test checks the invariant directly:
 /// while the transaction body runs, another thread must find the tester lock held.
 @Suite

@@ -29,8 +29,7 @@ import Foundation
 // Same family as `HierarchyLockOrderDeadlockTests` (#29, `reduceHierarchy`) and
 // `MemoizeLockOrderDeadlockTests` (#30, `memoize` first access). It differs from
 // both in one important way: those two inverted against the `TestAccess` write
-// lock, which does not exist in production (`ModelAccess.acquireWriteLock()` is
-// a no-op there), so they could only ever wedge a test plan. **This pair is H and
+// lock of the time, which did not exist in production, so they could only ever wedge a test plan. **This pair is H and
 // a plain `NSLock`, both of which exist in a shipping app** — so this one is a
 // latent PRODUCTION hang, not merely a test-plan one. It is, however,
 // UNOBSERVED in production; the drain executor raises the odds by tearing down
