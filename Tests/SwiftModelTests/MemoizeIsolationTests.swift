@@ -180,10 +180,10 @@ struct MemoizeIsolationTests {
 
     /// Stamped-access path — the scenario `@ObservedModel` actually drives in
     /// production. `usingActiveAccess(recorder)` (used by the tests above) sets
-    /// only the task-local `ModelAccess.active`; `withAccess(recorder)` instead
+    /// only the thread-local `ModelAccess.active`; `withAccess(recorder)` instead
     /// stamps the access onto the model value's `accessBox._reference?.access`,
     /// which `Context.willAccessDirect` consults as a fallback when no active
-    /// task-local is set. The `usingActiveAccess(nil)` wrap in `observe()`
+    /// thread-local is set. The `usingActiveAccess(nil)` wrap in `observe()`
     /// clears only the task-local; the stamped reference still propagates and
     /// would fire the outer access for every read inside `produce` — that's
     /// the actual production leak `$model.debug(...)` on iOS 17+ hit when a

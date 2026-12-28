@@ -48,11 +48,11 @@ class ModelAccessReference: @unchecked Sendable {
 ///    `ModelAccess.stampable` (`active` if it propagates, else `current`) onto the
 ///    returned model value.
 ///    `metadataModelContext()` (used by `willAccessStorage`/`didModifyStorage` etc.)
-///    reads the same task-locals. Callers ensure the right access is active:
+///    reads the same two values. Callers ensure the right access is active:
 ///    `ModelTester.model` and predicate evaluation use `usingActiveAccess(testAccess)`;
 ///    tasks created during `onActivate()` inherit `ModelAccess.current` via `usingAccess`.
 ///
-/// 3. **Task-local** (`ModelAccess.current` / `ModelAccess.active`): Fallback when the
+/// 3. **Ambient** (`ModelAccess.current`, a task-local, and `ModelAccess.active`, a thread-local): Fallback when the
 ///    model value has no stored access. `usingAccess(_:)` wraps `onActivate()` so tasks
 ///    created inside inherit access for TestAccess task counting.
 ///
@@ -61,7 +61,7 @@ class ModelAccessReference: @unchecked Sendable {
 /// When `true` (TestAccess, ViewAccess), the read subscripts in `_ModelSourceBox` call
 /// `withAccessIfPropagateToChildren` on every child model value they return. This stamps
 /// the access onto the child value's `_access` box so that subsequent property reads on
-/// that value fire `willAccess` — even when no task-local access is active (e.g. in
+/// that value fire `willAccess` — even when no ambient access is active (e.g. in
 /// SwiftUI `body` or test predicates).
 ///
 /// The models inside `_stateHolder.state` never carry access; it is applied only to
@@ -192,12 +192,20 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     /// access instance (e.g. a depth-decremented wrapper) instead of `self`.
     func propagatingAccess() -> ModelAccess? { shouldPropagateToChildren ? self : nil }
 
-    @TaskLocal static var isInModelTaskContext = false
+    /// Whether the body of a `node.task` / `forEach` / `onChange` is running.
+    @TaskLocal static var isInModelTask = false
+    /// Whether model work is running, in a task of the model's or in a `node.transaction`.
+    static var isInModelTaskContext: Bool { threadLocals.isInTransactionCallback || isInModelTask }
     /// The model whose `node.task` / `forEach` / `onChange` body is running (see
     /// `isRemovedModelWork`).
     @TaskLocal static var taskOwner: TaskOwner?
     @TaskLocal static var current: ModelAccess?
-    @TaskLocal static var active: ModelAccess?
+    /// The access that tracks the synchronous scope running on this thread (`usingActiveAccess`).
+    ///
+    /// Thread-local, not a `@TaskLocal`: before iOS 18 and macOS 15 the Swift runtime aborts when
+    /// a task-local is bound in the body of `withTaskGroup`, and `memoize` and observed writes
+    /// enter this scope. A task started in the scope doesn't inherit it: its reads run later.
+    static var active: ModelAccess? { threadLocals.activeAccess }
 
     /// The access to stamp on a model value that a live context builds (`Context.model`,
     /// the activation copy): `active` if it propagates to children, else `current`.
@@ -283,7 +291,11 @@ func usingAccess<T>(_ access: ModelAccess?, operation: () throws -> T) rethrows 
 }
 
 func usingActiveAccess<T>(_ access: ModelAccess?, operation: () throws -> T) rethrows -> T {
-    try ModelAccess.$active.withValue(access, operation: operation)
+    let threadLocals = threadLocals
+    let previous = threadLocals.activeAccess
+    threadLocals.activeAccess = access
+    defer { threadLocals.activeAccess = previous }
+    return try operation()
 }
 
 /// Which model a piece of work belongs to, held weakly so that work running past its

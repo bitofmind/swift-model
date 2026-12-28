@@ -262,7 +262,7 @@ public extension ModelNode {
     /// - Returns: The value returned by `callback`.
     func transaction<T>(_ callback: () -> T) -> T {
         if let context = _context {
-            return ModelAccess.$isInModelTaskContext.withValue(true) {
+            return threadLocals.withValue(true, at: \.isInTransactionCallback) {
                 // Use the same writeLockHolder chain that `stateTransaction`
                 // uses for nested property writes — see the comment block in
                 // `Context.transaction(writeLockHolder:_:)`.

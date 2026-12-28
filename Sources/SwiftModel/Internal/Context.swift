@@ -894,7 +894,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
     /// Returns a _ModelContext for use in context storage willAccess/didModify notifications.
     ///
-    /// Access is derived from task-locals (`ModelAccess.active` or `ModelAccess.current`),
+    /// Access is derived from the ambient access (`ModelAccess.active` or `ModelAccess.current`),
     /// which are set by callers that need TestAccess tracking (predicate evaluation,
     /// task execution, and direct model method calls via LocalValues/EnvironmentContext/
     /// PreferenceValues wrapping their subscripts in `usingActiveAccess`).
@@ -1457,7 +1457,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // `performUpdate` does, and it is not flagged.
         // See `ThreadLocals.isInsideMemoizeProduce`.
         if !tl.isInsideMemoizeProduce {
-            let cachedActive = ModelAccess.active
+            let cachedActive = tl.activeAccess
             let access = accessBox._reference?.access ?? ModelAccess.current
             let activeAccess = cachedActive ?? access
 
@@ -1638,7 +1638,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // don't queue state behind the reference write).
         //
         // The chain is resolved once here and carried in the scope: `finishWrite` reuses
-        // it as the active access, so the two task-locals are read once per write.
+        // it as the active access, so the two are read once per write.
         // Two different resolutions off one chain walk, and they must NOT be conflated:
         //
         // `activeAccess` is the access this write NOTIFIES (`finishWrite` → `didModify`) —
