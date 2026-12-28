@@ -1219,7 +1219,7 @@ struct DebugTests {
     ///
     /// Reads on preference / context paths route through
     /// `metadataModelContext().activeAccess`, which reads
-    /// `ModelAccess.active`/`ModelAccess.current` task-locals rather than the
+    /// `ModelAccess.active`/`ModelAccess.current` rather than the
     /// stamped-access fallback. The `usingActiveAccess` wrap mirrors what
     /// `@ObservedModel.update` effectively achieves for body-side reads on
     /// SwiftUI's render path (the view body runs after the access is stamped

@@ -262,7 +262,7 @@ public extension ModelNode {
     /// - Returns: The value returned by `callback`.
     func transaction<T>(_ callback: () -> T) -> T {
         if let context = _context {
-            return ModelAccess.$isInModelTaskContext.withValue(true) {
+            return threadLocals.withValue(true, at: \.isInTransactionCallback) {
                 return context.transaction(callback)
             }
         } else {

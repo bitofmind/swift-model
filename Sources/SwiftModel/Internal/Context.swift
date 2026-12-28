@@ -860,7 +860,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
     /// Returns a _ModelContext for use in context storage willAccess/didModify notifications.
     ///
-    /// Access is derived from task-locals (`ModelAccess.active` or `ModelAccess.current`),
+    /// Access is derived from the ambient access (`ModelAccess.active` or `ModelAccess.current`),
     /// which are set by callers that need TestAccess tracking (predicate evaluation,
     /// task execution, and direct model method calls via LocalValues/EnvironmentContext/
     /// PreferenceValues wrapping their subscripts in `usingActiveAccess`).
@@ -1404,7 +1404,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // `performUpdate` does, and it is not flagged.
         // See `ThreadLocals.isInsideMemoizeProduce`.
         if !tl.isInsideMemoizeProduce {
-            let cachedActive = ModelAccess.active
+            let cachedActive = tl.activeAccess
             let access = accessBox._reference?.access ?? ModelAccess.current
             let activeAccess = cachedActive ?? access
 
