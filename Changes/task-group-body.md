@@ -1,3 +1,0 @@
-### Fixed
-
-- **On iOS 17, macOS 14 and older, using a model in the body of `withTaskGroup` could crash the app.** The Swift runtime there aborts when a task-local is bound in a group's body, and SwiftModel bound one when it evaluated a `memoize`, wrote a property, or ran `node.transaction` or a synchronous `node.ifAlive`. A SwiftUI view that was redrawn from inside the group crashed too. These no longer bind a task-local. Still not possible in a group's body on those systems: anchoring a model, adding a child model, `node.task` and similar, and the first read of a dependency. Do that work in a `Task` of its own or after the group.

@@ -8,6 +8,39 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.15.2] — Models in several trees, a task-group crash on iOS 17, and optional dependencies
+
+### Fixed
+
+- **A default dependency model activates in every hierarchy under `.singleOwnership`.** When
+  two anchored hierarchies used the same default dependency model (`liveValue` or
+  `testValue`) at the same time, the second one's instance never got its `onActivate()`:
+  no tasks or observations ran, though its state could be read and written.
+- **Changing a dependency model in place stays in the tree being configured.** `withDependencies { $0.store.value = 5 }` wrote into the shared `static let` default (or into a live model of another tree, or an ancestor's override). In tests, the first such change became the default for every later test in the process, and once a test had used the model, later changes of this kind were ignored. The change now goes to a copy that overrides the dependency for that tree or child. If you set `$0.store = myStore` first, changes still go to `myStore`.
+- A model used by several trees, such as a dependency's `static let testValue` or a store that
+  two tests inject, has live children in each. In the second tree the models it held were still
+  those of the first: writes to them were refused, or, with both trees alive at once, reached
+  the other tree and could deadlock.
+- A model held by such a model keeps the `withDependencies` it was made with in every tree, not
+  only in the first.
+- Two models that inject the same dependency model share it also when that model is in use in
+  another tree at the time, such as in a test running at once.
+- **A dependency with an optional type can be read.** `node.apiKey` and `@ModelDependency(\.apiKey) var apiKey: String?` always returned `nil`, whatever the dependency's default or override.
+- **Storing a model inside itself no longer crashes.** A write that would make a model hold itself, directly or through other models (a parent stored in its own child, or two siblings stored in each other), overflowed the stack. It is now reported as an issue and leaves the property as it was. To point back at a parent, use `@ModelRef`.
+- **On iOS 17, macOS 14 and older, using a model in the body of `withTaskGroup` could crash the app.** The Swift runtime there aborts when a task-local is bound in a group's body, and SwiftModel bound one when it evaluated a `memoize`, wrote a property, or ran `node.transaction` or a synchronous `node.ifAlive`. A SwiftUI view that was redrawn from inside the group crashed too. These no longer bind a task-local. Still not possible in a group's body on those systems: anchoring a model, adding a child model, `node.task` and similar, and the first read of a dependency. Do that work in a `Task` of its own or after the group.
+- **A test that times out says how long it ran.** The failure named only the 30 s limit, so a test that worked for minutes and then went quiet looked as if it had failed after 30 s.
+- **Undo copies live models under their tree's lock.** With undo tracking on, a child model's state was copied without it, so a write from another thread at that moment could crash the app or put a half-written value in the undo stack. Found by reading the code, not from a reported crash.
+
+### Tests
+
+- **The test harness and the model tree share one lock.** They had one each, and every write and read had to take the two in the same order or a test could deadlock. There is no order to get wrong now.
+
+### Documentation
+
+- **How to use one live model from two anchored roots.** Injecting the same model gives each root its own instance; a `@ModelRef`, or a dependency holding a `ModelRef`, points at the live one.
+
+---
+
 ## [1.15.1] — Fix a TestClock.advance stall, a dependency-loop crash and rejected-write leftovers
 
 ### Fixed
