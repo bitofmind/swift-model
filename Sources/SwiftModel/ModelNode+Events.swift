@@ -23,7 +23,7 @@ public extension ModelNode {
         guard let context = enforcedContext() else { return }
         let senderModel: any Model = _model ?? context.model
         context.sendEvent(event, model: senderModel, to: relation, context: context)
-        access?.didSend(event: event, from: context)
+        recordSend(event, from: context)
     }
 
     /// Sends a typed event that is not the model's own `Event` type.
@@ -38,7 +38,15 @@ public extension ModelNode {
         guard let context = enforcedContext() else { return }
         let senderModel: any Model = _model ?? context.model
         context.sendEvent(event, model: senderModel, to: relation, context: context)
-        access?.didSend(event: event, from: context)
+        recordSend(event, from: context)
+    }
+}
+
+private extension ModelNode {
+    /// Falls back to the tree's tester, as a write does: a handle from before the model was
+    /// added to the tree carries no access.
+    func recordSend<E>(_ event: E, from context: Context<M>) {
+        (access ?? context.fallbackTestAccess)?.didSend(event: event, from: context)
     }
 }
 
