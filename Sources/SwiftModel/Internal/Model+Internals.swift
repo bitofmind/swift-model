@@ -39,13 +39,14 @@ extension Model {
     func withSetupAccess(modify: (ModelSetupAccess<Self>) -> Void, function: String = #function) -> Self {
         assertInitialState(function: function)
 
-        let access = (access as? ModelSetupAccess<Self>) ?? ModelSetupAccess<Self>()
+        let access = modelSetup ?? ModelSetupAccess<Self>()
         modify(access)
         return withAccess(access)
     }
 
     var modelSetup: ModelSetupAccess<Self>? {
-        access as? ModelSetupAccess<Self>
+        // The stored reference, not `access`: a setup access is no observer (see its `access`).
+        modelContext._access._reference as? ModelSetupAccess<Self>
     }
 }
 
@@ -66,6 +67,12 @@ final class ModelSetupAccess<M: Model>: ModelAccess, @unchecked Sendable {
     init() {
         super.init(useWeakReference: false)
     }
+
+    /// Nil: it holds the model's setup and observes nothing. The handle a model was set up
+    /// through keeps it after the model is added to a tree. If it counted as that handle's
+    /// access, it would hide the `ModelAccess.current` and `fallbackTestAccess` that a handle
+    /// without access falls back to, and a test would never see a write through it.
+    override var access: ModelAccess? { nil }
 }
 
 extension Model {

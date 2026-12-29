@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import Testing
 @testable import SwiftModel
@@ -39,6 +40,131 @@ struct PreAnchorHandleWriteTests {
             root.items.count == 2
         }
     }
+}
+
+/// As above, for a handle that carries its model's setup (`withDependencies`, `withActivation`)
+/// from before the attach. The setup counted as the handle's access and hid the fallback to the
+/// tester. Exhaustive: a write or event the tester misses fails either the `expect` or the test.
+@Suite(.modelTesting)
+struct SetupHandleWriteTests {
+
+    @Test func writeAfterWithDependenciesIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild().withDependencies { $0.setupFlag = 1 }
+        host.child = child
+        child.value = 1
+        await expect {
+            host.child?.value == 1
+            host.child?.flag == 1
+        }
+    }
+
+    @Test func writeAfterWithActivationIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild().withActivation { $0.activated = true }
+        host.child = child
+        child.value = 1
+        await expect {
+            host.child?.value == 1
+            host.child?.activated == true
+        }
+    }
+
+    @Test func writeFromTaskIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild().withDependencies { $0.setupFlag = 1 }
+        host.child = child
+        Task { child.value = 1 }
+        await expect {
+            host.child?.value == 1
+            host.child != nil
+        }
+    }
+
+    /// No task-local tester here, so only the tree's own fallback is left.
+    @Test func writeFromDetachedTaskIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild().withDependencies { $0.setupFlag = 1 }
+        host.child = child
+        await Task.detached { child.value = 1 }.value
+        await expect {
+            host.child?.value == 1
+            host.child != nil
+        }
+    }
+
+    @Test func transactionIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild().withDependencies { $0.setupFlag = 1 }
+        host.child = child
+        child.node.transaction {
+            child.value = 1
+            child.activated = true
+        }
+        await expect {
+            host.child?.value == 1
+            host.child?.activated == true
+        }
+    }
+
+    @Test func eventIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild().withDependencies { $0.setupFlag = 1 }
+        host.child = child
+        child.node.send(.done)
+        await expect {
+            host.child != nil
+            child.didSend(.done)
+        }
+    }
+
+    /// The same for a handle without setup, which has no access either.
+    @Test func eventThroughPlainHandleIsRecorded() async {
+        let host = SetupHost().withAnchor()
+        let child = SetupChild()
+        host.child = child
+        child.node.send(.done)
+        await expect {
+            host.child != nil
+            child.didSend(.done)
+        }
+    }
+
+    /// Setup added in several steps still applies in full, before and after an attach.
+    @Test func chainedSetupIsKept() async {
+        let host = SetupHost().withAnchor()
+        host.child = SetupChild()
+            .withActivation { $0.activated = true }
+            .withDependencies { $0.setupFlag = 1 }
+            .withActivation { $0.value = $0.flag + 1 }
+        await expect {
+            host.child?.activated == true
+            host.child?.value == 2
+        }
+    }
+}
+
+private struct SetupFlagKey: DependencyKey {
+    static let liveValue = 0
+    static let testValue = 0
+}
+
+private extension DependencyValues {
+    var setupFlag: Int {
+        get { self[SetupFlagKey.self] }
+        set { self[SetupFlagKey.self] = newValue }
+    }
+}
+
+@Model private struct SetupChild {
+    enum Event { case done }
+    var value = 0
+    var activated = false
+    var flag: Int { node.setupFlag }
+}
+
+@Model private struct SetupHost {
+    var child: SetupChild? = nil
 }
 
 /// A timeout whose predicates hold on live state but whose recorded state lags
