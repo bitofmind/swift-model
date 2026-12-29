@@ -8,6 +8,15 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.15.3] — Tests see writes and events through a model's first reference
+
+### Fixed
+
+- **A test sees writes through the reference a child was set up with.** After `let child = Child().withDependencies { … }` (or `withActivation`) and `parent.child = child`, a write through `child` reached the model but not the test, so `expect` failed with "the tester's recorded state never caught up". Only tests were affected: the app's views and observers got the write.
+- **A test sees events sent through the reference a child had before it was added.** After `let child = Child()` and `parent.child = child`, `child.node.send(…)` reached the parent but not the test, so `didSend` failed. A test that is exhaustive on events may now report one it missed before.
+
+---
+
 ## [1.15.2] — Models in several trees, a task-group crash on iOS 17, and optional dependencies
 
 ### Fixed
