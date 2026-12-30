@@ -81,7 +81,8 @@ public func expect(
     column: UInt = #column
 ) async {
     await expect(fileID: fileID, filePath: filePath, line: line, column: column) {
-        predicate()
+        // An explicit `return` keeps the builder out, which would report a failure at this line.
+        return AssertBuilder.buildExpression(predicate(), fileID: fileID, filePath: filePath, line: line, column: column)
     }
 }
 
@@ -101,7 +102,8 @@ public func expect(
     column: UInt = #column
 ) async {
     await expect(fileID: fileID, filePath: filePath, line: line, column: column) {
-        predicate
+        // An explicit `return` keeps the builder out, which would report a failure at this line.
+        return AssertBuilder.buildExpression(predicate, fileID: fileID, filePath: filePath, line: line, column: column)
     }
 }
 
@@ -227,7 +229,7 @@ public func settle(
     function: StaticString = #function
 ) async {
     await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column, function: function) {
-        predicate()
+        return AssertBuilder.buildExpression(predicate(), fileID: fileID, filePath: filePath, line: line, column: column)
     }
 }
 
@@ -244,7 +246,7 @@ public func settle(
     function: StaticString = #function
 ) async {
     await settle(resetting: resetting, fileID: fileID, filePath: filePath, line: line, column: column, function: function) {
-        predicate
+        return AssertBuilder.buildExpression(predicate, fileID: fileID, filePath: filePath, line: line, column: column)
     }
 }
 
