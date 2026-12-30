@@ -48,11 +48,11 @@ class ModelAccessReference: @unchecked Sendable {
 ///    `ModelAccess.stampable` (`active` if it propagates, else `current`) onto the
 ///    returned model value.
 ///    `metadataModelContext()` (used by `willAccessStorage`/`didModifyStorage` etc.)
-///    reads the same task-locals. Callers ensure the right access is active:
+///    reads the same two values. Callers ensure the right access is active:
 ///    `ModelTester.model` and predicate evaluation use `usingActiveAccess(testAccess)`;
 ///    tasks created during `onActivate()` inherit `ModelAccess.current` via `usingAccess`.
 ///
-/// 3. **Task-local** (`ModelAccess.current` / `ModelAccess.active`): Fallback when the
+/// 3. **Ambient** (`ModelAccess.current`, a task-local, and `ModelAccess.active`, a thread-local): Fallback when the
 ///    model value has no stored access. `usingAccess(_:)` wraps `onActivate()` so tasks
 ///    created inside inherit access for TestAccess task counting.
 ///
@@ -61,7 +61,7 @@ class ModelAccessReference: @unchecked Sendable {
 /// When `true` (TestAccess, ViewAccess), the read subscripts in `_ModelSourceBox` call
 /// `withAccessIfPropagateToChildren` on every child model value they return. This stamps
 /// the access onto the child value's `_access` box so that subsequent property reads on
-/// that value fire `willAccess` — even when no task-local access is active (e.g. in
+/// that value fire `willAccess` — even when no ambient access is active (e.g. in
 /// SwiftUI `body` or test predicates).
 ///
 /// The models inside `_stateHolder.state` never carry access; it is applied only to
@@ -94,48 +94,6 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     func modelTaskCreated() {}
 
     func didSend<M: Model, Event>(event: Event, from context: Context<M>) {}
-
-    /// Acquired by `Context._modify` / `Context.stateTransaction` BEFORE acquiring the
-    /// context lock, so that writers and readers use the same lock order
-    /// (`access.lock` → `context.lock`). Without this, the writer's
-    /// `release-context.lock → acquire-access.lock` sequence opened a race window where
-    /// the reader (which already holds `access.lock` from inside its predicate
-    /// evaluator) could acquire `context.lock`, read the updated `reference.state`, and
-    /// run its assertion-clearing pass — all before the writer's post-lock callback got
-    /// a chance to record the corresponding `valueUpdates` entry. The clearing pass
-    /// would then see no entry to clear, and the entry would survive to the end-of-test
-    /// exhaustion check.
-    ///
-    /// Default: no-op. `TestAccess` overrides to grab its `NSRecursiveLock`. Other
-    /// access kinds (ViewAccess, AccessCollector) don't queue any state behind the
-    /// reference write, so they don't need this serialization.
-    func acquireWriteLock() {}
-    func releaseWriteLock() {}
-
-    /// The access whose write lock a writer must take BEFORE the context lock, or `nil` if
-    /// this access owns no such lock and is *transparent* to that resolution.
-    ///
-    /// Default `nil`, matching the no-op `acquireWriteLock` above — and it has to be the
-    /// default rather than an opt-out, because most `ModelAccess` subclasses are not
-    /// writers at all but short-lived **probes** installed with `usingActiveAccess` to
-    /// observe reads: `AccessCollector` (run by every `Observed`, `memoize` and
-    /// `onChange`), `PathCollector`, the
-    /// debug and undo collectors. A probe left standing as `ModelAccess.active` used to
-    /// *terminate* the holder chain (`ModelAccess.active ?? … ?? ModelAccess.current`) at
-    /// itself, so the writer took no write lock and then took the context lock — while a
-    /// nested evaluation that ran with the probe cleared (`memoize`'s `observe` does
-    /// exactly that, so nested memoizes don't inherit it) resolved the chain down to the
-    /// real `TestAccess` and asked for the write lock with the context lock already held.
-    /// That B→A against every other writer's A→B deadlocked a downstream test process
-    /// (`MemoizeProbeLockInversionTests`). Resolving *through* probes keeps one order for
-    /// everybody, and keeps the outer and nested resolutions on the same instance — which
-    /// is what makes the recursive re-entry work (`NSRecursiveLock` re-enters on identity,
-    /// not on "any `TestAccess`" — see `Context.transaction(writeLockHolder:_:)`).
-    ///
-    /// Stored rather than overridden: this is read on every write, and the branch is
-    /// cheaper than a dynamic dispatch on the write path.
-    @inline(__always)
-    var writeLockOwner: ModelAccess? { ownsWriteLock ? self : nil }
 
     /// Called from the prelude of every `TaskCancellable`'s body — i.e. the
     /// FIRST time the task actually gets a CPU slot after being scheduled.
@@ -192,12 +150,20 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
     /// access instance (e.g. a depth-decremented wrapper) instead of `self`.
     func propagatingAccess() -> ModelAccess? { shouldPropagateToChildren ? self : nil }
 
-    @TaskLocal static var isInModelTaskContext = false
+    /// Whether the body of a `node.task` / `forEach` / `onChange` is running.
+    @TaskLocal static var isInModelTask = false
+    /// Whether model work is running, in a task of the model's or in a `node.transaction`.
+    static var isInModelTaskContext: Bool { threadLocals.isInTransactionCallback || isInModelTask }
     /// The model whose `node.task` / `forEach` / `onChange` body is running (see
     /// `isRemovedModelWork`).
     @TaskLocal static var taskOwner: TaskOwner?
     @TaskLocal static var current: ModelAccess?
-    @TaskLocal static var active: ModelAccess?
+    /// The access that tracks the synchronous scope running on this thread (`usingActiveAccess`).
+    ///
+    /// Thread-local, not a `@TaskLocal`: before iOS 18 and macOS 15 the Swift runtime aborts when
+    /// a task-local is bound in the body of `withTaskGroup`, and `memoize` and observed writes
+    /// enter this scope. A task started in the scope doesn't inherit it: its reads run later.
+    static var active: ModelAccess? { threadLocals.activeAccess }
 
     /// The access to stamp on a model value that a live context builds (`Context.model`,
     /// the activation copy): `active` if it propagates to children, else `current`.
@@ -242,11 +208,7 @@ class ModelAccess: ModelAccessReference, @unchecked Sendable {
 
     typealias Reference = ModelAccessReference
 
-    /// See `writeLockOwner`. Only `TestAccess` passes `true`.
-    let ownsWriteLock: Bool
-
-    init(useWeakReference: Bool, ownsWriteLock: Bool = false) {
-        self.ownsWriteLock = ownsWriteLock
+    init(useWeakReference: Bool) {
         if useWeakReference {
             let weak = Weak()
             _weak = weak
@@ -283,7 +245,11 @@ func usingAccess<T>(_ access: ModelAccess?, operation: () throws -> T) rethrows 
 }
 
 func usingActiveAccess<T>(_ access: ModelAccess?, operation: () throws -> T) rethrows -> T {
-    try ModelAccess.$active.withValue(access, operation: operation)
+    let threadLocals = threadLocals
+    let previous = threadLocals.activeAccess
+    threadLocals.activeAccess = access
+    defer { threadLocals.activeAccess = previous }
+    return try operation()
 }
 
 /// Which model a piece of work belongs to, held weakly so that work running past its

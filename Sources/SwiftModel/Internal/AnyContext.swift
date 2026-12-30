@@ -1687,21 +1687,8 @@ class AnyContext: @unchecked Sendable {
         let parent: AnyContext?
         if needsParents {
             if observeParents {
-                // Register the parents-relationship observation dependency BEFORE taking
-                // the context lock. `willAccessParents()` routes through
-                // `TestAccess.willAccess` → `registerReadOnlyPathWake`, which acquires the
-                // `TestAccess` lock. Doing that while holding `self.lock` (the shared
-                // hierarchy/context lock) here inverts the established
-                // `TestAccess.lock → context.lock` order that `Context._modify` /
-                // `Context.transaction` enforce (they `acquireWriteLock()` BEFORE
-                // `lock.lock()`). That inversion is a real AB-BA deadlock: a concurrent
-                // writer holds `TestAccess.lock` and waits for `context.lock`, while this
-                // traversal holds `context.lock` and waits for `TestAccess.lock` — observed
-                // as a hang under the concurrent test-drain (e.g. one model activating and
-                // reading an environment value via `reduceHierarchy` while another writes a
-                // property). Hoisting the registration out of the lock keeps this path on
-                // the same `TestAccess.lock → context.lock` order; the parent itself
-                // is still read under the lock just below.
+                // Before taking the lock: registering calls out to the active access, which
+                // needs nothing this lock guards. The parent itself is read under it below.
                 willAccessParents()
                 // A removed context reads upwards from the parent it had (see
                 // `lastParent`). Only observation traversals do: they are reads. Event and
@@ -2089,26 +2076,8 @@ class AnyContext: @unchecked Sendable {
         }
     }
 
-    /// Runs `setup` (a dependency's first resolution) under the tree's lock, taking the
-    /// test's write lock before it, as every writer does.
-    ///
-    /// Setting up a dependency model runs its `onActivate()` with the tree's lock held. A
-    /// write there takes the test's lock: tree lock, then test lock, the reverse of a writer
-    /// on another thread, and the two deadlock. #170 fixed one hook on this path; this
-    /// covers whatever `onActivate()` does. No-op outside tests.
-    private func withDependencySetupLocks<T>(_ setup: () -> T) -> T {
-        let writeLockHolder = fallbackTestAccess?.writeLockOwner
-        writeLockHolder?.acquireWriteLock()
-        defer { writeLockHolder?.releaseWriteLock() }
-        return lock { setup() }
-    }
-
     func dependency<Value>(for keyPath: KeyPath<DependencyValues, Value>&Sendable) -> Value {
-        // Resolved before: the tree's lock is enough, and a test's writers don't block it.
-        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: keyPath, as: Value.self) : nil }) {
-            return value
-        }
-        return withDependencySetupLocks {
+        return lock {
             if !ignoredDependencyOverrides.isEmpty {
                 reportIgnoredDependencyOverride(AnyHashableSendable(keyPath))
             }
@@ -2149,10 +2118,7 @@ class AnyContext: @unchecked Sendable {
 
     func dependency<Value: DependencyKey>(for type: Value.Type) -> Value where Value.Value == Value {
         let key = ObjectIdentifier(type)
-        if let value = lock({ ignoredDependencyOverrides.isEmpty ? cachedDependencyValue(for: key, as: Value.self) : nil }) {
-            return value
-        }
-        return withDependencySetupLocks {
+        return lock {
             if !ignoredDependencyOverrides.isEmpty {
                 reportIgnoredDependencyOverride(AnyHashableSendable(key))
             }

@@ -876,7 +876,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
 
     /// Returns a _ModelContext for use in context storage willAccess/didModify notifications.
     ///
-    /// Access is derived from task-locals (`ModelAccess.active` or `ModelAccess.current`),
+    /// Access is derived from the ambient access (`ModelAccess.active` or `ModelAccess.current`),
     /// which are set by callers that need TestAccess tracking (predicate evaluation,
     /// task execution, and direct model method calls via LocalValues/EnvironmentContext/
     /// PreferenceValues wrapping their subscripts in `usingActiveAccess`).
@@ -1333,17 +1333,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// routes Model/Container writes through `stateTransaction`). The `statePath` is used for
     /// explicit notifications for scalar writes that bypass `stateTransaction`.
     func transaction<Value, T>(at path: WritableKeyPath<M, Value>&Sendable, statePath: WritableKeyPath<M._ModelState, Value>&Sendable, isSame: ((Value, Value) -> Bool)?, modelContext: _ModelContext<M>, modify: (inout Value) throws -> T) rethrows -> T {
-        // Lock-order inversion guard — see the matching comment in
-        // `beginDirectWrite` and
-        // the `transaction(_:)` variant below (line ~1201) for the full
-        // rationale. Acquire `TestAccess.lock` BEFORE `context.lock` to
-        // match the reader's order (`TestAccess → context`); without this
-        // a concurrent `subscript._modify` on another thread can deadlock
-        // against an in-flight transaction that holds `context.lock` and
-        // then tries to acquire `TestAccess.lock` for its nested writes.
-        let writeLockHolder = (modelContext.access ?? fallbackTestAccess)?.writeLockOwner ?? ModelAccess.current?.writeLockOwner  // lock only; `didModify` goes through `modelContext.invokeDidModify` below
-        writeLockHolder?.acquireWriteLock()
-        defer { writeLockHolder?.releaseWriteLock() }
         lock.lock()
         let result: T
         do {
@@ -1414,9 +1403,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///  2. Still outside the lock: memoize-produce short-circuit, then
     ///     `activeAccess.willAccess` (whose returned completion runs
     ///     inside the lock after the projection — it consumes the transition override).
-    ///     These may take other locks (`TestAccess.lock`, a collector's), so they stay in
-    ///     front of ours: the lock order `TestAccess.lock → context.lock` the write side
-    ///     matches.
+    ///     These may take other locks (a collector's), so they stay in front of ours.
     ///  3. Under the lock: the projection, then `callback`, then unlock — the critical
     ///     section is exactly what it was.
     ///
@@ -1439,7 +1426,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // `performUpdate` does, and it is not flagged.
         // See `ThreadLocals.isInsideMemoizeProduce`.
         if !tl.isInsideMemoizeProduce {
-            let cachedActive = ModelAccess.active
+            let cachedActive = tl.activeAccess
             let access = accessBox._reference?.access ?? ModelAccess.current
             let activeAccess = cachedActive ?? access
 
@@ -1579,22 +1566,16 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// plain local in the caller's frame. A first cut carried `value`/`oldValue` in a
     /// `Frame<T>`, and every unspecialised caller then instantiated that struct's metadata
     /// through the runtime's locked cache three times per write (its `init`, the `defer`
-    /// borrowing it, the caller's copy) — a tenth of the write. Also why the `defer` that
-    /// closes the write captures this `let` and nothing else: a `var` captured across a
-    /// yield is boxed on the heap.
+    /// borrowing it, the caller's copy) — a tenth of the write.
     struct DirectWriteScope {
-        /// The access this write notifies (`finishWrite` → `didModify`). See the two-term
-        /// resolution in `beginDirectWrite`; not the same thing as `writeLockHolder`.
+        /// The access this write notifies (`finishWrite` → `didModify`).
         let activeAccess: ModelAccess?
-        let writeLockHolder: ModelAccess?
         let mode: DirectWriteMode
     }
 
-    /// Opens a direct write: takes the access write lock, takes `lock` and decides the `DirectWriteMode`. Returns with `lock` HELD. The
+    /// Opens a direct write: takes `lock` and decides the `DirectWriteMode`. Returns with `lock` HELD. The
     /// caller then reads the current value out of `reference.state`, mutates a local copy
-    /// (typically by yielding it) and calls `endDirectWrite` — and must
-    /// `defer { closeDirectWrite(scope) }` right after this call so the outer lock and scope
-    /// are released even if its access is abandoned mid-yield.
+    /// (typically by yielding it) and calls `endDirectWrite`, which releases it.
     ///
     /// The value round-trips through a local rather than being yielded straight out of
     /// `reference.state[keyPath: …]`: that would hold an *exclusive* dynamic borrow on
@@ -1606,38 +1587,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// re-acquires it briefly for a single store.
     @inline(__always)
     func beginDirectWrite(accessBox: _ModelAccessBox) -> DirectWriteScope {
-        // Lock-order inversion guard. The writer's `activeAccessCallback` (which
-        // appends to `TestAccess.valueUpdates` and updates `lastState`) runs AFTER
-        // `lock.unlock()` in `finishWrite`, and acquires `TestAccess.lock` at that time.
-        // Readers (predicate evaluators) hold `TestAccess.lock` and then take
-        // `context.lock` — opposite order. Without serialization the reader can
-        // observe the new `reference.state` (after our `lock.unlock()`) before
-        // `TestAccess.valueUpdates` has the corresponding entry, miss the entry in
-        // its clearing pass, and leave it surviving to end-of-test exhaustion.
-        // Taking the access's write lock BEFORE the context lock matches the
-        // reader's order and closes the window. No-op when `activeAccess` is nil
-        // (production) or a non-test `ModelAccess` (View/AccessCollector — they
-        // don't queue state behind the reference write).
-        //
-        // The chain is resolved once here and carried in the scope: `finishWrite` reuses
-        // it as the active access, so the two task-locals are read once per write.
-        // Two different resolutions off one chain walk, and they must NOT be conflated:
-        //
-        // `activeAccess` is the access this write NOTIFIES (`finishWrite` → `didModify`) —
-        // the first access in the chain, probe or not. `ViewAccess` (SwiftUI's re-render
-        // signal), and `AccessCollector` both learn about writes this way,
-        // so narrowing it drops observation on the floor.
-        //
-        // `writeLockHolder` is the access whose write LOCK is taken before `lock`, and it
-        // must skip non-owning accesses (`writeLockOwner`) — a probe standing as `active`
-        // used to terminate the chain at itself, so the write took no A and then took B,
-        // inverting the order against every other writer. See `ModelAccess.writeLockOwner`.
-        // The `?? ModelAccess.current` tail is what a probe falls through to, and it is the
-        // same instance the nested resolutions inside this write will pick, which is what
-        // makes the recursive re-entry work.
+        // The first access in the chain is the one this write notifies, whether it is a test's
+        // or a collector's: `ViewAccess` (SwiftUI's re-render signal) and `AccessCollector`
+        // learn about writes this way too. Resolved once: `finishWrite` reuses it.
         let activeAccess = ModelAccess.active ?? accessBox._reference?.access ?? ModelAccess.current ?? fallbackTestAccess
-        let writeLockHolder = activeAccess?.writeLockOwner ?? ModelAccess.current?.writeLockOwner
-        writeLockHolder?.acquireWriteLock()
         lock.lock()
         let mode: DirectWriteMode
         if unprotectedIsDestructed {
@@ -1652,7 +1605,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         } else {
             mode = .live
         }
-        return DirectWriteScope(activeAccess: activeAccess, writeLockHolder: writeLockHolder, mode: mode)
+        return DirectWriteScope(activeAccess: activeAccess, mode: mode)
     }
 
     /// Completes a direct write opened by `beginDirectWrite`: writes `value` back (unless
@@ -1688,16 +1641,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
     }
 
-    /// Releases what `beginDirectWrite` took *outside* `lock`: the background-call scope
-    /// (draining it) and the access write lock, in that order — the order the two `defer`s
-    /// of the old `_modify` unwound in. Callers run this from a `defer` registered right
-    /// after `beginDirectWrite`, so it also runs when the access is abandoned mid-yield;
-    /// `lock` itself is released only by `endDirectWrite`, as before.
-    @inline(__always)
-    func closeDirectWrite(_ scope: DirectWriteScope) {
-        scope.writeLockHolder?.releaseWriteLock()
-    }
-
     /// Whole-value assignment of the property at `statePath` — the `set` accessor's
     /// counterpart to the caller-yielded `beginDirectWrite`/`endDirectWrite` pair. Plain
     /// assignment is the most common write in application code (`isLoading = true`) and
@@ -1706,7 +1649,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// `Equatable` overload's `==` costs no heap allocation here either.
     func setValue<T>(_ newValue: T, index: Int, isSame: (T, T) -> Bool, accessBox: _ModelAccessBox, get: (M._ModelState) -> T, set: (inout M._ModelState, T) -> Void, path: @autoclosure () -> WritableKeyPath<M._ModelState, T>) {
         let scope = beginDirectWrite(accessBox: accessBox)
-        defer { closeDirectWrite(scope) }
         let oldValue: T = get(reference.state)
         endDirectWrite(scope, index: index, value: newValue, oldValue: oldValue, isSame: isSame(newValue, oldValue), set: set, path: path())
     }
@@ -1723,7 +1665,6 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         _read { fatalError() }
         _modify {
             let scope = beginDirectWrite(accessBox: accessBox)
-            defer { closeDirectWrite(scope) }
             var value: T = reference.state[keyPath: statePath]
             let oldValue = value
             yield &value
@@ -1773,7 +1714,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     ///     under the lock and drains later.
     ///
     /// `activeAccess` is the caller's resolved `ModelAccess.active ?? accessBox._reference?.access
-    /// ?? ModelAccess.current` chain — the same value it took the write lock on — and `tl` its
+    /// ?? ModelAccess.current` chain — and `tl` its
     /// `threadLocals` handle, so the two task-locals and the TLS slot are each read once per write.
     ///
     /// `path` is the property's key path as an autoclosure: formed for a `TestAccess` /
@@ -1920,28 +1861,8 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
     /// `index` is the property's index, `get`/`set` its projection and write-back; `path`
     /// (autoclosure) is formed only where a key path is needed — see `finishWrite`.
     func stateTransaction<Value>(index: Int, isSame: (Value, Value) -> Bool, accessBox: _ModelAccessBox, get: (M._ModelState) -> Value, set: (inout M._ModelState, Value) -> Void, path: @autoclosure () -> WritableKeyPath<M._ModelState, Value>, modify: (inout Value) throws -> Void) rethrows {
-        // See the matching comment in `beginDirectWrite`.
-        // Take the access's write lock BEFORE the context lock so we match the reader's
-        // lock order (TestAccess.lock → context.lock) and writers don't race the
-        // valueUpdates append against a concurrent predicate evaluation.
-        // Two different resolutions off one chain walk, and they must NOT be conflated:
-        //
-        // `activeAccess` is the access this write NOTIFIES (`finishWrite` → `didModify`) —
-        // the first access in the chain, probe or not. `ViewAccess` (SwiftUI's re-render
-        // signal), and `AccessCollector` both learn about writes this way,
-        // so narrowing it drops observation on the floor.
-        //
-        // `writeLockHolder` is the access whose write LOCK is taken before `lock`, and it
-        // must skip non-owning accesses (`writeLockOwner`) — a probe standing as `active`
-        // used to terminate the chain at itself, so the write took no A and then took B,
-        // inverting the order against every other writer. See `ModelAccess.writeLockOwner`.
-        // The `?? ModelAccess.current` tail is what a probe falls through to, and it is the
-        // same instance the nested resolutions inside this write will pick, which is what
-        // makes the recursive re-entry work.
+        // See `beginDirectWrite`.
         let activeAccess = ModelAccess.active ?? accessBox._reference?.access ?? ModelAccess.current ?? fallbackTestAccess
-        let writeLockHolder = activeAccess?.writeLockOwner ?? ModelAccess.current?.writeLockOwner
-        writeLockHolder?.acquireWriteLock()
-        defer { writeLockHolder?.releaseWriteLock() }
         lock.lock()
         if unprotectedIsDestructed {
             // Removed since the caller found it alive. `modify` must not run: it registers and
@@ -2120,50 +2041,15 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         }
     }
 
-    func transaction<T>(writeLockHolder: ModelAccess?, _ callback: () throws -> T) rethrows -> T {
+    func transaction<T>(_ callback: () throws -> T) rethrows -> T {
         if reference.isDestructed {
             return try callback()
         }
-
 
         var postLockCallbacks: [() -> Void] = []
         defer {
             runPostLockCallbacks(postLockCallbacks)
         }
-
-        // Lock-order inversion guard — same shape as the one in
-        // `beginDirectWrite` and
-        // `stateTransaction` (line ~1058). Acquire `TestAccess.lock` BEFORE
-        // `context.lock` to match the reader's order.
-        //
-        // Without this guard, a deadlock pattern exists:
-        //   Thread A: enters this `transaction`, takes `lock` (context.lock),
-        //     inside `callback` does a property write which goes through
-        //     `stateTransaction` and tries to take `TestAccess.lock` while
-        //     still holding `context.lock` — chain `context → TestAccess`.
-        //   Thread B: enters `subscript._modify` (a regular property write),
-        //     takes `TestAccess.lock` then tries `context.lock` — the
-        //     documented `TestAccess → context` order.
-        // Cross those threads and you have the classic inversion.
-        //
-        // CRITICAL: `writeLockHolder` MUST be computed by the caller using
-        // the SAME chain that `stateTransaction` will use inside the
-        // callback — `ModelAccess.active ?? accessBox._reference?.access ??
-        // ModelAccess.current`. Otherwise this method holds one `TestAccess`
-        // instance's lock while the nested `stateTransaction` picks a
-        // different one (when stamped access differs from `ModelAccess.current`),
-        // re-introducing the same inversion via two distinct `NSRecursiveLock`s
-        // — `NSRecursiveLock` allows re-entry only on identity, not "any
-        // TestAccess".
-        //
-        // The first fix attempt (commit fa4fdea) used
-        // `ModelAccess.active ?? ModelAccess.current` here, which dropped
-        // the `accessBox._reference?.access` middle term and re-introduced
-        // the deadlock in `testChangeOfChildConcurrency` on the very next
-        // x1000 stress run. Threading the chain through the caller (which
-        // has the accessBox) closes that gap.
-        writeLockHolder?.acquireWriteLock()
-        defer { writeLockHolder?.releaseWriteLock() }
 
         return try lock {
             if threadLocals.postTransactions != nil {

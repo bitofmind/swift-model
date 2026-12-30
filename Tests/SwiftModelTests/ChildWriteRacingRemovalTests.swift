@@ -18,23 +18,22 @@ import Testing
 @Model private struct Root { var parent: Parent? = Parent() }
 
 @Suite(.modelTesting(exhaustivity: .off)) struct ChildWriteRacingRemovalTests {
-    /// Holds the test's own lock while the write arrives, so that it waits between its check
-    /// and the tree's lock, and removes the parent meanwhile.
+    /// Holds the tree's lock while the write arrives, so that it waits between its check
+    /// and its own turn with the lock, and removes the parent meanwhile.
     private func race(_ write: @escaping @Sendable (Parent) -> Void) async throws -> Context<Parent> {
         let root = Root().withAnchor()
         let parent = try #require(root.parent)
         let context = try #require(parent.context)
-        let access = try #require(context.rootParent.modelAccess?.writeLockOwner)
         let done = LockIsolated(false)
-        removeParent(of: root, holding: access) { write(parent); done.setValue(true) }
+        removeParent(of: root, holding: context.lock) { write(parent); done.setValue(true) }
         try await waitUntil(done.value)
         return context
     }
 
     /// Not async: the lock belongs to the thread.
-    private func removeParent(of root: Root, holding access: ModelAccess, while write: @escaping @Sendable () -> Void) {
-        access.acquireWriteLock()
-        defer { access.releaseWriteLock() }
+    private func removeParent(of root: Root, holding lock: NSRecursiveLock, while write: @escaping @Sendable () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
         Thread.detachNewThread(write)
         Thread.sleep(forTimeInterval: 0.2)
         root.parent = nil

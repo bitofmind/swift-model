@@ -48,8 +48,11 @@ A thread takes SwiftModel's locks in this order (`LockRank` in `LockOrder.swift`
    record of the model, is the same lock.
 2. `Context.Reference.lock`, one per model.
 
-It may re-enter a lock it already holds. The writers' `acquireWriteLock()` calls date from
-when the test harness had a lock of its own; now they only re-enter the tree lock.
+It may re-enter a lock it already holds.
+
+`TestAccess.didModify` records a write before the writer releases the tree lock. Recording it
+after the release would let a predicate on another thread see the new value, pass, and miss
+the entry it should clear (`WriteLockOrderingTests`).
 
 `SWIFT_MODEL_LOCK_ORDER=trap` checks this on every acquisition and stops at the first one
 out of order. `scripts/test` and CI's macOS jobs set it (Apple platforms only: elsewhere

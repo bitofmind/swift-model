@@ -263,9 +263,9 @@ jobs:
           export ANDROID_NDK_HOME=/opt/android-ndk-r27d
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
 
-          swift sdk install \
+          scripts/ci-install-swift-sdk \
             "https://download.swift.org/swift-6.4.2-release/android-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_android.artifactbundle.tar.gz" \
-            --checksum 4d6ad63ea74becd58e123ff58b1b48c3be5ec0db0dff0ea5abe37ac007dd3233
+            4d6ad63ea74becd58e123ff58b1b48c3be5ec0db0dff0ea5abe37ac007dd3233
           # swift sdk install uses FileManager.homeDirectoryForCurrentUser (getpwuid)
           # on Linux, which returns /root regardless of the $HOME env var. GitHub
           # Actions containers set HOME=/github/home, but the bundle always lands
@@ -305,9 +305,9 @@ jobs:
 
       - name: Install the static Linux SDK
         run: |
-          swift sdk install \
+          scripts/ci-install-swift-sdk \
             "https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz" \
-            --checksum 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
+            3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
 
       - name: Build SwiftModel for static Linux
         run: |
@@ -356,9 +356,9 @@ jobs:
 
       - name: Install Swift WASM SDK
         run: |
-          swift sdk install \
+          scripts/ci-install-swift-sdk \
             "https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz" \
-            --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
+            83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
 
       - name: Build SwiftModel for WASM (compile check)
         # The library on its own, with no test scaffolding in the graph — this

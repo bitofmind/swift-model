@@ -67,9 +67,12 @@ private let _installGlobalJobRouting: Bool = {
 
 
 enum _GlobalJobRouting {
-    /// Set while SwiftModel's own harness tasks enqueue jobs that the drive already
-    /// tracks another way (the background-call drain task), so they are not routed.
-    @TaskLocal static var bypass = false
+    /// Set in SwiftModel's own harness tasks, whose jobs the drive already tracks another
+    /// way (the background-call drain task), so they are not routed.
+    @TaskLocal static var taskBypass = false
+    /// The hook runs on the enqueuing thread, so starting such a task sets a thread-local
+    /// instead: a write can start it, and must bind no task-local (see `ModelAccess.active`).
+    static var bypass: Bool { threadLocals.bypassesJobRouting || taskBypass }
 }
 
 /// Installs the hook once per process. Called when a test's drain executor is made.
@@ -78,7 +81,7 @@ func _ensureGlobalJobRouting() {
 }
 #else
 enum _GlobalJobRouting {
-    @TaskLocal static var bypass = false
+    @TaskLocal static var taskBypass = false
 }
 
 func _ensureGlobalJobRouting() {}

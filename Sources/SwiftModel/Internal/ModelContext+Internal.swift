@@ -204,15 +204,7 @@ extension _ModelContext {
 
     func transaction<T>(_ callback: () throws -> T) rethrows -> T {
         if let context {
-            // Compute `writeLockHolder` here, using the same chain
-            // `stateTransaction` does (`ModelAccess.active ?? accessBox._reference?.access
-            // ?? ModelAccess.current`), so the outer transaction's
-            // `TestAccess.lock` matches the nested writes' `TestAccess.lock`
-            // by identity. See the long comment at `Context.transaction(writeLockHolder:_:)`.
-            // The trailing `fallbackTestAccess` matches the nested writes' fallback;
-            // see `ModelNode.transaction`.
-            let writeLockHolder = ModelAccess.active?.writeLockOwner ?? _access._reference?.access?.writeLockOwner ?? ModelAccess.current?.writeLockOwner ?? context.fallbackTestAccess?.writeLockOwner
-            return try context.transaction(writeLockHolder: writeLockHolder, callback)
+            return try context.transaction(callback)
         } else {
             return try callback()
         }
@@ -224,9 +216,7 @@ extension _ModelContext {
 
     func stateTransaction<T>(_ callback: () throws -> T) rethrows -> T {
         if let context {
-            // Same writeLockHolder chain as `transaction(_:)` above.
-            let writeLockHolder = ModelAccess.active?.writeLockOwner ?? _access._reference?.access?.writeLockOwner ?? ModelAccess.current?.writeLockOwner ?? context.fallbackTestAccess?.writeLockOwner
-            return try context.transaction(writeLockHolder: writeLockHolder, callback)
+            return try context.transaction(callback)
         } else {
             return try callback()
         }

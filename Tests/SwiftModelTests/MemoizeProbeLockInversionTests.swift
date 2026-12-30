@@ -6,6 +6,9 @@ import SwiftModel
 // WASI is single-threaded, so the two-thread race this reproduces cannot occur there.
 #if !os(WASI)
 
+/// In 2.0 the test's lock is the tree's lock and `acquireWriteLock()` is gone, so this
+/// inversion can't be written any more. The test stays as a stress of the same path.
+///
 /// Reproduction for the AB-BA deadlock between `TestAccess.lock` (A) and a context's
 /// hierarchy lock (B) when a *probe* access is installed as `ModelAccess.active`.
 ///

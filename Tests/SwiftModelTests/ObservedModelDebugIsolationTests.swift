@@ -22,7 +22,7 @@ import ConcurrencyExtras
 /// which resolves the active access as:
 ///
 /// ```swift
-/// let cachedActive = ModelAccess.active                                   // task-local
+/// let cachedActive = tl.activeAccess                                      // thread-local
 /// let access      = accessBox._reference?.access ?? ModelAccess.current   // stamped fallback
 /// let activeAccess = cachedActive ?? access
 /// ```

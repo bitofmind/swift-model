@@ -7,13 +7,11 @@ import Foundation
 /// Only the locks that can be held while other SwiftModel code runs are ranked. The other
 /// locks guard a few lines each and take nothing while held.
 enum LockRank: Int, Sendable {
-    /// Outside the tree lock. Nothing uses this rank since `TestAccess` shares the tree's
-    /// lock; it stays while the writers still call `acquireWriteLock()` first.
-    case testAccess = 1
     /// `AnyContext.lock`: one per model tree, shared by every context in it.
-    case tree = 2
+    /// `TestAccess.lock` is the same lock.
+    case tree = 1
     /// `Context.Reference.lock`: one per model.
-    case reference = 3
+    case reference = 2
 }
 
 /// Checks `LockRank` on every acquisition, on one thread, whether or not another thread is

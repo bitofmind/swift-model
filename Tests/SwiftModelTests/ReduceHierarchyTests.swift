@@ -283,7 +283,7 @@ struct ReduceHierarchyTests {
     // When called from a child model, property accesses on ancestor models inside
     // the transform ARE tracked by both observation mechanisms:
     //
-    // - AccessCollector path: ModelAccess.active is a @TaskLocal, so every property
+    // - AccessCollector path: ModelAccess.active is thread-local, so every property
     //   access on any model (including ancestors) calls activeAccess?.willAccess() and
     //   registers an onModify subscription on the ancestor's context.
     //

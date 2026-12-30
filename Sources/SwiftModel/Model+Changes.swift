@@ -502,28 +502,6 @@ private extension ModelNode {
 
         // First access: set up tracking.
         //
-        // Acquire the TestAccess write lock (A) BEFORE the context hierarchy
-        // lock (B), matching the canonical A→B order that
-        // `Context.transaction` establishes (`acquireWriteLock()` then `lock`).
-        // This block used to take B (`context.lock`) and only acquire A inside
-        // the nested `context.transaction` below — i.e. B→A. A concurrent
-        // `transaction` on another thread takes A→B, so the two opposite orders
-        // form an AB-BA deadlock. It bites only under `.modelTesting` (the base
-        // `ModelAccess.acquireWriteLock` is a no-op in production), where it
-        // wedged the serial macOS package test plan: a synchronous model
-        // activation running `memoize` here (holding B, awaiting A) against a
-        // drain-executor model task inside `transaction` (holding A, awaiting
-        // B) — captured live with `sample` on a hung xctest. Same lock-pair /
-        // AB-BA family as the `reduceHierarchy` fix (#29), on the site #29 did
-        // not cover. Both locks are recursive, so the nested transaction's own
-        // acquireWriteLock/`lock` re-enter harmlessly.
-        // Resolved THROUGH non-owning accesses (`writeLockOwner`) — the probe installed
-        // by an `AccessCollector` must not terminate this chain, or this first-access takes
-        // no A and a nested memoize inside `produce()` asks for A holding B. See `ModelAccess.writeLockOwner`.
-        let memoizeWriteLockHolder = ModelAccess.active?.writeLockOwner ?? ModelAccess.current?.writeLockOwner
-        memoizeWriteLockHolder?.acquireWriteLock()
-        defer { memoizeWriteLockHolder?.releaseWriteLock() }
-
         // Claim the setup under the tree lock, then run it WITHOUT the lock. The first
         // `produce()` is user code of any cost, and holding the tree lock across it stalled
         // every other thread's reads of the tree: an editor's main thread spent a third of a
@@ -584,9 +562,7 @@ private extension ModelNode {
             }
 
             // First access: set up tracking with didModify callback, outside the tree lock
-            // (see the claim above). `memoizeWriteLockHolder` (the same `active ?? current`
-            // chain `Context.transaction` uses) is held, so the test write lock is still taken
-            // before the context lock.
+            // (see the claim above).
             let (cancellable, forceNextUpdate) = { () -> (cancel: @Sendable () -> Void, forceNextUpdate: @Sendable () -> Void) in
                 // Enable coalescing by default to batch multiple dependency changes during transactions
                 // Can be disabled via ModelOption.disableMemoizeCoalescing for testing
