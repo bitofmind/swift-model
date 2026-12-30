@@ -1,0 +1,23 @@
+#!/bin/bash
+# Install a Swift SDK in a CI container: scripts/ci-install-swift-sdk <url> <sha256>
+#
+# Downloads the bundle with curl and gives `swift sdk install` a local file. Given a URL it
+# downloads through Foundation's URLSession, which now and then crashes on Linux when the
+# download has finished ("_MultiHandle deallocated with non-zero retain count", exit code 134).
+set -euo pipefail
+
+url="$1"
+checksum="$2"
+
+if ! command -v curl >/dev/null; then
+    apt-get update -qq
+    apt-get install -y -qq curl ca-certificates
+fi
+
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+bundle="$dir/$(basename "$url")"
+
+curl --fail --silent --show-error --location --retry 3 --output "$bundle" "$url"
+echo "$checksum  $bundle" | sha256sum --check --quiet
+swift sdk install "$bundle"

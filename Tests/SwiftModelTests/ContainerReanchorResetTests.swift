@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Foundation
 import Testing
 import IssueReporting
@@ -163,8 +164,10 @@ private struct ContainerReanchorResetTests {
         await expect { playing(parent.streams.first(where: { $0.id == 0 })) }
         await settle()
 
+        let writersRunning = LockIsolated(3)
         // "Playing": continuously bump the keeper's controller outcome.
         let player = Task.detached {
+            defer { writersRunning.withValue { $0 -= 1 } }
             for n in 1...400 {
                 parent.streams.first(where: { $0.id == 0 })?.playerController?.outcome = n
             }
@@ -186,6 +189,7 @@ private struct ContainerReanchorResetTests {
         // one fires on practically every run, a couple of dozen times.
         let inserterIssues = CapturingIssueReporter()
         let inserter = Task.detached {
+            defer { writersRunning.withValue { $0 -= 1 } }
             withIssueReporters([inserterIssues]) {
                 for i in 1...80 {
                     parent.streams.append(parent.freshStream(i))
@@ -195,6 +199,7 @@ private struct ContainerReanchorResetTests {
         // A SECOND concurrent RMW writer on the same array (mirrors the device's
         // "two RMW writers" — distinct tasks both doing read-modify-write on streams).
         let inserter2 = Task.detached {
+            defer { writersRunning.withValue { $0 -= 1 } }
             withIssueReporters([inserterIssues]) {
                 for i in 1...80 {
                     parent.streams.append(parent.freshStream(i + 100_000))
@@ -202,9 +207,11 @@ private struct ContainerReanchorResetTests {
             }
         }
 
-        // Watch the keeper for a nil controller while all run.
+        // Watch the keeper for a nil controller while all run, and no longer: with the writers
+        // done there is nothing left to catch, and a test that only reads counts as idle. On a
+        // starved CI machine a fixed number of reads can outlive them by the trait's 30 s limit.
         var sawNilController = false
-        for _ in 0..<800 {
+        while writersRunning.value > 0 {
             if let a = parent.streams.first(where: { $0.id == 0 }), a.playerController == nil {
                 sawNilController = true
                 break
