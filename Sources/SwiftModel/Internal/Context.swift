@@ -584,13 +584,16 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         if #available(macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0, *) {
             invokeDidModifySyntheticPath(parentsObserverToken)
         }
-        callbacks.append {
+        var notifications: [() -> Void] = [{
             mc.invokeDidModify(at: path)?()
             for c in modifyCallbacksForPath { c() }
-        }
-        var didModifyCallbacks: [() -> Void] = []
-        didModify(callbacks: &didModifyCallbacks, kind: .parentRelationship, depth: 0, origin: self)
-        callbacks.append(contentsOf: didModifyCallbacks)
+        }]
+        didModify(callbacks: &notifications, kind: .parentRelationship, depth: 0, origin: self)
+        // Collected now, since a removal clears the observers right after this, but run when a
+        // transaction has ended. Inside it the thread still holds the tree lock, and an observer
+        // evaluated there waits for its own lock, which another thread can hold while its
+        // evaluation waits for the tree lock.
+        onPostTransaction(callbacks: &callbacks) { [notifications] in $0.append(contentsOf: notifications) }
     }
 
     override func willAccessStorage<V>(_ storage: ContextStorage<V>) {
