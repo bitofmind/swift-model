@@ -140,7 +140,7 @@ struct MemoizePerformanceTests {
     @Test
     func benchmarkMemoizeCoalescingComparison() async throws {
         print("\n===============================================================================================")
-        print("📊 MEMOIZE PERFORMANCE: 100 mutations in transaction (5 iterations, outliers removed)")
+        print("📊 MEMOIZE PERFORMANCE: 100 mutations (5 iterations, outliers removed)")
         print("===============================================================================================")
         
         let iterations = 5
@@ -157,10 +157,9 @@ struct MemoizePerformanceTests {
             let initialComputes = model.sortCallCount.value
 
             let start = ContinuousClock.now
-            model.transaction {
-                for i in 0..<model.items.count {
-                    model.items[i].value += 1
-                }
+            // Outside a transaction: the writes in one count as one change either way.
+            for i in 0..<model.items.count {
+                model.items[i].value += 1
             }
             _ = model.sorted
             let elapsed = ContinuousClock.now - start
@@ -198,8 +197,8 @@ struct MemoizePerformanceTests {
         
         print("Configuration                         Recomputes  Time(ms)")
         print("--------------------------------------------------------------")
-        print(String(format: "WITHOUT coalescing (in txn)           %6d      %6.1f", avgWithout.updates, avgWithout.time))
-        print(String(format: "WITH coalescing (outside txn)         %6d      %6.1f", avgWith.updates, avgWith.time))
+        print(String(format: "WITHOUT coalescing                    %6d      %6.1f", avgWithout.updates, avgWithout.time))
+        print(String(format: "WITH coalescing                       %6d      %6.1f", avgWith.updates, avgWith.time))
         print("===============================================================================================")
         
         if avgWith.updates < avgWithout.updates {
@@ -211,11 +210,8 @@ struct MemoizePerformanceTests {
         print("===============================================================================================\n")
         
         // Coalescing behavior:
-        // - WITHOUT coalescing (in txn): each of the 100 mutations produces a separate
-        //   performUpdate callback (no hasPendingUpdate deduplication), so ~100 recomputes.
-        //   Transaction batching defers all callbacks to post-transaction but does not
-        //   deduplicate them.
-        // - WITH coalescing (outside txn): the coalesced update runs on the background
+        // - WITHOUT coalescing: each of the 100 mutations recomputes at once.
+        // - WITH coalescing: the coalesced update runs on the background
         //   drain task, which runs in parallel with this loop. Each drain cycle clears
         //   hasPendingUpdate and recomputes, so the count is the number of cycles that
         //   fit into the ~1-2 ms the writes take: about 25-50 on an M-series Mac, not 1-3.

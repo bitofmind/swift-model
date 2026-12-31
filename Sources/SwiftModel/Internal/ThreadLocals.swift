@@ -23,6 +23,9 @@ final class ThreadLocals: @unchecked Sendable {
     /// The ranked locks this thread holds. Only used while `LockOrder` is on.
     var heldLocks: [LockOrder.Held] = []
     @exclusivity(unchecked) var postTransactions: [(inout [() -> Void]) -> Void]? = nil
+    /// Set while the end of a transaction collects its observers' updates (none runs until all
+    /// are collected): the observers already collected, so each updates once per transaction.
+    @exclusivity(unchecked) var observersCollectedAtTransactionEnd: Set<ObjectIdentifier>? = nil
     @exclusivity(unchecked) @usableFromInline var forceDirectAccess = false
     /// Set by the public `withUntrackedModelReads { }` scope. While `true`, the
     /// `_ModelSourceBox` read subscripts skip `trackedRead` entirely (no

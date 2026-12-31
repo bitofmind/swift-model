@@ -119,6 +119,8 @@ extension Model {
 ///   - initial: Whether to call `onUpdate` with the initial value immediately
 ///   - isSame: Optional equality check to skip duplicate updates (nil = always update)
 ///   - useCoalescing: Enable update coalescing (default: false for backward compatibility)
+///   - needsEveryChange: With coalescing, asked at each change whether to update at once instead.
+///     A memoize does while an observer that doesn't merge changes reads it.
 ///   - didModify: Optional callback fired immediately when ANY dependency changes (before coalescing). Receives `true` when the change was forced (e.g. via `node.touch()`). Used by memoize for dirty tracking.
 ///   - access: Closure that accesses the value and establishes dependencies
 ///   - onUpdate: Callback fired when dependencies change (or immediately if `initial` is true)
@@ -156,6 +158,7 @@ internal func update<T: Sendable>(
     initial: Bool,
     isSame: (@Sendable (T, T) -> Bool)?,
     useCoalescing: Bool = false,
+    needsEveryChange: AnyContext.NeedsEveryChange? = nil,
     didModify: (@Sendable (Bool) -> Void)? = nil,
     backgroundCallQueue: BackgroundCallQueue = backgroundCall,
     access rawAccess: @Sendable @escaping () -> T,
@@ -263,7 +266,10 @@ internal func update<T: Sendable>(
 
     let hasPendingUpdate = LockedValue(false)
     
-    let collector = AccessCollector { collector, force in
+    // What this observer tells the memoizes it reads: always when it doesn't merge changes.
+    let readerNeedsEveryChange: AnyContext.NeedsEveryChange? = useCoalescing ? needsEveryChange : { @Sendable _ in true }
+
+    let collector = AccessCollector(needsEveryChange: readerNeedsEveryChange) { collector, force in
         // A subscription firing while cancellation is racing must not schedule
         // further work into a finished consumer.
         if collector.isCancelled { return nil }
@@ -275,8 +281,13 @@ internal func update<T: Sendable>(
             forceNext.setValue(true)
         }
 
+        // Asked per change, since readers come and go. An update that is already queued still
+        // runs; it finds nothing new to report.
+        var visited: Set<AnyContext.MemoizeDependent.ID> = []
+        let isMerging = useCoalescing && !(needsEveryChange?(&visited) ?? false)
+
         // Coalescing: skip if update already pending
-        if useCoalescing {
+        if isMerging {
             let shouldSchedule = hasPendingUpdate.withValue { pending in
                 if pending {
                     return false  // Already have pending update
@@ -287,6 +298,9 @@ internal func update<T: Sendable>(
             }
 
             guard shouldSchedule else { return nil }
+        } else if threadLocals.observersCollectedAtTransactionEnd?.insert(ObjectIdentifier(collector)).inserted == false {
+            // A transaction is one change, however many writes it made.
+            return nil
         }
 
         let performUpdate: @Sendable () -> Void = {
@@ -333,7 +347,7 @@ internal func update<T: Sendable>(
             update(with: value, index: index)
         }
 
-        if useCoalescing {
+        if isMerging {
             // backgroundCallQueue schedules on next runloop iteration, allowing multiple
             // mutations to coalesce into a single update callback.
             return {
@@ -379,6 +393,7 @@ let _updateWillDeliver = LockedValue<(@Sendable () -> Void)?>(nil)
 
 private final class AccessCollector: ModelAccess, @unchecked Sendable {
     let onModify: @Sendable (AccessCollector, Bool) -> (@Sendable () -> Void)?
+    let needsEveryChange: AnyContext.NeedsEveryChange?
     let active = LockedValue<(active: [Key: @Sendable () -> Void], added: Set<Key>, cancelled: Bool)>(([:], [], false))
 
     struct Key: Hashable, @unchecked Sendable {
@@ -386,7 +401,8 @@ private final class AccessCollector: ModelAccess, @unchecked Sendable {
         var path: AnyKeyPath
     }
 
-    init(onModify: @Sendable @escaping (AccessCollector, Bool) -> (@Sendable () -> Void)?) {
+    init(needsEveryChange: AnyContext.NeedsEveryChange?, onModify: @Sendable @escaping (AccessCollector, Bool) -> (@Sendable () -> Void)?) {
+        self.needsEveryChange = needsEveryChange
         self.onModify = onModify
         super.init(useWeakReference: false)
     }
@@ -466,7 +482,7 @@ private final class AccessCollector: ModelAccess, @unchecked Sendable {
         guard needsRegistration else { return nil }
 
         // Make sure to call this outside active lock to avoid dead-locks with context lock.
-        let cancellation = context.onModify(for: path) { finished, force in
+        let cancellation = context.onModify(for: path, needsEveryChange: needsEveryChange) { finished, force in
             if finished { return {} }
             return self.onModify(self, force)
         }

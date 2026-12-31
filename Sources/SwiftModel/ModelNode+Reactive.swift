@@ -33,7 +33,9 @@ public extension ModelNode {
     ///   - initial: If `true` (default), calls `perform` once immediately on activation
     ///     with `oldValue == newValue`. Pass `false` to skip the initial call.
     ///   - removeDuplicates: Skip the call if the value hasn't changed. Defaults to `true`.
-    ///   - coalesceUpdates: Batch rapid changes into a single call. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single call. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - cancelPrevious: If `true`, cancels any still-running `perform` from a prior change
     ///     before starting the new one. Defaults to `false`.
     ///   - name: Optional human-readable name shown in diagnostics.
@@ -47,7 +49,7 @@ public extension ModelNode {
         of id: @Sendable @autoclosure @escaping () -> Value,
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         cancelPrevious: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
@@ -71,7 +73,9 @@ public extension ModelNode {
     ///   - id: The value to observe.
     ///   - initial: If `true` (default), calls `perform` once immediately on activation.
     ///   - removeDuplicates: Skip the call if the value hasn't changed. Defaults to `true`.
-    ///   - coalesceUpdates: Batch rapid changes into a single call. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single call. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - cancelPrevious: Cancel any still-running `perform` on a new change. Defaults to `false`.
     ///   - name: Optional human-readable name shown in diagnostics.
     ///   - isDetached: If `true`, starts the underlying task as a detached task. Defaults to `false`.
@@ -83,7 +87,7 @@ public extension ModelNode {
         of id: @Sendable @autoclosure @escaping () -> Value,
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         cancelPrevious: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
@@ -119,7 +123,9 @@ public extension ModelNode {
     ///   - of: A closure returning a tuple of all observed values.
     ///   - initial: If `true` (default), calls `perform` immediately on activation.
     ///   - removeDuplicates: Skip when no value has changed. Defaults to `true`.
-    ///   - coalesceUpdates: Batch rapid changes into a single call. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single call. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - cancelPrevious: Cancel any still-running `perform` on a new change. Defaults to `false`.
     ///   - name: Optional human-readable name shown in diagnostics.
     ///   - isDetached: If `true`, starts the underlying task as a detached task. Defaults to `false`.
@@ -132,7 +138,7 @@ public extension ModelNode {
         of id: @Sendable @escaping () -> (repeat each Value),
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         cancelPrevious: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
@@ -173,7 +179,9 @@ public extension ModelNode {
     ///   - of: A closure returning a tuple of all observed values.
     ///   - initial: If `true` (default), calls `perform` immediately on activation.
     ///   - removeDuplicates: Skip when no value has changed. Defaults to `true`.
-    ///   - coalesceUpdates: Batch rapid changes into a single call. Defaults to `true`.
+    ///   - coalesceUpdates: Merge rapid changes into a single call. Defaults to `false`: every change
+    ///     is delivered, and the writes in one `node.transaction { }` count as one change. While
+    ///     merging is off, a memoized value read here recomputes on every write, on the writing thread.
     ///   - cancelPrevious: Cancel any still-running `perform` on a new change. Defaults to `false`.
     ///   - name: Optional human-readable name shown in diagnostics.
     ///   - isDetached: If `true`, starts the underlying task as a detached task. Defaults to `false`.
@@ -185,7 +193,7 @@ public extension ModelNode {
         of id: @Sendable @escaping () -> (repeat each Value),
         initial: Bool = true,
         removeDuplicates: Bool = true,
-        coalesceUpdates: Bool = true,
+        coalesceUpdates: Bool = false,
         cancelPrevious: Bool = false,
         name: String? = nil,
         function: StaticString = #function,
