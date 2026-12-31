@@ -140,6 +140,8 @@ Because tests assert the *outcome* — not the sequence of steps that produced i
 
 **[Undo and redo](Docs/Undo.md)** — `node.trackUndo()` with selective key-path tracking, `UndoManager` integration, and observable `canUndo` / `canRedo`.
 
+**[Migrating to 2.0](Docs/MigratingTo2.md)**: what to prepare on 1.x, what behaves differently, and the replacement for each removed API.
+
 ## Examples
 
 | Example | What it shows |
