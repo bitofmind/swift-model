@@ -8,6 +8,16 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ---
 
+## [1.15.4] — Memoize keeps the newest value, and a transaction deadlock
+
+### Fixed
+
+- **A failed `expect(condition)` or `settle(condition)` is reported in the test.** Without a block, the failure pointed to a line inside SwiftModel's own `ModelTestingTrait.swift`. It now points to the call, or to the `line:` passed to it.
+- **A memoized value could go back to an older one for a moment.** If a dependency changed twice in quick succession, a read could return the new value, and the next read the one before it, until the background re-evaluation caught up. The older result no longer replaces a newer one, and observers are told about the newer one.
+- **Moving or removing a model inside a `node.transaction` could deadlock.** An observer with `coalesceUpdates: false`, or a `waitUntil`, that reads the model's environment or parents was evaluated inside the transaction, while it held the tree's lock. If another thread evaluated the same observer at that moment, the two waited for each other for good. The observer now updates when the transaction has ended, as it does for a property.
+
+---
+
 ## [1.15.3] — Tests see writes and events through a model's first reference
 
 ### Fixed

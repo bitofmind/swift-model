@@ -20,7 +20,8 @@ against all of them rather than only the one in front of you.
   the `BackgroundCallQueue`). This is the only place that re-registers dependencies and
   the only place that notifies observers. It stores its result through `commit`, which
   dedups against `notifiedValue`, not `value`, so a silent write-back can't swallow a
-  notification. (With the test-only `.disableMemoizeCoalescing`, re-evaluations run
+  notification. If a read has already stored a newer result, `commit` keeps that one and
+  notifies about it. (With the test-only `.disableMemoizeCoalescing`, re-evaluations run
   synchronously and a dirty read also stores through `commit`, notifying.)
 - **Readers that need every change.** `onChange`, `Observed` and `task(id:)` don't merge
   changes by default. While one of them reads a memoize, directly or through another memoize,
@@ -81,6 +82,7 @@ hazards by number, so the rest keep theirs.
 | 31 | A re-evaluation overtakes the first evaluation; the first finds no entry yet and cancels the tracking, so the entry stored next is stale for good | `MemoizeHazardTests.reevaluationOvertakingTheFirstEvaluationKeepsTracking` (DEBUG only) | deterministic |
 | 32 | An observer that doesn't merge changes misses changes to a memoized value it reads | `EveryChangeTests.aMemoizeDeliversEveryChange`, `aMemoizeReadingAMemoizeDeliversEveryChange` | deterministic |
 | 33 | A memoize recomputes on the writing thread with no such observer, or once per write in a transaction | `EveryChangeTests.aMemoizeWithoutSuchAnObserverMerges`, `aMemoizeMergesAgainOnceTheObserverIsGone`, `aTransactionDeliversOneChange` | deterministic |
+| 34 | A background re-evaluation stores its older result over the newer one a read stored, and the entry looks clean, so the next read goes back | `MemoizeHazardTests.anOlderReevaluationKeepsTheValueANewerReadStored` | deterministic |
 
 ## Today's recompute counts
 
