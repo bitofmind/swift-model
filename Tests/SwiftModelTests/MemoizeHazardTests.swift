@@ -122,6 +122,33 @@ struct MemoizeHazardTests {
         #expect(model.doubled == 6)
     }
 
+    /// Hazard 32. A read can store a newer value while a background re-evaluation holds an older
+    /// one. Storing the older one over it left an entry that looked clean, so the next read went
+    /// back to the older value. The re-evaluation must keep the newer value, and still tell
+    /// observers about it: the read stored it silently.
+    @Test(arguments: UpdatePath.allCases)
+    func anOlderReevaluationKeepsTheValueANewerReadStored(updatePath: UpdatePath) async throws {
+        let model = updatePath.withOptions { CountingModel().withAnchor() }
+        #expect(model.doubled == 2)
+
+        model.gate.arm()
+        model.value = 2                         // the re-evaluation reads 2, then is held
+        try await waitUntil(model.gate.isHeld)
+
+        let blocker = blockQueue()              // keeps the next re-evaluation from repairing it
+        model.value = 3
+        #expect(model.doubled == 6)             // stored by the read, silently
+        #expect(model.notifiedDoubled == 2)
+        model.gate.release()
+        try await waitUntil(model.notifiedDoubled != 2)
+
+        #expect(model.doubled == 6)             // was 4
+        #expect(model.notifiedDoubled == 6)
+        blocker.signal()
+        await idle()
+        #expect(model.doubled == 6)
+    }
+
     // MARK: - Reset and teardown racing an evaluation
 
     /// `resetMemoization` cancels a memoize's tracking and removes its entry. A background
@@ -391,6 +418,11 @@ private final class Gate: @unchecked Sendable {
     var cachedDoubled: Int? {
         let context = node._context!
         return context.lock { context._memoizeCache[AnyHashableSendable("doubled")]?.value as? Int }
+    }
+
+    var notifiedDoubled: Int? {
+        let context = node._context!
+        return context.lock { context._memoizeCache[AnyHashableSendable("doubled")]?.notifiedValue as? Int }
     }
 
     var isDoubledDirty: Bool {
