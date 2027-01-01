@@ -673,7 +673,8 @@ private extension ModelNode {
                 /// Called by `update()` for the first evaluation and every background
                 /// re-evaluation, and (as `entry.onUpdate`) by a dirty read in uncoalesced mode.
                 /// With `onlyIfFirst`, it does nothing once there has been a commit.
-                @Sendable func commit(_ value: T, version: UInt64, onlyIfFirst: Bool = false) {
+                @Sendable func commit(_ produced: T, version: UInt64, onlyIfFirst: Bool = false) {
+                    var value = produced
                     var postLockCallbacks: [() -> Void] = []
                     var isSuperfluous = false
 
@@ -693,6 +694,15 @@ private extension ModelNode {
                         }
                         hasInitialized.setValue(true)
 
+                        // A dirty read may have stored a newer result while this one was on its
+                        // way. Keep the newer one, or the next read would go back to an older value
+                        // that looks clean. Don't just return: the read stored it silently, and no
+                        // later evaluation is certain to tell observers (an inner memoize can mark
+                        // this one dirty and then settle on an equal value, which notifies nobody).
+                        if let entry, entry.cleanVersion > version {
+                            value = entry.value as! T
+                        }
+
                         // Dedup against the last value observers were NOTIFIED about, not the
                         // cached `value`: a dirty read writes its fresh value back silently, and
                         // comparing against that would swallow the notification observers still
@@ -710,7 +720,7 @@ private extension ModelNode {
                             return
                         }
 
-                        // Value commits are last-writer-wins: a produce's value reflects the state
+                        // At equal versions the last writer wins: a produce's value reflects the state
                         // read during its produce window, which can be fresher than its version
                         // suggests (an untracked write in the re-tracking gap moves state without
                         // bumping dirtyVersion). Versions only bound which dependency changes the

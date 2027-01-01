@@ -20,7 +20,8 @@ against all of them rather than only the one in front of you.
   the `BackgroundCallQueue`). This is the only place that re-registers dependencies and
   the only place that notifies observers. It stores its result through `commit`, which
   dedups against `notifiedValue`, not `value`, so a silent write-back can't swallow a
-  notification. (With the test-only `.disableMemoizeCoalescing`, re-evaluations run
+  notification. If a read has already stored a newer result, `commit` keeps that one and
+  notifies about it. (With the test-only `.disableMemoizeCoalescing`, re-evaluations run
   synchronously and a dirty read also stores through `commit`, notifying.)
 - **First evaluation** runs without the tree lock. `memoizeSetupsInProgress` counts writes
   that land before the entry exists, so the entry starts dirty.
@@ -73,6 +74,7 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 29 | `debug:` prints the wrong trigger or previous value | `MemoizedAttributeTests.debugOptionsArePassedThrough`, snapshot `DebugTests` | deterministic |
 | 30 | A removed reader on another model leaves its edge in `memoizeDependents` (a closure, and a dirty mark per change) | `MemoizeHazardTests.removedReadersLeaveNoEdgesOnTheMemoizeTheyRead` | deterministic |
 | 31 | A re-evaluation overtakes the first evaluation; the first finds no entry yet and cancels the tracking, so the entry stored next is stale for good | `MemoizeHazardTests.reevaluationOvertakingTheFirstEvaluationKeepsTracking` (DEBUG only) | deterministic |
+| 32 | A background re-evaluation stores its older result over the newer one a read stored, and the entry looks clean, so the next read goes back | `MemoizeHazardTests.anOlderReevaluationKeepsTheValueANewerReadStored` | deterministic |
 
 ## Today's recompute counts
 
