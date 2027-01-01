@@ -75,6 +75,7 @@ fails only when a race goes the wrong way, so a pass is weak evidence.
 | 30 | A removed reader on another model leaves its edge in `memoizeDependents` (a closure, and a dirty mark per change) | `MemoizeHazardTests.removedReadersLeaveNoEdgesOnTheMemoizeTheyRead` | deterministic |
 | 31 | A re-evaluation overtakes the first evaluation; the first finds no entry yet and cancels the tracking, so the entry stored next is stale for good | `MemoizeHazardTests.reevaluationOvertakingTheFirstEvaluationKeepsTracking` (DEBUG only) | deterministic |
 | 32 | A background re-evaluation stores its older result over the newer one a read stored, and the entry looks clean, so the next read goes back | `MemoizeHazardTests.anOlderReevaluationKeepsTheValueANewerReadStored` | deterministic |
+| 33 | The value changes and changes back; an observer that read the one in between is never told, because the result equals the last notified value | `MemoizeHazardTests.anObserverThatReadTheValueInBetweenIsToldItChangedBack`, `anObserverIsToldItChangedBackByAnOvertakenReevaluation` | deterministic |
 
 ## Today's recompute counts
 

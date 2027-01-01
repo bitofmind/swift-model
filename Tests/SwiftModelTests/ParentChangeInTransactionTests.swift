@@ -46,6 +46,26 @@ struct ParentChangeInTransactionTests {
         withExtendedLifetime(observed) {}
     }
 
+    /// A new child has had no other parent, so adding it is only a change of the property, in a
+    /// transaction as outside one.
+    @Test(arguments: [false, true])
+    func aNewChildIsNotReportedAsAParentChange(inTransaction: Bool) async {
+        let root = Root().withAnchor()
+        let kinds = LockIsolated<[ModificationKind]>([])
+        let cancel = root.node._context!.onAnyModification { source in
+            { kinds.withValue { $0.append(source.kind) } }
+        }
+
+        if inTransaction {
+            root.node.transaction { root.second.leaf = Leaf() }
+        } else {
+            root.second.leaf = Leaf()
+        }
+
+        #expect(kinds.value == [.properties])
+        cancel()
+    }
+
     @Test func aRemovalUpdatesObserversAfterTheTransaction() async {
         let root = Root().withAnchor()
         let leaf = root.first.leaf!

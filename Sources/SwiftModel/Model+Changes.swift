@@ -544,12 +544,21 @@ private extension ModelNode {
                     // produce-per-access whenever the performUpdate lagged (saturated
                     // cooperative pool) — every access in the starvation window found
                     // the entry dirty and produced inline. See `MemoizeThrashTests`.
-                    context.lock {
-                        if var freshEntry = context._memoizeCache[key], freshEntry.cleanVersion < capturedVersion {
+                    return context.lock {
+                        guard var freshEntry = context._memoizeCache[key] else { return fresh }
+                        // A newer result was stored meanwhile. Return that one: observers may
+                        // already have been notified about it, and nothing would correct a
+                        // reader that got the older value.
+                        if freshEntry.cleanVersion > capturedVersion { return freshEntry.value as! T }
+                        if freshEntry.cleanVersion < capturedVersion {
                             freshEntry.value = fresh
                             freshEntry.cleanVersion = capturedVersion
-                            context._memoizeCache[key] = freshEntry
                         }
+                        if let isSame, !isSame(fresh, freshEntry.notifiedValue as! T) {
+                            freshEntry.hasUnnotifiedRead = true
+                        }
+                        context._memoizeCache[key] = freshEntry
+                        return fresh
                     }
                 }
 
@@ -706,8 +715,9 @@ private extension ModelNode {
                         // Dedup against the last value observers were NOTIFIED about, not the
                         // cached `value`: a dirty read writes its fresh value back silently, and
                         // comparing against that would swallow the notification observers still
-                        // need. A forced change (`touch()`) always notifies.
-                        if let isSame, let prevNotified = entry?.notifiedValue as? T,
+                        // need. A forced change (`touch()`) always notifies, and so does a value that
+                        // changed back after a read saw the one in between (`hasUnnotifiedRead`).
+                        if let isSame, entry?.hasUnnotifiedRead != true, let prevNotified = entry?.notifiedValue as? T,
                            !threadLocals.forceObservation, isSame(value, prevNotified) {
                             // Unchanged, but this evaluation still incorporates every dependency
                             // change up to `version`: mark those clean, or the entry would stay

@@ -149,6 +149,49 @@ struct MemoizeHazardTests {
         #expect(model.doubled == 6)
     }
 
+    /// Hazard 33. An observer reads the memoize between a change and the change back. Its read
+    /// is silent, and the re-evaluation then finds the value observers were last notified about,
+    /// so it told nobody: the observer kept the value in between for good.
+    @Test(arguments: UpdatePath.allCases)
+    func anObserverThatReadTheValueInBetweenIsToldItChangedBack(updatePath: UpdatePath) async {
+        let model = updatePath.withOptions { CountingModel().withAnchor() }
+        #expect(model.doubled == 2)
+
+        let blocker = blockQueue()
+        model.value = 2
+        let seen = LockIsolated<[Int]>([])
+        let (cancel, _) = observeDoubled(model, seen)
+        #expect(seen.value == [4])
+        model.value = 1
+        blocker.signal()
+        await idle()
+
+        #expect(seen.value.last == 2)
+        cancel()
+    }
+
+    /// Hazard 33, with a re-evaluation held while the value changes and changes back, so it
+    /// finds a newer stored value (hazard 32) that equals the last notified one.
+    @Test(arguments: UpdatePath.allCases)
+    func anObserverIsToldItChangedBackByAnOvertakenReevaluation(updatePath: UpdatePath) async throws {
+        let model = updatePath.withOptions { CountingModel().withAnchor() }
+        #expect(model.doubled == 2)
+
+        model.gate.arm()
+        model.value = 2                         // the re-evaluation reads 2, then is held
+        try await waitUntil(model.gate.isHeld)
+        let seen = LockIsolated<[Int]>([])
+        let (cancel, _) = observeDoubled(model, seen)
+        #expect(seen.value == [4])
+        model.value = 1
+        #expect(model.doubled == 2)             // stored by the read, silently
+        model.gate.release()
+        await idle()
+
+        #expect(seen.value.last == 2)
+        cancel()
+    }
+
     // MARK: - Reset and teardown racing an evaluation
 
     /// `resetMemoization` cancels a memoize's tracking and removes its entry. A background
@@ -365,6 +408,14 @@ struct MemoizeHazardTests {
 #endif
 
     // MARK: - Helpers
+
+    private func observeDoubled(_ model: CountingModel, _ seen: LockIsolated<[Int]>) -> (cancel: @Sendable () -> Void, forceNextUpdate: @Sendable () -> Void) {
+        update(initial: true, isSame: nil, useCoalescing: true) {
+            model.doubled
+        } onUpdate: { value in
+            seen.withValue { $0.append(value) }
+        }
+    }
 
     private func idle() async {
         await backgroundCall.waitUntilIdle(deadline: _monotonicNs() + 10_000_000_000)
