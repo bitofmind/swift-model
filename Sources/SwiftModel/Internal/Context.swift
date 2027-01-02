@@ -576,7 +576,7 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
         // Nothing needed here — the modify closure captures willSet/didSet together.
     }
 
-    override func didModifyParents(callbacks: inout [() -> Void]) {
+    override func didModifyParents(callbacks: inout [() -> Void], isInitial: Bool) {
         let path = parentsObservationPath
         didModify()
         let mc = modelContext
@@ -589,6 +589,10 @@ final class Context<M: Model>: AnyContext, @unchecked Sendable {
             for c in modifyCallbacksForPath { c() }
         }]
         didModify(callbacks: &notifications, kind: .parentRelationship, depth: 0, origin: self)
+        if isInitial {
+            callbacks.append(contentsOf: notifications)
+            return
+        }
         // Collected now, since a removal clears the observers right after this, but run when a
         // transaction has ended. Inside it the thread still holds the tree lock, and an observer
         // evaluated there waits for its own lock, which another thread can hold while its

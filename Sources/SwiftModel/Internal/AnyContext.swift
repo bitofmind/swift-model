@@ -660,6 +660,11 @@ class AnyContext: @unchecked Sendable {
         /// THIS value rather than `value`, so a silent write-back can't swallow the
         /// notification.
         var notifiedValue: Any & Sendable
+        /// Whether a dirty read has handed out a value other than `notifiedValue` since observers
+        /// were last notified. An observer may have been that reader, so the next result must
+        /// notify even if it equals `notifiedValue`: otherwise a value that changed and changed
+        /// back would leave that observer on the value in between, for good.
+        var hasUnnotifiedRead = false
         /// Callback to store a freshly produced value and trigger observation updates.
         /// The second parameter is the `dirtyVersion` captured before that value's
         /// `produce()` ran (see `cleanVersion`).
@@ -976,9 +981,11 @@ class AnyContext: @unchecked Sendable {
 
     /// Called after weakParents has been mutated (post-lock via callbacks).
     /// Implementations should fire modifyCallbacks and didSet on the ObservationRegistrar.
-    func didModifyParents(callbacks: inout [() -> Void]) {}
+    /// With `isInitial`, the model is being created: the caller discards `callbacks`, so they
+    /// must not be queued for the end of a transaction instead.
+    func didModifyParents(callbacks: inout [() -> Void], isInitial: Bool) {}
 
-    func addParent(_ parent: AnyContext, callbacks: inout [() -> Void]) {
+    func addParent(_ parent: AnyContext, callbacks: inout [() -> Void], isInitial: Bool = false) {
         // Take `self.lock` for the whole body.
         //
         // The caller is the *parent* context, which is holding *its own* lock
@@ -997,7 +1004,7 @@ class AnyContext: @unchecked Sendable {
             willModifyParents()
             parentsLock { weakParents.append(WeakParent(parent: parent)) }
             anyModificationActiveCount += parent.anyModificationActiveCount
-            didModifyParents(callbacks: &callbacks)
+            didModifyParents(callbacks: &callbacks, isInitial: isInitial)
         }
     }
 
@@ -1014,7 +1021,7 @@ class AnyContext: @unchecked Sendable {
             if replaced {
                 anyModificationActiveCount += newParent.anyModificationActiveCount - oldParent.anyModificationActiveCount
             }
-            didModifyParents(callbacks: &callbacks)
+            didModifyParents(callbacks: &callbacks, isInitial: false)
         }
     }
 
@@ -1065,7 +1072,7 @@ class AnyContext: @unchecked Sendable {
                 anyModificationActiveCount -= parent.anyModificationActiveCount
             }
 
-            didModifyParents(callbacks: &callbacks)
+            didModifyParents(callbacks: &callbacks, isInitial: false)
 
             // An injected dependency model under single ownership: the injector is a holder,
             // not a parent (unless it is also the host). The last holder going removes the
@@ -1315,7 +1322,7 @@ class AnyContext: @unchecked Sendable {
         if let parent {
             // During init, no observers exist yet, so callbacks can be discarded.
             var callbacks: [() -> Void] = []
-            addParent(parent, callbacks: &callbacks)
+            addParent(parent, callbacks: &callbacks, isInitial: true)
         }
     }
 
